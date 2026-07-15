@@ -1,0 +1,215 @@
+import test from 'node:test';
+import assert from 'node:assert';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import os from 'node:os';
+import { openDb, upsertEvents, recordSnapshots, getCursor, saveCursor, todayTotals } from '../collector/lib/db.js';
+
+test('db.openDb creates and applies schema', (t) => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'db-test-'));
+  try {
+    const dbPath = join(tmpDir, 'test.db');
+    const db = openDb(dbPath);
+
+    // Check schema was applied by querying tables
+    const tables = db.prepare(
+      `SELECT name FROM sqlite_master WHERE type='table' ORDER BY name`
+    ).all();
+    const tableNames = tables.map(t => t.name);
+
+    assert.ok(tableNames.includes('usage_events'), 'usage_events table exists');
+    assert.ok(tableNames.includes('limit_snapshots'), 'limit_snapshots table exists');
+    assert.ok(tableNames.includes('sessions'), 'sessions table exists');
+    assert.ok(tableNames.includes('daily_rollups'), 'daily_rollups table exists');
+    assert.ok(tableNames.includes('file_cursors'), 'file_cursors table exists');
+    assert.ok(tableNames.includes('meta'), 'meta table exists');
+
+    // Check WAL is enabled
+    const wal = db.prepare('PRAGMA journal_mode').get();
+    assert.strictEqual(wal.journal_mode, 'wal', 'WAL mode enabled');
+
+    db.close();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('db.upsertEvents dedupes on requestId with last-wins', (t) => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'db-test-'));
+  try {
+    const db = openDb(join(tmpDir, 'test.db'));
+
+    // Insert event with requestId and output=100
+    const count1 = upsertEvents(db, [{
+      requestId: 'req-1',
+      provider: 'claude',
+      sessionId: 'sess-1',
+      project: 'test',
+      model: 'claude-haiku',
+      ts: '2026-07-15T12:00:00Z',
+      input: 10,
+      output: 100,
+      cacheCreation: 0,
+      cacheRead: 0,
+      cacheCreation1h: 0,
+      cacheCreation5m: 0,
+      webSearch: 0,
+      webFetch: 0,
+      reasoningOutput: 0,
+      isSubagent: 0
+    }]);
+    assert.strictEqual(count1, 1, 'first insert returns 1');
+
+    // Re-upsert same requestId with output=500 (streaming scenario)
+    const count2 = upsertEvents(db, [{
+      requestId: 'req-1',
+      provider: 'claude',
+      sessionId: 'sess-1',
+      project: 'test',
+      model: 'claude-haiku',
+      ts: '2026-07-15T12:00:00Z',
+      input: 10,
+      output: 500,  // larger value
+      cacheCreation: 0,
+      cacheRead: 0,
+      cacheCreation1h: 0,
+      cacheCreation5m: 0,
+      webSearch: 0,
+      webFetch: 0,
+      reasoningOutput: 0,
+      isSubagent: 0
+    }]);
+    assert.strictEqual(count2, 1, 'second upsert returns 1');
+
+    // Check row count is 1 (deduped)
+    const rows = db.prepare('SELECT COUNT(*) as cnt FROM usage_events').get();
+    assert.strictEqual(rows.cnt, 1, 'only 1 row in table (deduped)');
+
+    // Check value is the larger one (last-wins)
+    const row = db.prepare('SELECT output FROM usage_events WHERE request_id = ?').get('req-1');
+    assert.strictEqual(row.output, 500, 'output is larger value (last-wins)');
+
+    db.close();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('db.recordSnapshots skips identical consecutive snapshots', (t) => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'db-test-'));
+  try {
+    const db = openDb(join(tmpDir, 'test.db'));
+
+    const windows = [
+      { key: 'five_hour', utilization: 63.5, resetsAt: '2026-07-15T23:00:00Z' }
+    ];
+
+    // First snapshot
+    const count1 = recordSnapshots(db, 'claude', windows, '2026-07-15T12:00:00Z');
+    assert.strictEqual(count1, 1, 'first snapshot inserted');
+
+    // Identical snapshot (same util and resets_at)
+    const count2 = recordSnapshots(db, 'claude', windows, '2026-07-15T12:01:00Z');
+    assert.strictEqual(count2, 0, 'identical snapshot skipped');
+
+    // Changed window (different util)
+    const windows2 = [
+      { key: 'five_hour', utilization: 65.0, resetsAt: '2026-07-15T23:00:00Z' }
+    ];
+    const count3 = recordSnapshots(db, 'claude', windows2, '2026-07-15T12:02:00Z');
+    assert.strictEqual(count3, 1, 'changed snapshot inserted');
+
+    // Check total snapshots: should be 2 (first + changed, not the duplicate)
+    const rows = db.prepare('SELECT COUNT(*) as cnt FROM limit_snapshots').get();
+    assert.strictEqual(rows.cnt, 2, 'total 2 snapshots (skipped duplicate)');
+
+    db.close();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('db.getCursor and saveCursor round-trip including lineCount', (t) => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'db-test-'));
+  try {
+    const db = openDb(join(tmpDir, 'test.db'));
+
+    const path = '/test/file.jsonl';
+    const cursor = {
+      inode: 12345,
+      bytesRead: 1024,
+      mtime: '2026-07-15T12:00:00Z',
+      lineCount: 42
+    };
+
+    // Save cursor
+    saveCursor(db, path, cursor);
+
+    // Load cursor
+    const loaded = getCursor(db, path);
+    assert.deepStrictEqual(loaded, cursor, 'cursor round-trips exactly');
+
+    // Update and verify
+    const cursor2 = {
+      inode: 12345,
+      bytesRead: 2048,
+      mtime: '2026-07-15T12:01:00Z',
+      lineCount: 100
+    };
+    saveCursor(db, path, cursor2);
+    const loaded2 = getCursor(db, path);
+    assert.deepStrictEqual(loaded2, cursor2, 'updated cursor round-trips');
+
+    db.close();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('db.todayTotals shape and aggregation', (t) => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'db-test-'));
+  try {
+    const db = openDb(join(tmpDir, 'test.db'));
+
+    // Insert some events for today
+    const day = '2026-07-15';
+    const ts = '2026-07-15T12:00:00Z';
+
+    upsertEvents(db, [
+      {
+        requestId: 'req-1', provider: 'claude', sessionId: 'sess-1', project: 'proj-1',
+        model: 'claude-haiku', ts,
+        input: 100, output: 200, cacheCreation: 50, cacheRead: 30,
+        cacheCreation1h: 50, cacheCreation5m: 0, webSearch: 0, webFetch: 0,
+        reasoningOutput: 0, isSubagent: 0
+      },
+      {
+        requestId: 'req-2', provider: 'claude', sessionId: 'sess-1', project: 'proj-1',
+        model: 'claude-haiku', ts,
+        input: 50, output: 100, cacheCreation: 25, cacheRead: 15,
+        cacheCreation1h: 25, cacheCreation5m: 0, webSearch: 0, webFetch: 0,
+        reasoningOutput: 0, isSubagent: 0
+      }
+    ]);
+
+    // Need to manually insert daily_rollups since applyEvents requires config
+    db.prepare(`
+      INSERT INTO daily_rollups (day, provider, model, project, input, output, cache_read, cache_creation, weighted)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(day, 'claude', 'claude-haiku', 'proj-1', 150, 300, 45, 75, 100);
+
+    const totals = todayTotals(db, 'claude', day);
+
+    assert.strictEqual(totals.input, 150, 'totals.input aggregates');
+    assert.strictEqual(totals.output, 300, 'totals.output aggregates');
+    assert.strictEqual(totals.cacheRead, 45, 'totals.cacheRead aggregates');
+    assert.strictEqual(totals.cacheCreation, 75, 'totals.cacheCreation aggregates');
+    assert.ok(totals.byModel['claude-haiku'], 'byModel has entry for model');
+    assert.strictEqual(totals.byModel['claude-haiku'].input, 150, 'byModel.input correct');
+    assert.strictEqual(totals.byModel['claude-haiku'].output, 300, 'byModel.output correct');
+
+    db.close();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
