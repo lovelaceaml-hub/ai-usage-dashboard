@@ -1,0 +1,97 @@
+/* Window card — the frame that wraps one limit-gauge (or a small group of
+   them) inside a provider section. Carries the provider's identity as a
+   left accent edge so a page of several cards stays scannable at a glance,
+   and has dedicated error / no-data states for when a provider read fails. */
+
+.wc-card {
+  --wc-accent: var(--border-strong);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--wc-accent);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5) var(--space-5) var(--space-5) calc(var(--space-5) - 2px);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.wc-card[data-provider="claude"] { --wc-accent: var(--provider-claude); }
+.wc-card[data-provider="codex"] { --wc-accent: var(--provider-codex); }
+.wc-card[data-provider="gemini"] { --wc-accent: var(--provider-gemini); }
+
+.wc-card__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.wc-card__title {
+  font-size: var(--text-sm-size);
+  line-height: var(--text-sm-lh);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+  margin: 0;
+}
+
+.wc-card__meta {
+  font-size: var(--text-xs-size);
+  color: var(--text-muted);
+  font-variant-numeric: var(--figures-tabular);
+}
+
+.wc-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.wc-card__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+  font-size: var(--text-xs-size);
+  color: var(--text-muted);
+}
+
+/* ---------------------------------------------------------------------
+   Error / no-data states — replace the body with a plain-English message.
+   No icon glyphs; the dot + status color + word carries the state, per
+   the "words over jargon" rule.
+--------------------------------------------------------------------- */
+.wc-empty {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) 0 var(--space-2);
+}
+
+.wc-empty__dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  margin-top: 6px;
+  background: var(--text-muted);
+}
+
+.wc-card[data-state="error"] .wc-empty__dot {
+  background: var(--status-critical);
+}
+
+.wc-empty__title {
+  font-size: var(--text-base-size);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  margin: 0 0 2px;
+}
+
+.wc-empty__desc {
+  font-size: var(--text-sm-size);
+  color: var(--text-secondary);
+  margin: 0;
+}

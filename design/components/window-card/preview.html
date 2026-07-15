@@ -1,0 +1,181 @@
+<!-- @dsCard group="Gauges & Windows" -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Window card — AI Usage Dashboard Design</title>
+<link rel="stylesheet" href="../../tokens.css">
+<link rel="stylesheet" href="../limit-gauge/component.css">
+<link rel="stylesheet" href="./component.css">
+<style>
+  .preview-page { max-width: 1100px; margin: 0 auto; padding: var(--space-7) var(--space-6) var(--space-9); }
+  .preview-header { margin-bottom: var(--space-7); }
+  .preview-title { font-size: var(--text-xl-size); line-height: var(--text-xl-lh); font-weight: var(--weight-semibold); margin: 0; }
+  .preview-subtitle { color: var(--text-secondary); font-size: var(--text-sm-size); margin: var(--space-1) 0 0; max-width: 640px; }
+  .theme-panel { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-6); margin-bottom: var(--space-6); }
+  .theme-panel-label { font-size: var(--text-xs-size); text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); font-weight: var(--weight-semibold); margin: 0 0 var(--space-5); }
+  .card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--space-5); }
+</style>
+</head>
+<body>
+<div class="preview-page">
+  <div class="preview-header">
+    <h1 class="preview-title">Window card</h1>
+    <p class="preview-subtitle">Frames one limit-gauge (or a small group) inside a provider section. A 3px accent edge names the provider at a glance; error and no-data states swap the gauge for a plain-English message instead of showing broken numbers.</p>
+  </div>
+
+  <!-- ============================= LIGHT ============================= -->
+  <section class="theme-panel" data-theme="light">
+    <p class="theme-panel-label">Light</p>
+    <div class="card-grid">
+
+      <div class="wc-card" data-provider="claude">
+        <div class="wc-card__header">
+          <p class="wc-card__title">Claude · 5-hour limit</p>
+          <span class="wc-card__meta">Max plan</span>
+        </div>
+        <div class="wc-card__body">
+          <div class="lg-bar" data-status="ok">
+            <div class="lg-bar__row"><span class="lg-bar__label">Session limit</span><span class="lg-bar__value">42%</span></div>
+            <div class="lg-bar__track"><div class="lg-bar__fill" style="width:42%"></div></div>
+            <div class="lg-bar__footer"><span class="lg-bar__reset">Resets today 10:00 PM</span></div>
+          </div>
+        </div>
+        <div class="wc-card__footer"><span>Updated 12s ago</span></div>
+      </div>
+
+      <div class="wc-card" data-provider="codex">
+        <div class="wc-card__header">
+          <p class="wc-card__title">Codex · Weekly limit</p>
+          <span class="wc-card__meta">Plus plan</span>
+        </div>
+        <div class="wc-card__body">
+          <div class="lg-bar" data-status="warning">
+            <div class="lg-bar__row"><span class="lg-bar__label">Weekly limit</span><span class="lg-bar__value">82%</span></div>
+            <div class="lg-bar__track"><div class="lg-bar__fill" style="width:82%"></div></div>
+            <div class="lg-bar__footer"><span class="lg-bar__reset">Resets Tue 6:03 PM</span><span class="lg-bar__note">Nearing your weekly limit</span></div>
+          </div>
+        </div>
+        <div class="wc-card__footer"><span>Updated 41s ago</span></div>
+      </div>
+
+      <div class="wc-card" data-provider="claude" data-state="error">
+        <div class="wc-card__header">
+          <p class="wc-card__title">Claude · Weekly limit</p>
+          <span class="wc-card__meta">Max plan</span>
+        </div>
+        <div class="wc-card__body">
+          <div class="wc-empty">
+            <span class="wc-empty__dot"></span>
+            <div>
+              <p class="wc-empty__title">Couldn't check Claude's usage</p>
+              <p class="wc-empty__desc">The last request failed. Showing the most recent numbers we have below; we'll try again shortly.</p>
+            </div>
+          </div>
+          <div class="lg-bar" data-status="ok" data-stale="true">
+            <div class="lg-bar__row"><span class="lg-bar__label">Weekly limit</span><span class="lg-bar__value">&ndash;%</span></div>
+            <div class="lg-bar__track"><div class="lg-bar__fill" style="width:38%"></div></div>
+            <div class="lg-bar__footer"><span class="lg-bar__reset">As of 2:10 PM</span></div>
+          </div>
+        </div>
+        <div class="wc-card__footer"><span>Last successful check: 2:10 PM</span></div>
+      </div>
+
+      <div class="wc-card" data-provider="gemini" data-state="no-data">
+        <div class="wc-card__header">
+          <p class="wc-card__title">Gemini · 5-hour limit</p>
+          <span class="wc-card__meta">Not set up</span>
+        </div>
+        <div class="wc-card__body">
+          <div class="wc-empty">
+            <span class="wc-empty__dot"></span>
+            <div>
+              <p class="wc-empty__title">No data yet</p>
+              <p class="wc-empty__desc">Gemini isn't turned on in your settings. Enable it to start tracking usage here.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ============================= DARK ============================= -->
+  <section class="theme-panel" data-theme="dark">
+    <p class="theme-panel-label">Dark</p>
+    <div class="card-grid">
+
+      <div class="wc-card" data-provider="claude">
+        <div class="wc-card__header">
+          <p class="wc-card__title">Claude · 5-hour limit</p>
+          <span class="wc-card__meta">Max plan</span>
+        </div>
+        <div class="wc-card__body">
+          <div class="lg-bar" data-status="ok">
+            <div class="lg-bar__row"><span class="lg-bar__label">Session limit</span><span class="lg-bar__value">42%</span></div>
+            <div class="lg-bar__track"><div class="lg-bar__fill" style="width:42%"></div></div>
+            <div class="lg-bar__footer"><span class="lg-bar__reset">Resets today 10:00 PM</span></div>
+          </div>
+        </div>
+        <div class="wc-card__footer"><span>Updated 12s ago</span></div>
+      </div>
+
+      <div class="wc-card" data-provider="codex">
+        <div class="wc-card__header">
+          <p class="wc-card__title">Codex · Weekly limit</p>
+          <span class="wc-card__meta">Plus plan</span>
+        </div>
+        <div class="wc-card__body">
+          <div class="lg-bar" data-status="warning">
+            <div class="lg-bar__row"><span class="lg-bar__label">Weekly limit</span><span class="lg-bar__value">82%</span></div>
+            <div class="lg-bar__track"><div class="lg-bar__fill" style="width:82%"></div></div>
+            <div class="lg-bar__footer"><span class="lg-bar__reset">Resets Tue 6:03 PM</span><span class="lg-bar__note">Nearing your weekly limit</span></div>
+          </div>
+        </div>
+        <div class="wc-card__footer"><span>Updated 41s ago</span></div>
+      </div>
+
+      <div class="wc-card" data-provider="claude" data-state="error">
+        <div class="wc-card__header">
+          <p class="wc-card__title">Claude · Weekly limit</p>
+          <span class="wc-card__meta">Max plan</span>
+        </div>
+        <div class="wc-card__body">
+          <div class="wc-empty">
+            <span class="wc-empty__dot"></span>
+            <div>
+              <p class="wc-empty__title">Couldn't check Claude's usage</p>
+              <p class="wc-empty__desc">The last request failed. Showing the most recent numbers we have below; we'll try again shortly.</p>
+            </div>
+          </div>
+          <div class="lg-bar" data-status="ok" data-stale="true">
+            <div class="lg-bar__row"><span class="lg-bar__label">Weekly limit</span><span class="lg-bar__value">&ndash;%</span></div>
+            <div class="lg-bar__track"><div class="lg-bar__fill" style="width:38%"></div></div>
+            <div class="lg-bar__footer"><span class="lg-bar__reset">As of 2:10 PM</span></div>
+          </div>
+        </div>
+        <div class="wc-card__footer"><span>Last successful check: 2:10 PM</span></div>
+      </div>
+
+      <div class="wc-card" data-provider="gemini" data-state="no-data">
+        <div class="wc-card__header">
+          <p class="wc-card__title">Gemini · 5-hour limit</p>
+          <span class="wc-card__meta">Not set up</span>
+        </div>
+        <div class="wc-card__body">
+          <div class="wc-empty">
+            <span class="wc-empty__dot"></span>
+            <div>
+              <p class="wc-empty__title">No data yet</p>
+              <p class="wc-empty__desc">Gemini isn't turned on in your settings. Enable it to start tracking usage here.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </section>
+</div>
+</body>
+</html>

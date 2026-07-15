@@ -1,0 +1,190 @@
+/* Limit gauge — the hero element.
+   Two variants:
+     .lg-bar   full-width horizontal capacity bar, big % number, reset line.
+                Used on provider detail pages, one per limit window.
+     .lg-ring  compact ring/donut, used in the Overview grid where several
+                windows need to sit side by side.
+
+   Status is carried by BOTH color and an explicit number/word — never by
+   color alone (dataviz skill status rule). Thresholds: ok < 80%,
+   warning >= 80%, critical >= 95%, matching config.json alertThresholds.
+*/
+
+/* ---------------------------------------------------------------------
+   Bar variant
+--------------------------------------------------------------------- */
+.lg-bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  font-family: var(--font-sans);
+}
+
+.lg-bar__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.lg-bar__label {
+  font-size: var(--text-md-size);
+  line-height: var(--text-md-lh);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.lg-bar__value {
+  font-size: var(--text-2xl-size);
+  line-height: var(--text-2xl-lh);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: var(--figures-proportional);
+  color: var(--text-primary);
+  font-feature-settings: normal;
+}
+
+.lg-bar__track {
+  height: 12px;
+  border-radius: var(--radius-full);
+  background: var(--status-ok-track);
+  overflow: hidden;
+}
+
+.lg-bar__fill {
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--status-ok);
+  transition: width var(--duration-base) var(--ease-standard);
+}
+
+.lg-bar[data-status="warning"] .lg-bar__track { background: var(--status-warning-track); }
+.lg-bar[data-status="warning"] .lg-bar__fill { background: var(--status-warning); }
+.lg-bar[data-status="critical"] .lg-bar__track { background: var(--status-critical-track); }
+.lg-bar[data-status="critical"] .lg-bar__fill { background: var(--status-critical); }
+
+.lg-bar__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.lg-bar__reset {
+  font-size: var(--text-sm-size);
+  line-height: var(--text-sm-lh);
+  color: var(--text-secondary);
+}
+
+.lg-bar__note {
+  font-size: var(--text-sm-size);
+  line-height: var(--text-sm-lh);
+  font-weight: var(--weight-medium);
+  display: none;
+}
+
+.lg-bar[data-status="warning"] .lg-bar__note {
+  display: inline;
+  color: var(--status-warning-text);
+}
+
+.lg-bar[data-status="critical"] .lg-bar__note {
+  display: inline;
+  color: var(--status-critical-text);
+}
+
+/* Stale — no live read since staleAfterMin elapsed. A neutral dim state,
+   distinct from any status color so it never reads as "fine" or "critical". */
+.lg-bar[data-stale="true"] .lg-bar__label,
+.lg-bar[data-stale="true"] .lg-bar__value {
+  color: var(--text-muted);
+}
+
+.lg-bar[data-stale="true"] .lg-bar__track {
+  background: var(--grid);
+}
+
+.lg-bar[data-stale="true"] .lg-bar__fill {
+  background: var(--text-muted);
+  opacity: 0.55;
+}
+
+.lg-bar[data-stale="true"] .lg-bar__note {
+  display: inline;
+  color: var(--text-muted);
+  font-weight: var(--weight-regular);
+  font-style: italic;
+}
+
+/* ---------------------------------------------------------------------
+   Ring / donut variant — compact, for the Overview grid
+--------------------------------------------------------------------- */
+.lg-ring-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.lg-ring {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  flex: none;
+}
+
+.lg-ring svg {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.lg-ring__track {
+  fill: none;
+  stroke: var(--status-ok-track);
+  stroke-width: 6;
+}
+
+.lg-ring__fill {
+  fill: none;
+  stroke-width: 6;
+  stroke-linecap: round;
+  stroke: var(--status-ok);
+  transition: stroke-dashoffset var(--duration-base) var(--ease-standard);
+}
+
+.lg-ring[data-status="warning"] .lg-ring__track { stroke: var(--status-warning-track); }
+.lg-ring[data-status="warning"] .lg-ring__fill { stroke: var(--status-warning); }
+.lg-ring[data-status="critical"] .lg-ring__track { stroke: var(--status-critical-track); }
+.lg-ring[data-status="critical"] .lg-ring__fill { stroke: var(--status-critical); }
+
+.lg-ring__value {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--text-sm-size);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: var(--figures-proportional);
+  color: var(--text-primary);
+}
+
+.lg-ring[data-stale="true"] .lg-ring__track { stroke: var(--grid); }
+.lg-ring[data-stale="true"] .lg-ring__fill { stroke: var(--text-muted); opacity: 0.55; }
+.lg-ring[data-stale="true"] .lg-ring__value { color: var(--text-muted); }
+
+.lg-ring-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.lg-ring-meta__label {
+  font-size: var(--text-sm-size);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.lg-ring-meta__reset {
+  font-size: var(--text-xs-size);
+  color: var(--text-secondary);
+}

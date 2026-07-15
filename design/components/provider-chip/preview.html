@@ -1,0 +1,140 @@
+<!-- @dsCard group="Navigation & Chrome" -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Provider chip — AI Usage Dashboard Design</title>
+<link rel="stylesheet" href="../../tokens.css">
+<link rel="stylesheet" href="./component.css">
+<style>
+  .preview-page { max-width: 1100px; margin: 0 auto; padding: var(--space-7) var(--space-6) var(--space-9); }
+  .preview-header { margin-bottom: var(--space-7); }
+  .preview-title { font-size: var(--text-xl-size); line-height: var(--text-xl-lh); font-weight: var(--weight-semibold); margin: 0; }
+  .preview-subtitle { color: var(--text-secondary); font-size: var(--text-sm-size); margin: var(--space-1) 0 0; max-width: 640px; }
+  .theme-panel { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-6); margin-bottom: var(--space-6); }
+  .theme-panel-label { font-size: var(--text-xs-size); text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); font-weight: var(--weight-semibold); margin: 0 0 var(--space-5); }
+  .ds-section { margin-bottom: var(--space-6); }
+  .ds-section-title { font-size: var(--text-md-size); font-weight: var(--weight-semibold); margin: 0 0 var(--space-3); }
+  .chip-row { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; }
+</style>
+</head>
+<body>
+<div class="preview-page">
+  <div class="preview-header">
+    <h1 class="preview-title">Provider chip</h1>
+    <p class="preview-subtitle">Identifies which provider a card, row, or tab belongs to. The dot carries the provider's fixed accent hue; the small dot on the right is an independent freshness indicator (live vs. stale) — the two never share meaning.</p>
+  </div>
+
+  <!-- ============================= LIGHT ============================= -->
+  <section class="theme-panel" data-theme="light">
+    <p class="theme-panel-label">Light</p>
+
+    <div class="ds-section">
+      <h2 class="ds-section-title">Default, with plan and freshness</h2>
+      <div class="chip-row">
+        <span class="pc-chip" data-provider="claude">
+          <span class="pc-chip__dot"></span>
+          <span class="pc-chip__name">Claude</span>
+          <span class="pc-plan">Max</span>
+          <span class="pc-status" data-state="ok" title="Live"></span>
+        </span>
+        <span class="pc-chip" data-provider="codex">
+          <span class="pc-chip__dot"></span>
+          <span class="pc-chip__name">Codex</span>
+          <span class="pc-plan">Plus</span>
+          <span class="pc-status" data-state="ok" title="Live"></span>
+        </span>
+        <span class="pc-chip" data-provider="gemini">
+          <span class="pc-chip__dot"></span>
+          <span class="pc-chip__name">Gemini</span>
+          <span class="pc-plan">Not set up</span>
+          <span class="pc-status" data-state="stale" title="No data"></span>
+        </span>
+      </div>
+    </div>
+
+    <div class="ds-section">
+      <h2 class="ds-section-title">Stale (no recent read)</h2>
+      <div class="chip-row">
+        <span class="pc-chip" data-provider="claude" data-stale="true">
+          <span class="pc-chip__dot"></span>
+          <span class="pc-chip__name">Claude</span>
+          <span class="pc-plan">Max</span>
+          <span class="pc-status" data-state="stale" title="As of 2:10 PM"></span>
+        </span>
+      </div>
+    </div>
+
+    <div class="ds-section">
+      <h2 class="ds-section-title">Compact (table / list rows)</h2>
+      <div class="chip-row">
+        <span class="pc-chip pc-chip--sm" data-provider="claude">
+          <span class="pc-chip__dot"></span>
+          <span class="pc-chip__name">Claude</span>
+        </span>
+        <span class="pc-chip pc-chip--sm" data-provider="codex">
+          <span class="pc-chip__dot"></span>
+          <span class="pc-chip__name">Codex</span>
+        </span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================= DARK ============================= -->
+  <section class="theme-panel" data-theme="dark">
+    <p class="theme-panel-label">Dark</p>
+
+    <div class="ds-section">
+      <h2 class="ds-section-title">Default, with plan and freshness</h2>
+      <div class="chip-row">
+        <span class="pc-chip" data-provider="claude">
+          <span class="pc-chip__dot"></span>
+          <span class="pc-chip__name">Claude</span>
+          <span class="pc-plan">Max</span>
+          <span class="pc-status" data-state="ok" title="Live"></span>
+        </span>
+        <span class="pc-chip" data-provider="codex">
+          <span class="pc-chip__dot"></span>
+          <span class="pc-chip__name">Codex</span>
+          <span class="pc-plan">Plus</span>
+          <span class="pc-status" data-state="ok" title="Live"></span>
+        </span>
+        <span class="pc-chip" data-provider="gemini">
+          <span class="pc-chip__dot"></span>
+          <span class="pc-chip__name">Gemini</span>
+          <span class="pc-plan">Not set up</span>
+          <span class="pc-status" data-state="stale" title="No data"></span>
+        </span>
+      </div>
+    </div>
+
+    <div class="ds-section">
+      <h2 class="ds-section-title">Stale (no recent read)</h2>
+      <div class="chip-row">
+        <span class="pc-chip" data-provider="claude" data-stale="true">
+          <span class="pc-chip__dot"></span>
+          <span class="pc-chip__name">Claude</span>
+          <span class="pc-plan">Max</span>
+          <span class="pc-status" data-state="stale" title="As of 2:10 PM"></span>
+        </span>
+      </div>
+    </div>
+
+    <div class="ds-section">
+      <h2 class="ds-section-title">Compact (table / list rows)</h2>
+      <div class="chip-row">
+        <span class="pc-chip pc-chip--sm" data-provider="claude">
+          <span class="pc-chip__dot"></span>
+          <span class="pc-chip__name">Claude</span>
+        </span>
+        <span class="pc-chip pc-chip--sm" data-provider="codex">
+          <span class="pc-chip__dot"></span>
+          <span class="pc-chip__name">Codex</span>
+        </span>
+      </div>
+    </div>
+  </section>
+</div>
+</body>
+</html>

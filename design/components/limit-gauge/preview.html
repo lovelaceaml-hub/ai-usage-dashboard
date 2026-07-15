@@ -1,0 +1,238 @@
+<!-- @dsCard group="Gauges & Windows" -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Limit gauge — AI Usage Dashboard Design</title>
+<link rel="stylesheet" href="../../tokens.css">
+<link rel="stylesheet" href="./component.css">
+<style>
+  .preview-page { max-width: 1100px; margin: 0 auto; padding: var(--space-7) var(--space-6) var(--space-9); }
+  .preview-header { margin-bottom: var(--space-7); }
+  .preview-title { font-size: var(--text-xl-size); line-height: var(--text-xl-lh); font-weight: var(--weight-semibold); margin: 0; }
+  .preview-subtitle { color: var(--text-secondary); font-size: var(--text-sm-size); margin: var(--space-1) 0 0; max-width: 640px; }
+  .theme-panel { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-6); margin-bottom: var(--space-6); }
+  .theme-panel-label { font-size: var(--text-xs-size); text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); font-weight: var(--weight-semibold); margin: 0 0 var(--space-5); }
+  .ds-section { margin-bottom: var(--space-7); }
+  .ds-section-title { font-size: var(--text-lg-size); line-height: var(--text-lg-lh); font-weight: var(--weight-semibold); margin: 0 0 var(--space-1); }
+  .ds-section-desc { font-size: var(--text-sm-size); color: var(--text-secondary); margin: 0 0 var(--space-4); }
+  .bar-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--space-5); }
+  .bar-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-5); }
+  .bar-card__caption { font-size: var(--text-2xs-size); text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); margin: 0 0 var(--space-3); }
+  .ring-grid { display: flex; flex-wrap: wrap; gap: var(--space-6); }
+</style>
+</head>
+<body>
+<div class="preview-page">
+  <div class="preview-header">
+    <h1 class="preview-title">Limit gauge</h1>
+    <p class="preview-subtitle">The dashboard's hero element: how full a limit window is right now. The bar variant leads a provider detail page (one per window); the ring variant packs several windows into the Overview grid. Status is always carried by the number as well as the color.</p>
+  </div>
+
+  <!-- ============================= LIGHT ============================= -->
+  <section class="theme-panel" data-theme="light">
+    <p class="theme-panel-label">Light</p>
+
+    <div class="ds-section">
+      <h2 class="ds-section-title">Bar — full-width window</h2>
+      <p class="ds-section-desc">One per limit window on a provider page (5-hour, Weekly, Weekly Opus…).</p>
+      <div class="bar-grid">
+        <div class="bar-card">
+          <p class="bar-card__caption">ok · under 80%</p>
+          <div class="lg-bar" data-status="ok">
+            <div class="lg-bar__row">
+              <span class="lg-bar__label">5-hour limit</span>
+              <span class="lg-bar__value">42%</span>
+            </div>
+            <div class="lg-bar__track"><div class="lg-bar__fill" style="width:42%"></div></div>
+            <div class="lg-bar__footer">
+              <span class="lg-bar__reset">Resets today 10:00 PM</span>
+              <span class="lg-bar__note">Plenty of room left</span>
+            </div>
+          </div>
+        </div>
+        <div class="bar-card">
+          <p class="bar-card__caption">warning · 80% and up</p>
+          <div class="lg-bar" data-status="warning">
+            <div class="lg-bar__row">
+              <span class="lg-bar__label">Weekly limit</span>
+              <span class="lg-bar__value">82%</span>
+            </div>
+            <div class="lg-bar__track"><div class="lg-bar__fill" style="width:82%"></div></div>
+            <div class="lg-bar__footer">
+              <span class="lg-bar__reset">Resets Sat 1:00 AM</span>
+              <span class="lg-bar__note">Nearing your weekly limit</span>
+            </div>
+          </div>
+        </div>
+        <div class="bar-card">
+          <p class="bar-card__caption">critical · 95% and up</p>
+          <div class="lg-bar" data-status="critical">
+            <div class="lg-bar__row">
+              <span class="lg-bar__label">Weekly Opus limit</span>
+              <span class="lg-bar__value">97%</span>
+            </div>
+            <div class="lg-bar__track"><div class="lg-bar__fill" style="width:97%"></div></div>
+            <div class="lg-bar__footer">
+              <span class="lg-bar__reset">Resets Sat 1:00 AM</span>
+              <span class="lg-bar__note">Almost out — switch to Sonnet or Haiku</span>
+            </div>
+          </div>
+        </div>
+        <div class="bar-card">
+          <p class="bar-card__caption">stale · no recent read</p>
+          <div class="lg-bar" data-status="ok" data-stale="true">
+            <div class="lg-bar__row">
+              <span class="lg-bar__label">5-hour limit</span>
+              <span class="lg-bar__value">&ndash;%</span>
+            </div>
+            <div class="lg-bar__track"><div class="lg-bar__fill" style="width:55%"></div></div>
+            <div class="lg-bar__footer">
+              <span class="lg-bar__reset">As of 2:10 PM</span>
+              <span class="lg-bar__note">Couldn't reach Claude just now</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="ds-section">
+      <h2 class="ds-section-title">Ring — compact, Overview grid</h2>
+      <p class="ds-section-desc">Same status logic, packed for a multi-window summary tile.</p>
+      <div class="ring-grid">
+        <div class="lg-ring-group">
+          <div class="lg-ring" data-status="ok">
+            <svg viewBox="0 0 64 64"><circle class="lg-ring__track" cx="32" cy="32" r="27"/><circle class="lg-ring__fill" cx="32" cy="32" r="27" stroke-dasharray="169.65" stroke-dashoffset="98.39"/></svg>
+            <div class="lg-ring__value">42%</div>
+          </div>
+          <div class="lg-ring-meta"><span class="lg-ring-meta__label">5-hour</span><span class="lg-ring-meta__reset">resets 10:00 PM</span></div>
+        </div>
+        <div class="lg-ring-group">
+          <div class="lg-ring" data-status="warning">
+            <svg viewBox="0 0 64 64"><circle class="lg-ring__track" cx="32" cy="32" r="27"/><circle class="lg-ring__fill" cx="32" cy="32" r="27" stroke-dasharray="169.65" stroke-dashoffset="30.54"/></svg>
+            <div class="lg-ring__value">82%</div>
+          </div>
+          <div class="lg-ring-meta"><span class="lg-ring-meta__label">Weekly</span><span class="lg-ring-meta__reset">resets Sat 1 AM</span></div>
+        </div>
+        <div class="lg-ring-group">
+          <div class="lg-ring" data-status="critical">
+            <svg viewBox="0 0 64 64"><circle class="lg-ring__track" cx="32" cy="32" r="27"/><circle class="lg-ring__fill" cx="32" cy="32" r="27" stroke-dasharray="169.65" stroke-dashoffset="5.09"/></svg>
+            <div class="lg-ring__value">97%</div>
+          </div>
+          <div class="lg-ring-meta"><span class="lg-ring-meta__label">Weekly Opus</span><span class="lg-ring-meta__reset">resets Sat 1 AM</span></div>
+        </div>
+        <div class="lg-ring-group">
+          <div class="lg-ring" data-status="ok" data-stale="true">
+            <svg viewBox="0 0 64 64"><circle class="lg-ring__track" cx="32" cy="32" r="27"/><circle class="lg-ring__fill" cx="32" cy="32" r="27" stroke-dasharray="169.65" stroke-dashoffset="76.34"/></svg>
+            <div class="lg-ring__value">&ndash;%</div>
+          </div>
+          <div class="lg-ring-meta"><span class="lg-ring-meta__label">Weekly</span><span class="lg-ring-meta__reset">as of 2:10 PM</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================= DARK ============================= -->
+  <section class="theme-panel" data-theme="dark">
+    <p class="theme-panel-label">Dark</p>
+
+    <div class="ds-section">
+      <h2 class="ds-section-title">Bar — full-width window</h2>
+      <div class="bar-grid">
+        <div class="bar-card">
+          <p class="bar-card__caption">ok · under 80%</p>
+          <div class="lg-bar" data-status="ok">
+            <div class="lg-bar__row">
+              <span class="lg-bar__label">5-hour limit</span>
+              <span class="lg-bar__value">42%</span>
+            </div>
+            <div class="lg-bar__track"><div class="lg-bar__fill" style="width:42%"></div></div>
+            <div class="lg-bar__footer">
+              <span class="lg-bar__reset">Resets today 10:00 PM</span>
+              <span class="lg-bar__note">Plenty of room left</span>
+            </div>
+          </div>
+        </div>
+        <div class="bar-card">
+          <p class="bar-card__caption">warning · 80% and up</p>
+          <div class="lg-bar" data-status="warning">
+            <div class="lg-bar__row">
+              <span class="lg-bar__label">Weekly limit</span>
+              <span class="lg-bar__value">82%</span>
+            </div>
+            <div class="lg-bar__track"><div class="lg-bar__fill" style="width:82%"></div></div>
+            <div class="lg-bar__footer">
+              <span class="lg-bar__reset">Resets Sat 1:00 AM</span>
+              <span class="lg-bar__note">Nearing your weekly limit</span>
+            </div>
+          </div>
+        </div>
+        <div class="bar-card">
+          <p class="bar-card__caption">critical · 95% and up</p>
+          <div class="lg-bar" data-status="critical">
+            <div class="lg-bar__row">
+              <span class="lg-bar__label">Weekly Opus limit</span>
+              <span class="lg-bar__value">97%</span>
+            </div>
+            <div class="lg-bar__track"><div class="lg-bar__fill" style="width:97%"></div></div>
+            <div class="lg-bar__footer">
+              <span class="lg-bar__reset">Resets Sat 1:00 AM</span>
+              <span class="lg-bar__note">Almost out — switch to Sonnet or Haiku</span>
+            </div>
+          </div>
+        </div>
+        <div class="bar-card">
+          <p class="bar-card__caption">stale · no recent read</p>
+          <div class="lg-bar" data-status="ok" data-stale="true">
+            <div class="lg-bar__row">
+              <span class="lg-bar__label">5-hour limit</span>
+              <span class="lg-bar__value">&ndash;%</span>
+            </div>
+            <div class="lg-bar__track"><div class="lg-bar__fill" style="width:55%"></div></div>
+            <div class="lg-bar__footer">
+              <span class="lg-bar__reset">As of 2:10 PM</span>
+              <span class="lg-bar__note">Couldn't reach Claude just now</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="ds-section">
+      <h2 class="ds-section-title">Ring — compact, Overview grid</h2>
+      <div class="ring-grid">
+        <div class="lg-ring-group">
+          <div class="lg-ring" data-status="ok">
+            <svg viewBox="0 0 64 64"><circle class="lg-ring__track" cx="32" cy="32" r="27"/><circle class="lg-ring__fill" cx="32" cy="32" r="27" stroke-dasharray="169.65" stroke-dashoffset="98.39"/></svg>
+            <div class="lg-ring__value">42%</div>
+          </div>
+          <div class="lg-ring-meta"><span class="lg-ring-meta__label">5-hour</span><span class="lg-ring-meta__reset">resets 10:00 PM</span></div>
+        </div>
+        <div class="lg-ring-group">
+          <div class="lg-ring" data-status="warning">
+            <svg viewBox="0 0 64 64"><circle class="lg-ring__track" cx="32" cy="32" r="27"/><circle class="lg-ring__fill" cx="32" cy="32" r="27" stroke-dasharray="169.65" stroke-dashoffset="30.54"/></svg>
+            <div class="lg-ring__value">82%</div>
+          </div>
+          <div class="lg-ring-meta"><span class="lg-ring-meta__label">Weekly</span><span class="lg-ring-meta__reset">resets Sat 1 AM</span></div>
+        </div>
+        <div class="lg-ring-group">
+          <div class="lg-ring" data-status="critical">
+            <svg viewBox="0 0 64 64"><circle class="lg-ring__track" cx="32" cy="32" r="27"/><circle class="lg-ring__fill" cx="32" cy="32" r="27" stroke-dasharray="169.65" stroke-dashoffset="5.09"/></svg>
+            <div class="lg-ring__value">97%</div>
+          </div>
+          <div class="lg-ring-meta"><span class="lg-ring-meta__label">Weekly Opus</span><span class="lg-ring-meta__reset">resets Sat 1 AM</span></div>
+        </div>
+        <div class="lg-ring-group">
+          <div class="lg-ring" data-status="ok" data-stale="true">
+            <svg viewBox="0 0 64 64"><circle class="lg-ring__track" cx="32" cy="32" r="27"/><circle class="lg-ring__fill" cx="32" cy="32" r="27" stroke-dasharray="169.65" stroke-dashoffset="76.34"/></svg>
+            <div class="lg-ring__value">&ndash;%</div>
+          </div>
+          <div class="lg-ring-meta"><span class="lg-ring-meta__label">Weekly</span><span class="lg-ring-meta__reset">as of 2:10 PM</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+</body>
+</html>

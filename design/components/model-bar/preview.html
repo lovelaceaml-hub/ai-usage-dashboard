@@ -1,0 +1,288 @@
+<!-- @dsCard group="Breakdowns" -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Model bar — AI Usage Dashboard Design</title>
+<link rel="stylesheet" href="../../tokens.css">
+<link rel="stylesheet" href="./component.css">
+<style>
+  .preview-page { max-width: 1100px; margin: 0 auto; padding: var(--space-7) var(--space-6) var(--space-9); }
+  .preview-header { margin-bottom: var(--space-7); }
+  .preview-title { font-size: var(--text-xl-size); line-height: var(--text-xl-lh); font-weight: var(--weight-semibold); margin: 0; }
+  .preview-subtitle { color: var(--text-secondary); font-size: var(--text-sm-size); margin: var(--space-1) 0 0; max-width: 680px; }
+  .theme-panel { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-6); margin-bottom: var(--space-6); }
+  .theme-panel-label { font-size: var(--text-xs-size); text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); font-weight: var(--weight-semibold); margin: 0 0 var(--space-5); }
+  .ds-section { margin-bottom: var(--space-7); }
+  .ds-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-5); }
+  .ds-section-title { font-size: var(--text-md-size); font-weight: var(--weight-semibold); margin: 0 0 var(--space-1); }
+  .ds-section-desc { font-size: var(--text-sm-size); color: var(--text-secondary); margin: 0 0 var(--space-4); }
+</style>
+</head>
+<body>
+<div class="preview-page">
+  <div class="preview-header">
+    <h1 class="preview-title">Model bar</h1>
+    <p class="preview-subtitle">Compares token usage across models or projects — a magnitude job, so the plain variant is deliberately one hue (a value-ramp on nominal categories is a dataviz anti-pattern). The stacked variant is the one place these bars earn multiple colors: input / output / cache-write are genuinely distinct categories, so it takes three fixed slots and a legend. Cache-read is called out separately in muted text — it's excluded from the stack because it's near-free and would otherwise swamp the bar.</p>
+  </div>
+
+  <!-- ============================= LIGHT ============================= -->
+  <section class="theme-panel" data-theme="light">
+    <p class="theme-panel-label">Light</p>
+
+    <div class="ds-section">
+      <h2 class="ds-section-title">Plain — tokens by model</h2>
+      <p class="ds-section-desc">Today's Claude usage, ranked by input + output tokens.</p>
+      <div class="ds-card">
+        <div class="mb-list">
+          <div class="mb-row">
+            <span class="mb-row__label">Sonnet</span>
+            <div class="mb-row__track"><div class="mb-row__fill" style="width:100%"></div></div>
+            <span class="mb-row__value">349k</span>
+          </div>
+          <div class="mb-row">
+            <span class="mb-row__label">Fable</span>
+            <div class="mb-row__track"><div class="mb-row__fill" style="width:58.1%"></div></div>
+            <span class="mb-row__value">203k</span>
+          </div>
+          <div class="mb-row">
+            <span class="mb-row__label">Opus</span>
+            <div class="mb-row__track"><div class="mb-row__fill" style="width:51.3%"></div></div>
+            <span class="mb-row__value">179k</span>
+          </div>
+          <div class="mb-row">
+            <span class="mb-row__label">Haiku</span>
+            <div class="mb-row__track"><div class="mb-row__fill" style="width:10.3%"></div></div>
+            <span class="mb-row__value">36k</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="ds-section">
+      <h2 class="ds-section-title">Stacked — token type by model</h2>
+      <p class="ds-section-desc">Same models, broken into how the tokens were spent.</p>
+      <div class="ds-card">
+        <div class="mb-legend">
+          <span class="mb-legend__item"><span class="mb-legend__swatch mb-legend__swatch--input"></span>Input</span>
+          <span class="mb-legend__item"><span class="mb-legend__swatch mb-legend__swatch--output"></span>Output</span>
+          <span class="mb-legend__item"><span class="mb-legend__swatch mb-legend__swatch--cache"></span>Cache write</span>
+        </div>
+        <div class="mb-list">
+          <div class="mb-row">
+            <span class="mb-row__label">Sonnet</span>
+            <div class="mb-row__track" style="width:100%">
+              <div style="width:100%; display:flex; gap:2px;">
+                <div class="mb-seg mb-seg--input" style="width:0.06%"></div>
+                <div class="mb-seg mb-seg--output" style="width:19.90%"></div>
+                <div class="mb-seg mb-seg--cache" style="width:80.04%"></div>
+              </div>
+            </div>
+            <span class="mb-row__value">1.7M</span>
+            <p class="mb-row__note">+ 25.6M cached (nearly free)</p>
+          </div>
+          <div class="mb-row">
+            <span class="mb-row__label">Fable</span>
+            <div class="mb-row__track">
+              <div style="width:60.2%; display:flex; gap:2px;">
+                <div class="mb-seg mb-seg--input" style="width:1.11%"></div>
+                <div class="mb-seg mb-seg--output" style="width:18.16%"></div>
+                <div class="mb-seg mb-seg--cache" style="width:80.73%"></div>
+              </div>
+            </div>
+            <span class="mb-row__value">1.1M</span>
+            <p class="mb-row__note">+ 30.4M cached (nearly free)</p>
+          </div>
+          <div class="mb-row">
+            <span class="mb-row__label">Opus</span>
+            <div class="mb-row__track">
+              <div style="width:45.7%; display:flex; gap:2px;">
+                <div class="mb-seg mb-seg--input" style="width:0.04%"></div>
+                <div class="mb-seg mb-seg--output" style="width:22.39%"></div>
+                <div class="mb-seg mb-seg--cache" style="width:77.57%"></div>
+              </div>
+            </div>
+            <span class="mb-row__value">799k</span>
+            <p class="mb-row__note">+ 12.8M cached (nearly free)</p>
+          </div>
+          <div class="mb-row">
+            <span class="mb-row__label">Haiku</span>
+            <div class="mb-row__track">
+              <div style="width:9.9%; display:flex; gap:2px;">
+                <div class="mb-seg mb-seg--input" style="width:0.27%"></div>
+                <div class="mb-seg mb-seg--output" style="width:20.37%"></div>
+                <div class="mb-seg mb-seg--cache" style="width:79.36%"></div>
+              </div>
+            </div>
+            <span class="mb-row__value">174k</span>
+            <p class="mb-row__note">+ 1.8M cached (nearly free)</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="ds-section">
+      <h2 class="ds-section-title">Plain — tokens by project</h2>
+      <p class="ds-section-desc">Same magnitude treatment, one hue, different label set.</p>
+      <div class="ds-card">
+        <div class="mb-list">
+          <div class="mb-row">
+            <span class="mb-row__label">ai-usage-dashboard</span>
+            <div class="mb-row__track"><div class="mb-row__fill" style="width:100%"></div></div>
+            <span class="mb-row__value">420k</span>
+          </div>
+          <div class="mb-row">
+            <span class="mb-row__label">worship-duty-app</span>
+            <div class="mb-row__track"><div class="mb-row__fill" style="width:61.9%"></div></div>
+            <span class="mb-row__value">260k</span>
+          </div>
+          <div class="mb-row">
+            <span class="mb-row__label">academy-quiz-app</span>
+            <div class="mb-row__track"><div class="mb-row__fill" style="width:35.7%"></div></div>
+            <span class="mb-row__value">150k</span>
+          </div>
+          <div class="mb-row">
+            <span class="mb-row__label">bible-study-tracker</span>
+            <div class="mb-row__track"><div class="mb-row__fill" style="width:22.6%"></div></div>
+            <span class="mb-row__value">95k</span>
+          </div>
+          <div class="mb-row">
+            <span class="mb-row__label">(no project)</span>
+            <div class="mb-row__track"><div class="mb-row__fill" style="width:9.5%"></div></div>
+            <span class="mb-row__value">40k</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================= DARK ============================= -->
+  <section class="theme-panel" data-theme="dark">
+    <p class="theme-panel-label">Dark</p>
+
+    <div class="ds-section">
+      <h2 class="ds-section-title">Plain — tokens by model</h2>
+      <div class="ds-card">
+        <div class="mb-list">
+          <div class="mb-row">
+            <span class="mb-row__label">Sonnet</span>
+            <div class="mb-row__track"><div class="mb-row__fill" style="width:100%"></div></div>
+            <span class="mb-row__value">349k</span>
+          </div>
+          <div class="mb-row">
+            <span class="mb-row__label">Fable</span>
+            <div class="mb-row__track"><div class="mb-row__fill" style="width:58.1%"></div></div>
+            <span class="mb-row__value">203k</span>
+          </div>
+          <div class="mb-row">
+            <span class="mb-row__label">Opus</span>
+            <div class="mb-row__track"><div class="mb-row__fill" style="width:51.3%"></div></div>
+            <span class="mb-row__value">179k</span>
+          </div>
+          <div class="mb-row">
+            <span class="mb-row__label">Haiku</span>
+            <div class="mb-row__track"><div class="mb-row__fill" style="width:10.3%"></div></div>
+            <span class="mb-row__value">36k</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="ds-section">
+      <h2 class="ds-section-title">Stacked — token type by model</h2>
+      <div class="ds-card">
+        <div class="mb-legend">
+          <span class="mb-legend__item"><span class="mb-legend__swatch mb-legend__swatch--input"></span>Input</span>
+          <span class="mb-legend__item"><span class="mb-legend__swatch mb-legend__swatch--output"></span>Output</span>
+          <span class="mb-legend__item"><span class="mb-legend__swatch mb-legend__swatch--cache"></span>Cache write</span>
+        </div>
+        <div class="mb-list">
+          <div class="mb-row">
+            <span class="mb-row__label">Sonnet</span>
+            <div class="mb-row__track" style="width:100%">
+              <div style="width:100%; display:flex; gap:2px;">
+                <div class="mb-seg mb-seg--input" style="width:0.06%"></div>
+                <div class="mb-seg mb-seg--output" style="width:19.90%"></div>
+                <div class="mb-seg mb-seg--cache" style="width:80.04%"></div>
+              </div>
+            </div>
+            <span class="mb-row__value">1.7M</span>
+            <p class="mb-row__note">+ 25.6M cached (nearly free)</p>
+          </div>
+          <div class="mb-row">
+            <span class="mb-row__label">Fable</span>
+            <div class="mb-row__track">
+              <div style="width:60.2%; display:flex; gap:2px;">
+                <div class="mb-seg mb-seg--input" style="width:1.11%"></div>
+                <div class="mb-seg mb-seg--output" style="width:18.16%"></div>
+                <div class="mb-seg mb-seg--cache" style="width:80.73%"></div>
+              </div>
+            </div>
+            <span class="mb-row__value">1.1M</span>
+            <p class="mb-row__note">+ 30.4M cached (nearly free)</p>
+          </div>
+          <div class="mb-row">
+            <span class="mb-row__label">Opus</span>
+            <div class="mb-row__track">
+              <div style="width:45.7%; display:flex; gap:2px;">
+                <div class="mb-seg mb-seg--input" style="width:0.04%"></div>
+                <div class="mb-seg mb-seg--output" style="width:22.39%"></div>
+                <div class="mb-seg mb-seg--cache" style="width:77.57%"></div>
+              </div>
+            </div>
+            <span class="mb-row__value">799k</span>
+            <p class="mb-row__note">+ 12.8M cached (nearly free)</p>
+          </div>
+          <div class="mb-row">
+            <span class="mb-row__label">Haiku</span>
+            <div class="mb-row__track">
+              <div style="width:9.9%; display:flex; gap:2px;">
+                <div class="mb-seg mb-seg--input" style="width:0.27%"></div>
+                <div class="mb-seg mb-seg--output" style="width:20.37%"></div>
+                <div class="mb-seg mb-seg--cache" style="width:79.36%"></div>
+              </div>
+            </div>
+            <span class="mb-row__value">174k</span>
+            <p class="mb-row__note">+ 1.8M cached (nearly free)</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="ds-section">
+      <h2 class="ds-section-title">Plain — tokens by project</h2>
+      <div class="ds-card">
+        <div class="mb-list">
+          <div class="mb-row">
+            <span class="mb-row__label">ai-usage-dashboard</span>
+            <div class="mb-row__track"><div class="mb-row__fill" style="width:100%"></div></div>
+            <span class="mb-row__value">420k</span>
+          </div>
+          <div class="mb-row">
+            <span class="mb-row__label">worship-duty-app</span>
+            <div class="mb-row__track"><div class="mb-row__fill" style="width:61.9%"></div></div>
+            <span class="mb-row__value">260k</span>
+          </div>
+          <div class="mb-row">
+            <span class="mb-row__label">academy-quiz-app</span>
+            <div class="mb-row__track"><div class="mb-row__fill" style="width:35.7%"></div></div>
+            <span class="mb-row__value">150k</span>
+          </div>
+          <div class="mb-row">
+            <span class="mb-row__label">bible-study-tracker</span>
+            <div class="mb-row__track"><div class="mb-row__fill" style="width:22.6%"></div></div>
+            <span class="mb-row__value">95k</span>
+          </div>
+          <div class="mb-row">
+            <span class="mb-row__label">(no project)</span>
+            <div class="mb-row__track"><div class="mb-row__fill" style="width:9.5%"></div></div>
+            <span class="mb-row__value">40k</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+</body>
+</html>

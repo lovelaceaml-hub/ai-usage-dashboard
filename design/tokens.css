@@ -1,0 +1,492 @@
+/*
+  AI Usage Dashboard — design tokens
+  ===================================
+  Single source of truth for every color, space, radius, type step, and shadow
+  used across design/components/*. Components must reference these custom
+  properties only — never a raw hex or px value.
+
+  Theme handling: light values live on :root. Dark values are declared twice —
+  once under a `prefers-color-scheme: dark` media query (guarded so an explicit
+  light stamp always wins) and once under `:root[data-theme="dark"]` (the
+  viewer's manual toggle). This matches the pattern documented in the dataviz
+  skill's palette reference.
+
+  Categorical chart palette, status colors, and surfaces are taken from the
+  dataviz skill's validated reference palette (references/palette.md) and were
+  re-confirmed with scripts/validate_palette.js for both modes before use here:
+    light -> CVD PASS (worst adjacent ΔE 24.2), contrast WARN on aqua/yellow/
+             magenta (relief required: direct labels, never color-alone)
+    dark  -> contrast PASS, CVD WARN at the 8–12 floor band (relief required:
+             direct labels / gaps / texture, never color-alone)
+  Every component that consumes --chart-series-* ships a legend and/or direct
+  labels for this reason — see chart-theme/ and model-bar/.
+*/
+
+:root {
+  color-scheme: light;
+
+  /* ---------------------------------------------------------------------
+     Spacing scale (4px base)
+  --------------------------------------------------------------------- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 32px;
+  --space-8: 48px;
+  --space-9: 64px;
+
+  /* ---------------------------------------------------------------------
+     Radii
+  --------------------------------------------------------------------- */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-full: 999px;
+
+  /* ---------------------------------------------------------------------
+     Type — system sans throughout, incl. the hero figure (never a display
+     or serif face; see dataviz skill marks-and-anatomy.md).
+  --------------------------------------------------------------------- */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
+    system-ui, sans-serif;
+
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  /* size / line-height pairs */
+  --text-2xs-size: 11px;   --text-2xs-lh: 15px;
+  --text-xs-size: 12px;    --text-xs-lh: 16px;
+  --text-sm-size: 13px;    --text-sm-lh: 18px;
+  --text-base-size: 14px;  --text-base-lh: 20px;
+  --text-md-size: 16px;    --text-md-lh: 22px;
+  --text-lg-size: 20px;    --text-lg-lh: 26px;
+  --text-xl-size: 26px;    --text-xl-lh: 32px;
+  --text-2xl-size: 40px;   --text-2xl-lh: 44px; /* hero figure */
+
+  /* proportional (default) figures for big standalone numbers; tabular is
+     opted into per-component for table rows / axis ticks only */
+  --figures-proportional: normal;
+  --figures-tabular: tabular-nums;
+
+  /* ---------------------------------------------------------------------
+     Chrome & ink — light (dataviz skill palette.md "Chart chrome & ink")
+  --------------------------------------------------------------------- */
+  --bg: #f9f9f7;               /* page plane */
+  --surface: #fcfcfb;          /* card / chart surface */
+  --surface-raised: #ffffff;   /* elevated surface (popovers, dropdowns) */
+  --border: rgba(11, 11, 11, 0.10);
+  --border-strong: rgba(11, 11, 11, 0.18);
+
+  --text-primary: #0b0b0b;
+  --text-secondary: #52514e;
+  --text-muted: #898781;
+
+  --grid: #e1e0d9;             /* hairline gridlines */
+  --axis: #c3c2b7;             /* baseline / axis rule */
+
+  /* one UI accent (links, focus ring, active tab, primary controls) —
+     categorical slot 1 (blue) */
+  --accent: #2a78d6;
+  --accent-hover: #1c5cab;
+  --accent-soft: #e8f0fb;      /* accent wash for hover/selected rows */
+
+  --focus-ring: #2a78d6;
+
+  /* ---------------------------------------------------------------------
+     Status — fixed, reserved meaning, never themed, never reused for a
+     chart series. Same hex both modes (validated at ≥3:1 on both surfaces
+     except light warning/serious, which ship icon+label per skill rule).
+  --------------------------------------------------------------------- */
+  --status-ok: #0ca30c;
+  --status-warning: #fab219;
+  --status-serious: #ec835a;
+  --status-critical: #d03b3b;
+
+  --status-ok-bg: #e7f6e7;
+  --status-warning-bg: #fef3da;
+  --status-serious-bg: #fce7de;
+  --status-critical-bg: #fbe4e4;
+
+  --status-ok-text: #006300;      /* "delta good" success text, light */
+  --status-warning-text: #8a5a00;
+  --status-serious-text: #a3401f;
+  --status-critical-text: #a31d1d;
+
+  /* unfilled meter track = lighter step of the same ramp the fill uses,
+     so severity reads across the whole bar (marks-and-anatomy.md) */
+  --status-ok-track: #cdeecd;
+  --status-warning-track: #fde3ad;
+  --status-serious-track: #f7c9b4;
+  --status-critical-track: #f3bcbc;
+  --status-track-neutral: #e1e0d9; /* default/unset gauge track */
+
+  /* ---------------------------------------------------------------------
+     Per-provider identity accents — drawn from the fixed categorical order
+     (never a bespoke off-system hue). Assigned once, reused everywhere a
+     provider needs an edge/dot/chip color. See design/index.html notes.
+       Claude  -> slot 8 (orange)  — warm, distinct from status hues
+       Codex   -> slot 2 (aqua)    — cool, maximally separated from Claude
+       Gemini  -> slot 1 (blue)    — reserved, provider disabled today
+  --------------------------------------------------------------------- */
+  --provider-claude: #eb6834;
+  --provider-claude-bg: #fce8de;
+  --provider-codex: #1baf7a;
+  --provider-codex-bg: #dff4ec;
+  --provider-gemini: #2a78d6;
+  --provider-gemini-bg: #e8f0fb;
+
+  /* ---------------------------------------------------------------------
+     Categorical chart palette (8 slots, fixed order — dataviz skill)
+     Used for per-model / per-project series in bars, lines, legends.
+     Never cycle past 8; fold overflow into "Other".
+  --------------------------------------------------------------------- */
+  --chart-series-1: #2a78d6; /* blue */
+  --chart-series-2: #1baf7a; /* aqua */
+  --chart-series-3: #eda100; /* yellow */
+  --chart-series-4: #008300; /* green */
+  --chart-series-5: #4a3aa7; /* violet */
+  --chart-series-6: #e34948; /* red */
+  --chart-series-7: #e87ba4; /* magenta */
+  --chart-series-8: #eb6834; /* orange */
+  --chart-series-other: #898781; /* de-emphasis gray, overflow bucket */
+
+  /* Sequential (single hue, blue) — representative steps for magnitude
+     encodings (heatmap-style cells). Light -> dark. */
+  --chart-seq-100: #cde2fb;
+  --chart-seq-250: #86b6ef;
+  --chart-seq-400: #3987e5;
+  --chart-seq-550: #1c5cab;
+  --chart-seq-700: #0d366b;
+
+  /* Diverging pair (blue <-> red), neutral gray midpoint */
+  --chart-div-neg: #e34948;
+  --chart-div-mid: #f0efec;
+  --chart-div-pos: #2a78d6;
+
+  /* Advisor tier tags (T1/T2/T3) — an ORDINAL scale (position in a fixed
+     sequence, like a size tier), not a status. One hue (blue), monotone
+     steps light -> dark, hand-tuned per mode so tag text always clears
+     contrast against its own fill (values picked, not derived live from
+     --chart-seq-*, since the sequential ramp's anchor flips in dark mode
+     and a raw reuse would break white-on-fill contrast at T3). */
+  --tier-1-bg: #e8f0fb;
+  --tier-1-text: #184f95;
+  --tier-2-bg: #9ec5f4;
+  --tier-2-text: #0d366b;
+  --tier-3-bg: #184f95;
+  --tier-3-text: #ffffff;
+
+  /* chart-local chrome (mirrors chrome & ink above; kept as its own slot so
+     a chart mounted on a raised surface can be retargeted independently) */
+  --chart-surface: var(--surface);
+  --chart-grid: var(--grid);
+  --chart-axis: var(--axis);
+  --chart-label: var(--text-muted);
+  --chart-tooltip-bg: var(--surface-raised);
+  --chart-tooltip-border: var(--border-strong);
+
+  /* ---------------------------------------------------------------------
+     Shadows — restrained, native-utility depth, never a marketing glow
+  --------------------------------------------------------------------- */
+  --shadow-sm: 0 1px 2px rgba(11, 11, 11, 0.06);
+  --shadow-md: 0 2px 8px rgba(11, 11, 11, 0.08);
+  --shadow-lg: 0 8px 24px rgba(11, 11, 11, 0.12);
+
+  /* ---------------------------------------------------------------------
+     Motion (used sparingly — gauge fill transitions, tab underline)
+  --------------------------------------------------------------------- */
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+}
+
+/* ==========================================================================
+   Dark theme — OS preference (guarded so an explicit light stamp wins)
+========================================================================== */
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+
+    --bg: #0d0d0d;
+    --surface: #1a1a19;
+    --surface-raised: #232322;
+    --border: rgba(255, 255, 255, 0.10);
+    --border-strong: rgba(255, 255, 255, 0.18);
+
+    --text-primary: #ffffff;
+    --text-secondary: #c3c2b7;
+    --text-muted: #898781;
+
+    --grid: #2c2c2a;
+    --axis: #383835;
+
+    --accent: #3987e5;
+    --accent-hover: #5598e7;
+    --accent-soft: #17263a;
+
+    --focus-ring: #5598e7;
+
+    --status-ok: #0ca30c;
+    --status-warning: #fab219;
+    --status-serious: #ec835a;
+    --status-critical: #d03b3b;
+
+    --status-ok-bg: #143214;
+    --status-warning-bg: #3a2c0d;
+    --status-serious-bg: #3a2118;
+    --status-critical-bg: #3a1414;
+
+    --status-ok-text: #4fd44f;
+    --status-warning-text: #fcc862;
+    --status-serious-text: #f4a480;
+    --status-critical-text: #f28080;
+
+    --status-ok-track: #1f3d1f;
+    --status-warning-track: #4a3a15;
+    --status-serious-track: #4a2c20;
+    --status-critical-track: #4a1e1e;
+    --status-track-neutral: #2c2c2a;
+
+    --provider-claude: #d95926;
+    --provider-claude-bg: #331b0e;
+    --provider-codex: #199e70;
+    --provider-codex-bg: #0f2e24;
+    --provider-gemini: #3987e5;
+    --provider-gemini-bg: #16283f;
+
+    --chart-series-1: #3987e5;
+    --chart-series-2: #199e70;
+    --chart-series-3: #c98500;
+    --chart-series-4: #008300;
+    --chart-series-5: #9085e9;
+    --chart-series-6: #e66767;
+    --chart-series-7: #d55181;
+    --chart-series-8: #d95926;
+    --chart-series-other: #898781;
+
+    --chart-seq-100: #16283f;
+    --chart-seq-250: #184f95;
+    --chart-seq-400: #3987e5;
+    --chart-seq-550: #86b6ef;
+    --chart-seq-700: #cde2fb;
+
+    --chart-div-neg: #e66767;
+    --chart-div-mid: #383835;
+    --chart-div-pos: #3987e5;
+
+
+    --tier-1-bg: #16283f;
+    --tier-1-text: #86b6ef;
+    --tier-2-bg: #1c3a5c;
+    --tier-2-text: #cde2fb;
+    --tier-3-bg: #0d366b;
+    --tier-3-text: #ffffff;
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.30);
+    --shadow-md: 0 2px 10px rgba(0, 0, 0, 0.36);
+    --shadow-lg: 0 10px 28px rgba(0, 0, 0, 0.46);
+  }
+}
+
+/* ==========================================================================
+   Dark theme — explicit viewer toggle (always wins over OS preference).
+   Scoped to `[data-theme="dark"]` rather than `:root[data-theme="dark"]` so
+   it applies whether the attribute is set on <html> (the real dashboard) or
+   on a container div (design previews that show light and dark side by side
+   on one page).
+========================================================================== */
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: #0d0d0d;
+  --surface: #1a1a19;
+  --surface-raised: #232322;
+  --border: rgba(255, 255, 255, 0.10);
+  --border-strong: rgba(255, 255, 255, 0.18);
+
+  --text-primary: #ffffff;
+  --text-secondary: #c3c2b7;
+  --text-muted: #898781;
+
+  --grid: #2c2c2a;
+  --axis: #383835;
+
+  --accent: #3987e5;
+  --accent-hover: #5598e7;
+  --accent-soft: #17263a;
+
+  --focus-ring: #5598e7;
+
+  --status-ok: #0ca30c;
+  --status-warning: #fab219;
+  --status-serious: #ec835a;
+  --status-critical: #d03b3b;
+
+  --status-ok-bg: #143214;
+  --status-warning-bg: #3a2c0d;
+  --status-serious-bg: #3a2118;
+  --status-critical-bg: #3a1414;
+
+  --status-ok-text: #4fd44f;
+  --status-warning-text: #fcc862;
+  --status-serious-text: #f4a480;
+  --status-critical-text: #f28080;
+
+  --status-ok-track: #1f3d1f;
+  --status-warning-track: #4a3a15;
+  --status-serious-track: #4a2c20;
+  --status-critical-track: #4a1e1e;
+  --status-track-neutral: #2c2c2a;
+
+  --provider-claude: #d95926;
+  --provider-claude-bg: #331b0e;
+  --provider-codex: #199e70;
+  --provider-codex-bg: #0f2e24;
+  --provider-gemini: #3987e5;
+  --provider-gemini-bg: #16283f;
+
+  --chart-series-1: #3987e5;
+  --chart-series-2: #199e70;
+  --chart-series-3: #c98500;
+  --chart-series-4: #008300;
+  --chart-series-5: #9085e9;
+  --chart-series-6: #e66767;
+  --chart-series-7: #d55181;
+  --chart-series-8: #d95926;
+  --chart-series-other: #898781;
+
+  --chart-seq-100: #16283f;
+  --chart-seq-250: #184f95;
+  --chart-seq-400: #3987e5;
+  --chart-seq-550: #86b6ef;
+  --chart-seq-700: #cde2fb;
+
+  --chart-div-neg: #e66767;
+  --chart-div-mid: #383835;
+  --chart-div-pos: #3987e5;
+
+
+  --tier-1-bg: #16283f;
+  --tier-1-text: #86b6ef;
+  --tier-2-bg: #1c3a5c;
+  --tier-2-text: #cde2fb;
+  --tier-3-bg: #0d366b;
+  --tier-3-text: #ffffff;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.30);
+  --shadow-md: 0 2px 10px rgba(0, 0, 0, 0.36);
+  --shadow-lg: 0 10px 28px rgba(0, 0, 0, 0.46);
+}
+
+/* ==========================================================================
+   Light theme — explicit reset. Needed so a `[data-theme="light"]` section
+   nested under a dark ancestor (e.g. two side-by-side demo panels on one
+   preview page, or an OS-dark visitor who ends up under the prefers-color-
+   scheme block at :root) reliably resets to light values — an explicitly
+   targeted rule always wins over an inherited custom property.
+========================================================================== */
+[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: #f9f9f7;
+  --surface: #fcfcfb;
+  --surface-raised: #ffffff;
+  --border: rgba(11, 11, 11, 0.10);
+  --border-strong: rgba(11, 11, 11, 0.18);
+
+  --text-primary: #0b0b0b;
+  --text-secondary: #52514e;
+  --text-muted: #898781;
+
+  --grid: #e1e0d9;
+  --axis: #c3c2b7;
+
+  --accent: #2a78d6;
+  --accent-hover: #1c5cab;
+  --accent-soft: #e8f0fb;
+
+  --focus-ring: #2a78d6;
+
+  --status-ok: #0ca30c;
+  --status-warning: #fab219;
+  --status-serious: #ec835a;
+  --status-critical: #d03b3b;
+
+  --status-ok-bg: #e7f6e7;
+  --status-warning-bg: #fef3da;
+  --status-serious-bg: #fce7de;
+  --status-critical-bg: #fbe4e4;
+
+  --status-ok-text: #006300;
+  --status-warning-text: #8a5a00;
+  --status-serious-text: #a3401f;
+  --status-critical-text: #a31d1d;
+
+  --status-ok-track: #cdeecd;
+  --status-warning-track: #fde3ad;
+  --status-serious-track: #f7c9b4;
+  --status-critical-track: #f3bcbc;
+  --status-track-neutral: #e1e0d9;
+
+  --provider-claude: #eb6834;
+  --provider-claude-bg: #fce8de;
+  --provider-codex: #1baf7a;
+  --provider-codex-bg: #dff4ec;
+  --provider-gemini: #2a78d6;
+  --provider-gemini-bg: #e8f0fb;
+
+  --chart-series-1: #2a78d6;
+  --chart-series-2: #1baf7a;
+  --chart-series-3: #eda100;
+  --chart-series-4: #008300;
+  --chart-series-5: #4a3aa7;
+  --chart-series-6: #e34948;
+  --chart-series-7: #e87ba4;
+  --chart-series-8: #eb6834;
+  --chart-series-other: #898781;
+
+  --chart-seq-100: #cde2fb;
+  --chart-seq-250: #86b6ef;
+  --chart-seq-400: #3987e5;
+  --chart-seq-550: #1c5cab;
+  --chart-seq-700: #0d366b;
+
+  --chart-div-neg: #e34948;
+  --chart-div-mid: #f0efec;
+  --chart-div-pos: #2a78d6;
+
+
+  --tier-1-bg: #e8f0fb;
+  --tier-1-text: #184f95;
+  --tier-2-bg: #9ec5f4;
+  --tier-2-text: #0d366b;
+  --tier-3-bg: #184f95;
+  --tier-3-text: #ffffff;
+  --shadow-sm: 0 1px 2px rgba(11, 11, 11, 0.06);
+  --shadow-md: 0 2px 8px rgba(11, 11, 11, 0.08);
+  --shadow-lg: 0 8px 24px rgba(11, 11, 11, 0.12);
+}
+
+/* ==========================================================================
+   Base resets shared by every preview page
+========================================================================== */
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-base-size);
+  line-height: var(--text-base-lh);
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: var(--accent-soft);
+}

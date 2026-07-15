@@ -1,0 +1,185 @@
+<!-- @dsCard group="Foundations" -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Foundations — AI Usage Dashboard Design</title>
+<link rel="stylesheet" href="../../tokens.css">
+<link rel="stylesheet" href="./component.css">
+<style>
+  .preview-page { max-width: 1100px; margin: 0 auto; padding: var(--space-7) var(--space-6) var(--space-9); }
+  .preview-header { margin-bottom: var(--space-7); }
+  .preview-title { font-size: var(--text-xl-size); line-height: var(--text-xl-lh); font-weight: var(--weight-semibold); margin: 0; }
+  .preview-subtitle { color: var(--text-secondary); font-size: var(--text-sm-size); margin: var(--space-1) 0 0; max-width: 640px; }
+  .theme-panel { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-6); margin-bottom: var(--space-6); }
+  .theme-panel-label { font-size: var(--text-xs-size); text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); font-weight: var(--weight-semibold); margin: 0 0 var(--space-5); }
+</style>
+</head>
+<body>
+<div class="preview-page">
+  <div class="preview-header">
+    <h1 class="preview-title">Foundations</h1>
+    <p class="preview-subtitle">Color, type, spacing, radii, and shadow tokens — the raw material every other component is built from. Every value below is a CSS custom property from <code>tokens.css</code>; no component ever hard-codes a hex or a pixel.</p>
+  </div>
+
+  <!-- ============================= LIGHT ============================= -->
+  <section class="theme-panel" data-theme="light">
+    <p class="theme-panel-label">Light</p>
+
+    <div class="ds-section">
+      <h2 class="ds-section-title">Color</h2>
+      <p class="ds-section-desc">Chrome &amp; ink, status, provider accents, and the categorical chart palette (8 fixed slots, validated for CVD separation and contrast).</p>
+      <div class="ds-color-grid">
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--bg)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">bg</span><span class="ds-swatch-value">page plane</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--surface)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">surface</span><span class="ds-swatch-value">card / chart</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--surface-raised)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">surface-raised</span><span class="ds-swatch-value">popover</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--border-strong)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">border-strong</span><span class="ds-swatch-value">hairline ring</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--text-primary)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">text-primary</span><span class="ds-swatch-value">#0b0b0b</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--text-secondary)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">text-secondary</span><span class="ds-swatch-value">#52514e</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--text-muted)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">text-muted</span><span class="ds-swatch-value">axis / caption</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--accent)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">accent</span><span class="ds-swatch-value">links, focus</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--status-ok)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">status-ok</span><span class="ds-swatch-value">&lt; 80%</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--status-warning)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">status-warning</span><span class="ds-swatch-value">&ge; 80%</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--status-serious)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">status-serious</span><span class="ds-swatch-value">reserved</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--status-critical)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">status-critical</span><span class="ds-swatch-value">&ge; 95%</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--provider-claude)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">provider-claude</span><span class="ds-swatch-value">slot 8</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--provider-codex)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">provider-codex</span><span class="ds-swatch-value">slot 2</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--provider-gemini)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">provider-gemini</span><span class="ds-swatch-value">slot 1, reserved</span></div></div>
+      </div>
+      <p class="ds-section-desc" style="margin-top:var(--space-4)">Categorical series (fixed order, never cycled):</p>
+      <div class="ds-color-grid">
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--chart-series-1)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">series-1 blue</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--chart-series-2)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">series-2 aqua</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--chart-series-3)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">series-3 yellow</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--chart-series-4)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">series-4 green</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--chart-series-5)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">series-5 violet</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--chart-series-6)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">series-6 red</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--chart-series-7)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">series-7 magenta</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--chart-series-8)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">series-8 orange</span></div></div>
+      </div>
+    </div>
+
+    <div class="ds-section">
+      <h2 class="ds-section-title">Type scale</h2>
+      <p class="ds-section-desc">System sans throughout (SF via -apple-system). Proportional figures on big standalone numbers; tabular figures only in aligned columns.</p>
+      <div class="ds-type-row"><span class="ds-type-label">2xl / 40·44 · hero</span><p class="ds-type-sample" style="font-size:var(--text-2xl-size);line-height:var(--text-2xl-lh);font-weight:var(--weight-semibold)">75%</p></div>
+      <div class="ds-type-row"><span class="ds-type-label">xl / 26·32 · semibold</span><p class="ds-type-sample" style="font-size:var(--text-xl-size);line-height:var(--text-xl-lh);font-weight:var(--weight-semibold)">Overview</p></div>
+      <div class="ds-type-row"><span class="ds-type-label">lg / 20·26 · semibold</span><p class="ds-type-sample" style="font-size:var(--text-lg-size);line-height:var(--text-lg-lh);font-weight:var(--weight-semibold)">5-hour limit</p></div>
+      <div class="ds-type-row"><span class="ds-type-label">md / 16·22 · medium</span><p class="ds-type-sample" style="font-size:var(--text-md-size);line-height:var(--text-md-lh);font-weight:var(--weight-medium)">Claude · Max plan</p></div>
+      <div class="ds-type-row"><span class="ds-type-label">base / 14·20 · regular</span><p class="ds-type-sample" style="font-size:var(--text-base-size);line-height:var(--text-base-lh)">Resets today 10:00 PM</p></div>
+      <div class="ds-type-row"><span class="ds-type-label">sm / 13·18 · regular</span><p class="ds-type-sample" style="font-size:var(--text-sm-size);line-height:var(--text-sm-lh);color:var(--text-secondary)">Weekly limit, all Claude models combined</p></div>
+      <div class="ds-type-row"><span class="ds-type-label">xs / 12·16 · medium</span><p class="ds-type-sample" style="font-size:var(--text-xs-size);line-height:var(--text-xs-lh);font-weight:var(--weight-medium);color:var(--text-muted)">UPDATED 12S AGO</p></div>
+      <div class="ds-type-row"><span class="ds-type-label">2xs / 11·15 · medium</span><p class="ds-type-sample" style="font-size:var(--text-2xs-size);line-height:var(--text-2xs-lh);font-weight:var(--weight-medium);color:var(--text-muted)">T2 · SONNET-ADEQUATE</p></div>
+    </div>
+
+    <div class="ds-section">
+      <h2 class="ds-section-title">Spacing</h2>
+      <p class="ds-section-desc">4px base scale.</p>
+      <div class="ds-spacing-row"><span class="ds-spacing-label">space-1 · 4px</span><div class="ds-spacing-bar" style="width:var(--space-1)"></div></div>
+      <div class="ds-spacing-row"><span class="ds-spacing-label">space-2 · 8px</span><div class="ds-spacing-bar" style="width:var(--space-2)"></div></div>
+      <div class="ds-spacing-row"><span class="ds-spacing-label">space-3 · 12px</span><div class="ds-spacing-bar" style="width:var(--space-3)"></div></div>
+      <div class="ds-spacing-row"><span class="ds-spacing-label">space-4 · 16px</span><div class="ds-spacing-bar" style="width:var(--space-4)"></div></div>
+      <div class="ds-spacing-row"><span class="ds-spacing-label">space-5 · 20px</span><div class="ds-spacing-bar" style="width:var(--space-5)"></div></div>
+      <div class="ds-spacing-row"><span class="ds-spacing-label">space-6 · 24px</span><div class="ds-spacing-bar" style="width:var(--space-6)"></div></div>
+      <div class="ds-spacing-row"><span class="ds-spacing-label">space-7 · 32px</span><div class="ds-spacing-bar" style="width:var(--space-7)"></div></div>
+      <div class="ds-spacing-row"><span class="ds-spacing-label">space-8 · 48px</span><div class="ds-spacing-bar" style="width:var(--space-8)"></div></div>
+      <div class="ds-spacing-row"><span class="ds-spacing-label">space-9 · 64px</span><div class="ds-spacing-bar" style="width:var(--space-9)"></div></div>
+    </div>
+
+    <div class="ds-section">
+      <h2 class="ds-section-title">Radii &amp; shadow</h2>
+      <div class="ds-radius-row" style="margin-bottom:var(--space-6)">
+        <div class="ds-radius-item"><div class="ds-radius-box" style="border-radius:var(--radius-sm)"></div><span class="ds-radius-label">sm · 6px</span></div>
+        <div class="ds-radius-item"><div class="ds-radius-box" style="border-radius:var(--radius-md)"></div><span class="ds-radius-label">md · 10px</span></div>
+        <div class="ds-radius-item"><div class="ds-radius-box" style="border-radius:var(--radius-lg)"></div><span class="ds-radius-label">lg · 14px</span></div>
+        <div class="ds-radius-item"><div class="ds-radius-box" style="border-radius:var(--radius-full)"></div><span class="ds-radius-label">full</span></div>
+      </div>
+      <div class="ds-shadow-row">
+        <div class="ds-shadow-item" style="box-shadow:var(--shadow-sm)">shadow-sm</div>
+        <div class="ds-shadow-item" style="box-shadow:var(--shadow-md)">shadow-md</div>
+        <div class="ds-shadow-item" style="box-shadow:var(--shadow-lg)">shadow-lg</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================= DARK ============================= -->
+  <section class="theme-panel" data-theme="dark">
+    <p class="theme-panel-label">Dark</p>
+
+    <div class="ds-section">
+      <h2 class="ds-section-title">Color</h2>
+      <p class="ds-section-desc">Same roles, stepped for the dark surface — not an automatic filter flip.</p>
+      <div class="ds-color-grid">
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--bg)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">bg</span><span class="ds-swatch-value">page plane</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--surface)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">surface</span><span class="ds-swatch-value">card / chart</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--surface-raised)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">surface-raised</span><span class="ds-swatch-value">popover</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--border-strong)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">border-strong</span><span class="ds-swatch-value">hairline ring</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--text-primary)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">text-primary</span><span class="ds-swatch-value">#ffffff</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--text-secondary)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">text-secondary</span><span class="ds-swatch-value">#c3c2b7</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--text-muted)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">text-muted</span><span class="ds-swatch-value">axis / caption</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--accent)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">accent</span><span class="ds-swatch-value">links, focus</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--status-ok)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">status-ok</span><span class="ds-swatch-value">&lt; 80%</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--status-warning)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">status-warning</span><span class="ds-swatch-value">&ge; 80%</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--status-serious)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">status-serious</span><span class="ds-swatch-value">reserved</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--status-critical)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">status-critical</span><span class="ds-swatch-value">&ge; 95%</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--provider-claude)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">provider-claude</span><span class="ds-swatch-value">slot 8</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--provider-codex)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">provider-codex</span><span class="ds-swatch-value">slot 2</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--provider-gemini)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">provider-gemini</span><span class="ds-swatch-value">slot 1, reserved</span></div></div>
+      </div>
+      <p class="ds-section-desc" style="margin-top:var(--space-4)">Categorical series (fixed order, never cycled):</p>
+      <div class="ds-color-grid">
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--chart-series-1)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">series-1 blue</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--chart-series-2)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">series-2 aqua</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--chart-series-3)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">series-3 yellow</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--chart-series-4)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">series-4 green</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--chart-series-5)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">series-5 violet</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--chart-series-6)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">series-6 red</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--chart-series-7)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">series-7 magenta</span></div></div>
+        <div class="ds-swatch"><div class="ds-swatch-fill" style="background:var(--chart-series-8)"></div><div class="ds-swatch-meta"><span class="ds-swatch-name">series-8 orange</span></div></div>
+      </div>
+    </div>
+
+    <div class="ds-section">
+      <h2 class="ds-section-title">Type scale</h2>
+      <div class="ds-type-row"><span class="ds-type-label">2xl / 40·44 · hero</span><p class="ds-type-sample" style="font-size:var(--text-2xl-size);line-height:var(--text-2xl-lh);font-weight:var(--weight-semibold)">75%</p></div>
+      <div class="ds-type-row"><span class="ds-type-label">xl / 26·32 · semibold</span><p class="ds-type-sample" style="font-size:var(--text-xl-size);line-height:var(--text-xl-lh);font-weight:var(--weight-semibold)">Overview</p></div>
+      <div class="ds-type-row"><span class="ds-type-label">lg / 20·26 · semibold</span><p class="ds-type-sample" style="font-size:var(--text-lg-size);line-height:var(--text-lg-lh);font-weight:var(--weight-semibold)">5-hour limit</p></div>
+      <div class="ds-type-row"><span class="ds-type-label">md / 16·22 · medium</span><p class="ds-type-sample" style="font-size:var(--text-md-size);line-height:var(--text-md-lh);font-weight:var(--weight-medium)">Claude · Max plan</p></div>
+      <div class="ds-type-row"><span class="ds-type-label">base / 14·20 · regular</span><p class="ds-type-sample" style="font-size:var(--text-base-size);line-height:var(--text-base-lh)">Resets today 10:00 PM</p></div>
+      <div class="ds-type-row"><span class="ds-type-label">sm / 13·18 · regular</span><p class="ds-type-sample" style="font-size:var(--text-sm-size);line-height:var(--text-sm-lh);color:var(--text-secondary)">Weekly limit, all Claude models combined</p></div>
+      <div class="ds-type-row"><span class="ds-type-label">xs / 12·16 · medium</span><p class="ds-type-sample" style="font-size:var(--text-xs-size);line-height:var(--text-xs-lh);font-weight:var(--weight-medium);color:var(--text-muted)">UPDATED 12S AGO</p></div>
+      <div class="ds-type-row"><span class="ds-type-label">2xs / 11·15 · medium</span><p class="ds-type-sample" style="font-size:var(--text-2xs-size);line-height:var(--text-2xs-lh);font-weight:var(--weight-medium);color:var(--text-muted)">T2 · SONNET-ADEQUATE</p></div>
+    </div>
+
+    <div class="ds-section">
+      <h2 class="ds-section-title">Spacing</h2>
+      <div class="ds-spacing-row"><span class="ds-spacing-label">space-1 · 4px</span><div class="ds-spacing-bar" style="width:var(--space-1)"></div></div>
+      <div class="ds-spacing-row"><span class="ds-spacing-label">space-2 · 8px</span><div class="ds-spacing-bar" style="width:var(--space-2)"></div></div>
+      <div class="ds-spacing-row"><span class="ds-spacing-label">space-3 · 12px</span><div class="ds-spacing-bar" style="width:var(--space-3)"></div></div>
+      <div class="ds-spacing-row"><span class="ds-spacing-label">space-4 · 16px</span><div class="ds-spacing-bar" style="width:var(--space-4)"></div></div>
+      <div class="ds-spacing-row"><span class="ds-spacing-label">space-5 · 20px</span><div class="ds-spacing-bar" style="width:var(--space-5)"></div></div>
+      <div class="ds-spacing-row"><span class="ds-spacing-label">space-6 · 24px</span><div class="ds-spacing-bar" style="width:var(--space-6)"></div></div>
+      <div class="ds-spacing-row"><span class="ds-spacing-label">space-7 · 32px</span><div class="ds-spacing-bar" style="width:var(--space-7)"></div></div>
+      <div class="ds-spacing-row"><span class="ds-spacing-label">space-8 · 48px</span><div class="ds-spacing-bar" style="width:var(--space-8)"></div></div>
+      <div class="ds-spacing-row"><span class="ds-spacing-label">space-9 · 64px</span><div class="ds-spacing-bar" style="width:var(--space-9)"></div></div>
+    </div>
+
+    <div class="ds-section">
+      <h2 class="ds-section-title">Radii &amp; shadow</h2>
+      <div class="ds-radius-row" style="margin-bottom:var(--space-6)">
+        <div class="ds-radius-item"><div class="ds-radius-box" style="border-radius:var(--radius-sm)"></div><span class="ds-radius-label">sm · 6px</span></div>
+        <div class="ds-radius-item"><div class="ds-radius-box" style="border-radius:var(--radius-md)"></div><span class="ds-radius-label">md · 10px</span></div>
+        <div class="ds-radius-item"><div class="ds-radius-box" style="border-radius:var(--radius-lg)"></div><span class="ds-radius-label">lg · 14px</span></div>
+        <div class="ds-radius-item"><div class="ds-radius-box" style="border-radius:var(--radius-full)"></div><span class="ds-radius-label">full</span></div>
+      </div>
+      <div class="ds-shadow-row">
+        <div class="ds-shadow-item" style="box-shadow:var(--shadow-sm)">shadow-sm</div>
+        <div class="ds-shadow-item" style="box-shadow:var(--shadow-md)">shadow-md</div>
+        <div class="ds-shadow-item" style="box-shadow:var(--shadow-lg)">shadow-lg</div>
+      </div>
+    </div>
+  </section>
+</div>
+</body>
+</html>

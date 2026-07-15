@@ -1,0 +1,104 @@
+/* Model bar — horizontal bars comparing token usage across models or
+   projects. This is a magnitude comparison (job: "compare magnitude, low to
+   high"), so the plain variant uses ONE hue per the dataviz skill's
+   color-formula (a value ramp on nominal categories is an anti-pattern) —
+   never a different color per model. The stacked variant is the one place
+   color earns identity work: input vs. output vs. cache-write ARE distinct
+   categories, so it takes 3 fixed categorical slots plus a legend.
+
+   Mark spec: bars are 18px thick (under the 24px cap), 4px rounded at the
+   data-end, square at the baseline; stacked segments keep a 2px surface gap
+   between them instead of a border. */
+
+.mb-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.mb-row {
+  display: grid;
+  grid-template-columns: 112px 1fr 72px;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.mb-row__label {
+  font-size: var(--text-sm-size);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mb-row__track {
+  height: 18px;
+  background: var(--grid);
+  border-radius: 0 4px 4px 0;
+  overflow: hidden;
+  display: flex;
+}
+
+.mb-row__fill {
+  height: 100%;
+  background: var(--chart-series-1);
+  border-radius: 0 4px 4px 0;
+}
+
+.mb-row__value {
+  font-size: var(--text-sm-size);
+  color: var(--text-secondary);
+  text-align: right;
+  font-variant-numeric: var(--figures-tabular);
+}
+
+/* ---- stacked variant: input / output / cache-write, categorical ---- */
+.mb-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin-bottom: var(--space-1);
+}
+
+.mb-legend__item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs-size);
+  color: var(--text-secondary);
+}
+
+.mb-legend__swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  flex: none;
+}
+
+.mb-legend__swatch--input { background: var(--chart-series-1); }
+.mb-legend__swatch--output { background: var(--chart-series-2); }
+.mb-legend__swatch--cache { background: var(--chart-series-3); }
+
+.mb-row__track--stacked {
+  gap: 2px;
+  background: var(--surface);
+}
+
+.mb-seg {
+  height: 100%;
+}
+
+.mb-seg--input { background: var(--chart-series-1); }
+.mb-seg--output { background: var(--chart-series-2); }
+.mb-seg--cache { background: var(--chart-series-3); }
+
+.mb-row__track--stacked .mb-seg:first-child { border-radius: 0 0 0 0; }
+.mb-row__track--stacked .mb-seg:last-child { border-radius: 0 4px 4px 0; }
+
+.mb-row__note {
+  grid-column: 2 / 4;
+  font-size: var(--text-2xs-size);
+  color: var(--text-muted);
+  margin-top: 2px;
+}

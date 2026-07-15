@@ -1,0 +1,91 @@
+/* Session row — one row of a session list/table: which project, when,
+   which models were used, how many tokens, and the advisor's tier verdict
+   for that session. Tier tag color is the ORDINAL blue ramp (--tier-*
+   tokens in tokens.css) — a session's tier is a position in a fixed
+   sequence, not a good/bad status. */
+
+.sr-table {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
+}
+
+.sr-head {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr 1.4fr 0.8fr 90px;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-2);
+  font-size: var(--text-2xs-size);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  font-weight: var(--weight-semibold);
+}
+
+.sr-row {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr 1.4fr 0.8fr 90px;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-2);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-sm-size);
+}
+
+.sr-row:hover {
+  background: var(--accent-soft);
+}
+
+.sr-project {
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sr-when {
+  color: var(--text-secondary);
+  font-size: var(--text-xs-size);
+}
+
+.sr-models {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.sr-model-tag {
+  font-size: var(--text-2xs-size);
+  padding: 1px 7px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.sr-tokens {
+  text-align: right;
+  font-variant-numeric: var(--figures-tabular);
+  color: var(--text-primary);
+}
+
+/* ---- tier tag, shared visual language with advisor-card ---- */
+.tier-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: var(--radius-full);
+  font-size: var(--text-2xs-size);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.02em;
+  border: 1px solid var(--border-strong);
+  white-space: nowrap;
+}
+
+.tier-tag[data-tier="t1"] { background: var(--tier-1-bg); color: var(--tier-1-text); }
+.tier-tag[data-tier="t2"] { background: var(--tier-2-bg); color: var(--tier-2-text); }
+.tier-tag[data-tier="t3"] { background: var(--tier-3-bg); color: var(--tier-3-text); }

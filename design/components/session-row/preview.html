@@ -1,0 +1,122 @@
+<!-- @dsCard group="Breakdowns" -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Session row — AI Usage Dashboard Design</title>
+<link rel="stylesheet" href="../../tokens.css">
+<link rel="stylesheet" href="./component.css">
+<style>
+  .preview-page { max-width: 1100px; margin: 0 auto; padding: var(--space-7) var(--space-6) var(--space-9); }
+  .preview-header { margin-bottom: var(--space-7); }
+  .preview-title { font-size: var(--text-xl-size); line-height: var(--text-xl-lh); font-weight: var(--weight-semibold); margin: 0; }
+  .preview-subtitle { color: var(--text-secondary); font-size: var(--text-sm-size); margin: var(--space-1) 0 0; max-width: 680px; }
+  .theme-panel { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-6); margin-bottom: var(--space-6); }
+  .theme-panel-label { font-size: var(--text-xs-size); text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); font-weight: var(--weight-semibold); margin: 0 0 var(--space-5); }
+  .ds-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-2) var(--space-4); }
+</style>
+</head>
+<body>
+<div class="preview-page">
+  <div class="preview-header">
+    <h1 class="preview-title">Session row</h1>
+    <p class="preview-subtitle">One row per coding session: project, when, which models it used, total tokens, and the advisor's tier verdict. Row hover uses the accent wash; the tier tag reuses the ordinal blue tier tokens shared with advisor-card.</p>
+  </div>
+
+  <!-- ============================= LIGHT ============================= -->
+  <section class="theme-panel" data-theme="light">
+    <p class="theme-panel-label">Light</p>
+    <div class="ds-card">
+      <div class="sr-table">
+        <div class="sr-head">
+          <span>Project</span><span>When</span><span>Models</span><span>Tokens</span><span>Tier</span>
+        </div>
+        <div class="sr-row">
+          <span class="sr-project">ai-usage-dashboard</span>
+          <span class="sr-when">Today, 2:41 PM</span>
+          <span class="sr-models"><span class="sr-model-tag">Sonnet</span></span>
+          <span class="sr-tokens">18.2k</span>
+          <span class="tier-tag" data-tier="t2">T2</span>
+        </div>
+        <div class="sr-row">
+          <span class="sr-project">worship-duty-app</span>
+          <span class="sr-when">Today, 1:05 PM</span>
+          <span class="sr-models"><span class="sr-model-tag">Haiku</span></span>
+          <span class="sr-tokens">3.4k</span>
+          <span class="tier-tag" data-tier="t1">T1</span>
+        </div>
+        <div class="sr-row">
+          <span class="sr-project">academy-quiz-app</span>
+          <span class="sr-when">Today, 11:20 AM</span>
+          <span class="sr-models"><span class="sr-model-tag">Opus</span><span class="sr-model-tag">Sonnet</span></span>
+          <span class="sr-tokens">92.7k</span>
+          <span class="tier-tag" data-tier="t3">T3</span>
+        </div>
+        <div class="sr-row">
+          <span class="sr-project">bible-study-tracker</span>
+          <span class="sr-when">Yesterday, 4:52 PM</span>
+          <span class="sr-models"><span class="sr-model-tag">Fable</span></span>
+          <span class="sr-tokens">211k</span>
+          <span class="tier-tag" data-tier="t3">T3</span>
+        </div>
+        <div class="sr-row">
+          <span class="sr-project">(no project)</span>
+          <span class="sr-when">Yesterday, 9:14 AM</span>
+          <span class="sr-models"><span class="sr-model-tag">Sonnet</span></span>
+          <span class="sr-tokens">6.1k</span>
+          <span class="tier-tag" data-tier="t2">T2</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================= DARK ============================= -->
+  <section class="theme-panel" data-theme="dark">
+    <p class="theme-panel-label">Dark</p>
+    <div class="ds-card">
+      <div class="sr-table">
+        <div class="sr-head">
+          <span>Project</span><span>When</span><span>Models</span><span>Tokens</span><span>Tier</span>
+        </div>
+        <div class="sr-row">
+          <span class="sr-project">ai-usage-dashboard</span>
+          <span class="sr-when">Today, 2:41 PM</span>
+          <span class="sr-models"><span class="sr-model-tag">Sonnet</span></span>
+          <span class="sr-tokens">18.2k</span>
+          <span class="tier-tag" data-tier="t2">T2</span>
+        </div>
+        <div class="sr-row">
+          <span class="sr-project">worship-duty-app</span>
+          <span class="sr-when">Today, 1:05 PM</span>
+          <span class="sr-models"><span class="sr-model-tag">Haiku</span></span>
+          <span class="sr-tokens">3.4k</span>
+          <span class="tier-tag" data-tier="t1">T1</span>
+        </div>
+        <div class="sr-row">
+          <span class="sr-project">academy-quiz-app</span>
+          <span class="sr-when">Today, 11:20 AM</span>
+          <span class="sr-models"><span class="sr-model-tag">Opus</span><span class="sr-model-tag">Sonnet</span></span>
+          <span class="sr-tokens">92.7k</span>
+          <span class="tier-tag" data-tier="t3">T3</span>
+        </div>
+        <div class="sr-row">
+          <span class="sr-project">bible-study-tracker</span>
+          <span class="sr-when">Yesterday, 4:52 PM</span>
+          <span class="sr-models"><span class="sr-model-tag">Fable</span></span>
+          <span class="sr-tokens">211k</span>
+          <span class="tier-tag" data-tier="t3">T3</span>
+        </div>
+        <div class="sr-row">
+          <span class="sr-project">(no project)</span>
+          <span class="sr-when">Yesterday, 9:14 AM</span>
+          <span class="sr-models"><span class="sr-model-tag">Sonnet</span></span>
+          <span class="sr-tokens">6.1k</span>
+          <span class="tier-tag" data-tier="t2">T2</span>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+</body>
+</html>

@@ -9,7 +9,7 @@
   },
   "alertThresholds": [80, 95],
   "providers": {
-    "claude": { "enabled": true, "staleAfterMin": 30 },
+    "claude": { "enabled": true, "staleAfterMin": 60 },
     "codex": { "enabled": true, "networkFallback": true, "staleAfterMin": 120 },
     "gemini": { "enabled": false }
   },

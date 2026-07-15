@@ -1,0 +1,155 @@
+/* Foundations — swatches for color, type, and spacing.
+   These are preview-only display classes (not shipped in the dashboard UI
+   itself), but they draw exclusively from tokens.css so they double as a
+   living reference for what every token resolves to. */
+
+.ds-section {
+  margin-bottom: var(--space-8);
+}
+
+.ds-section-title {
+  font-size: var(--text-lg-size);
+  line-height: var(--text-lg-lh);
+  font-weight: var(--weight-semibold);
+  margin: 0 0 var(--space-1);
+}
+
+.ds-section-desc {
+  font-size: var(--text-sm-size);
+  line-height: var(--text-sm-lh);
+  color: var(--text-secondary);
+  margin: 0 0 var(--space-5);
+  max-width: 640px;
+}
+
+/* ---- color grid ---- */
+.ds-color-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: var(--space-3);
+}
+
+.ds-swatch {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.ds-swatch-fill {
+  height: 56px;
+}
+
+.ds-swatch-meta {
+  padding: var(--space-2) var(--space-3);
+}
+
+.ds-swatch-name {
+  font-size: var(--text-xs-size);
+  line-height: var(--text-xs-lh);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  display: block;
+}
+
+.ds-swatch-value {
+  font-size: var(--text-2xs-size);
+  line-height: var(--text-2xs-lh);
+  color: var(--text-muted);
+  font-variant-numeric: var(--figures-tabular);
+  display: block;
+}
+
+/* ---- type scale ---- */
+.ds-type-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-4);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.ds-type-row:last-child {
+  border-bottom: none;
+}
+
+.ds-type-label {
+  width: 148px;
+  flex: none;
+  font-size: var(--text-xs-size);
+  color: var(--text-muted);
+  font-variant-numeric: var(--figures-tabular);
+}
+
+.ds-type-sample {
+  color: var(--text-primary);
+  margin: 0;
+}
+
+/* ---- spacing scale ---- */
+.ds-spacing-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-2) 0;
+}
+
+.ds-spacing-label {
+  width: 90px;
+  flex: none;
+  font-size: var(--text-xs-size);
+  color: var(--text-muted);
+  font-variant-numeric: var(--figures-tabular);
+}
+
+.ds-spacing-bar {
+  height: 12px;
+  background: var(--accent);
+  border-radius: 3px;
+}
+
+/* ---- radii ---- */
+.ds-radius-row {
+  display: flex;
+  gap: var(--space-5);
+  flex-wrap: wrap;
+}
+
+.ds-radius-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.ds-radius-box {
+  width: 64px;
+  height: 64px;
+  background: var(--accent-soft);
+  border: 1px solid var(--border-strong);
+}
+
+.ds-radius-label {
+  font-size: var(--text-2xs-size);
+  color: var(--text-muted);
+}
+
+/* ---- shadows ---- */
+.ds-shadow-row {
+  display: flex;
+  gap: var(--space-6);
+  flex-wrap: wrap;
+}
+
+.ds-shadow-item {
+  width: 120px;
+  height: 72px;
+  background: var(--surface-raised);
+  border-radius: var(--radius-md);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: var(--space-2);
+  font-size: var(--text-2xs-size);
+  color: var(--text-muted);
+}
