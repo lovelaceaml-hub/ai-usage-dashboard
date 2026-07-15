@@ -1,0 +1,39 @@
+{
+  "port": 8990,
+  "dataDir": "data",
+  "pollIntervals": {
+    "claudeLimitsSec": 180,
+    "codexLimitsSec": 60,
+    "transcriptIngestSec": 120,
+    "statusWriteSec": 30
+  },
+  "alertThresholds": [80, 95],
+  "providers": {
+    "claude": { "enabled": true },
+    "codex": { "enabled": true, "networkFallback": true, "staleAfterMin": 120 },
+    "gemini": { "enabled": false }
+  },
+  "modelWeights": {
+    "comment": "Estimates of how heavily each model counts against subscription limits, relative to a baseline of 1.0. Tunable without code changes.",
+    "claude": {
+      "fable": 5.0,
+      "opus": 5.0,
+      "sonnet": 1.0,
+      "haiku": 0.25,
+      "default": 1.0
+    },
+    "codex": {
+      "default": 1.0,
+      "mini": 0.25
+    }
+  },
+  "modelLadders": {
+    "comment": "Advisor tier -> representative model per provider (T1 cheapest adequate, T2 middle, T3 top).",
+    "claude": { "T1": "haiku", "T2": "sonnet", "T3": "opus" },
+    "codex": { "T1": "mini", "T2": "standard", "T3": "sol" }
+  },
+  "menubar": {
+    "refreshSec": 30,
+    "providerLabels": { "claude": "C", "codex": "X", "gemini": "G" }
+  }
+}

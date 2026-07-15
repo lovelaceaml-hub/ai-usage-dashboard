@@ -1,0 +1,6 @@
+data/
+node_modules/
+menubar/.build/
+build/
+.DS_Store
+*.log

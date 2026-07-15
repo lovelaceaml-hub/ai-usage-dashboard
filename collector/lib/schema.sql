@@ -1,0 +1,100 @@
+-- AI Usage Dashboard schema. db.js applies this on startup (idempotent).
+PRAGMA journal_mode = WAL;
+
+CREATE TABLE IF NOT EXISTS usage_events (
+  request_id      TEXT PRIMARY KEY,
+  provider        TEXT NOT NULL,
+  session_id      TEXT NOT NULL,
+  project         TEXT NOT NULL,
+  model           TEXT NOT NULL,
+  ts              TEXT NOT NULL,            -- ISO 8601 UTC
+  input           INTEGER NOT NULL DEFAULT 0,
+  output          INTEGER NOT NULL DEFAULT 0,
+  cache_creation  INTEGER NOT NULL DEFAULT 0,
+  cache_read      INTEGER NOT NULL DEFAULT 0,
+  cache_1h        INTEGER NOT NULL DEFAULT 0,
+  cache_5m        INTEGER NOT NULL DEFAULT 0,
+  web_search      INTEGER NOT NULL DEFAULT 0,
+  web_fetch       INTEGER NOT NULL DEFAULT 0,
+  reasoning_output INTEGER NOT NULL DEFAULT 0,
+  is_subagent     INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_events_ts ON usage_events (ts);
+CREATE INDEX IF NOT EXISTS idx_events_session ON usage_events (session_id);
+CREATE INDEX IF NOT EXISTS idx_events_provider_model ON usage_events (provider, model);
+
+CREATE TABLE IF NOT EXISTS limit_snapshots (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  provider     TEXT NOT NULL,
+  window_key   TEXT NOT NULL,
+  utilization  REAL NOT NULL,
+  resets_at    TEXT,
+  captured_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_snapshots_lookup ON limit_snapshots (provider, window_key, captured_at);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  session_id     TEXT PRIMARY KEY,
+  provider       TEXT NOT NULL,
+  project        TEXT NOT NULL,
+  started_at     TEXT,
+  ended_at       TEXT,
+  turns          INTEGER NOT NULL DEFAULT 0,
+  models_json    TEXT NOT NULL DEFAULT '{}',  -- {model: outputTokens}
+  input          INTEGER NOT NULL DEFAULT 0,
+  output         INTEGER NOT NULL DEFAULT 0,
+  cache_read     INTEGER NOT NULL DEFAULT 0,
+  cache_creation INTEGER NOT NULL DEFAULT 0,
+  tool_calls     INTEGER NOT NULL DEFAULT 0,
+  subagent_count INTEGER NOT NULL DEFAULT 0,
+  files_edited   INTEGER NOT NULL DEFAULT 0,
+  first_prompt   TEXT
+);
+
+CREATE TABLE IF NOT EXISTS daily_rollups (
+  day            TEXT NOT NULL,               -- YYYY-MM-DD (local time)
+  provider       TEXT NOT NULL,
+  model          TEXT NOT NULL,
+  project        TEXT NOT NULL,
+  input          INTEGER NOT NULL DEFAULT 0,
+  output         INTEGER NOT NULL DEFAULT 0,
+  cache_read     INTEGER NOT NULL DEFAULT 0,
+  cache_creation INTEGER NOT NULL DEFAULT 0,
+  weighted       INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, provider, model, project)
+);
+
+CREATE TABLE IF NOT EXISTS advisor_sessions (
+  session_id          TEXT PRIMARY KEY,
+  actual_model        TEXT NOT NULL,
+  adequate_tier       TEXT NOT NULL,           -- T1 | T2 | T3
+  recommended_model   TEXT NOT NULL,
+  confidence          TEXT NOT NULL,           -- high | medium | low
+  weighted_used       INTEGER NOT NULL,
+  weighted_if_adequate INTEGER NOT NULL,
+  reasons_json        TEXT NOT NULL,           -- ["plain-English reason", ...]
+  classified_at       TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS advisor_weekly (
+  week_start  TEXT PRIMARY KEY,               -- YYYY-MM-DD (Sunday)
+  report_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notify_state (
+  key             TEXT PRIMARY KEY,           -- "claude:seven_day:80"
+  fired_at        TEXT NOT NULL,
+  armed_resets_at TEXT                        -- re-fire allowed when resets_at changes
+);
+
+CREATE TABLE IF NOT EXISTS file_cursors (
+  path       TEXT PRIMARY KEY,
+  inode      INTEGER,
+  bytes_read INTEGER NOT NULL DEFAULT 0,
+  mtime      TEXT
+);
+
+CREATE TABLE IF NOT EXISTS meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT
+);
