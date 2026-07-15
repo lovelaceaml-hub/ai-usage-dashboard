@@ -1,0 +1,120 @@
+import Foundation
+
+// MARK: - Codable model for data/status.json
+//
+// Every field is optional and tolerant so that schema additions on the
+// collector side never crash the menu bar app. Unknown keys are ignored by
+// Codable automatically; missing keys decode to nil and are handled with
+// fallbacks at every read site.
+
+struct Status: Codable {
+    var schemaVersion: Int?
+    var generatedAt: String?
+    var dashboardUrl: String?
+    var providers: [String: Provider]?
+    var menubar: Menubar?
+}
+
+struct Menubar: Codable {
+    var text: String?
+    var tooltip: String?
+    var attention: Bool?
+}
+
+struct Provider: Codable {
+    var ok: Bool?
+    var stale: Bool?
+    var lastSuccessAt: String?
+    var plan: String?
+    var model: String?
+    var error: String?
+    var windows: [Window]?
+}
+
+struct Window: Codable {
+    var key: String?
+    var label: String?
+    var utilization: Double?
+    var resetsAt: String?
+    var windowMinutes: Int?
+}
+
+// MARK: - Parsing & formatting helpers
+
+enum StatusHelpers {
+    /// Preferred display order: claude first, then codex, then everything else
+    /// (alphabetical for stability).
+    static func orderedProviderNames(_ providers: [String: Provider]?) -> [String] {
+        guard let providers else { return [] }
+        let priority: [String: Int] = ["claude": 0, "codex": 1]
+        return providers.keys.sorted { a, b in
+            let pa = priority[a] ?? 100
+            let pb = priority[b] ?? 100
+            if pa != pb { return pa < pb }
+            return a < b
+        }
+    }
+
+    /// Capitalize a provider key for display: "claude" -> "Claude".
+    static func displayName(_ name: String) -> String {
+        guard let first = name.first else { return name }
+        return first.uppercased() + name.dropFirst()
+    }
+
+    /// Tolerant ISO-8601 parser. Handles fractional and non-fractional seconds.
+    static func parseISO(_ iso: String?) -> Date? {
+        guard let iso, !iso.isEmpty else { return nil }
+        let withFraction = ISO8601DateFormatter()
+        withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = withFraction.date(from: iso) { return d }
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        if let d = plain.date(from: iso) { return d }
+        return nil
+    }
+
+    /// True if `generatedAt` is missing/unparseable or older than 10 minutes.
+    static func isStale(generatedAt: String?, now: Date = Date()) -> Bool {
+        guard let d = parseISO(generatedAt) else { return true }
+        return now.timeIntervalSince(d) > 600  // 10 minutes
+    }
+
+    /// Short local time like "2:10 PM". Returns nil for missing/invalid input.
+    static func shortTime(_ iso: String?) -> String? {
+        guard let d = parseISO(iso) else { return nil }
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US")
+        fmt.dateFormat = "h:mm a"
+        return fmt.string(from: d)
+    }
+
+    /// Friendly local reset time:
+    ///   same calendar day  -> "today 10:00 PM"
+    ///   next calendar day  -> "tomorrow 1:00 AM"
+    ///   otherwise          -> "Sat 1:00 AM"
+    /// Returns nil for missing/invalid input.
+    static func friendlyTime(_ iso: String?, now: Date = Date()) -> String? {
+        guard let d = parseISO(iso) else { return nil }
+        let cal = Calendar.current
+
+        let timeFmt = DateFormatter()
+        timeFmt.locale = Locale(identifier: "en_US")
+        timeFmt.dateFormat = "h:mm a"
+        let timeStr = timeFmt.string(from: d)
+
+        let startToday = cal.startOfDay(for: now)
+        let startTarget = cal.startOfDay(for: d)
+        let dayDiff = cal.dateComponents([.day], from: startToday, to: startTarget).day ?? 0
+
+        if dayDiff == 0 {
+            return "today \(timeStr)"
+        } else if dayDiff == 1 {
+            return "tomorrow \(timeStr)"
+        } else {
+            let wkFmt = DateFormatter()
+            wkFmt.locale = Locale(identifier: "en_US")
+            wkFmt.dateFormat = "EEE"
+            return "\(wkFmt.string(from: d)) \(timeStr)"
+        }
+    }
+}
