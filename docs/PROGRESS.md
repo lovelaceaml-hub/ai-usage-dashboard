@@ -1,8 +1,22 @@
-# Project status — paused 2026-07-15 (Anthony near usage limits)
+# Project status — resumed 2026-07-15 (evening)
 
 Read this first when resuming. The full plan lives at
-`~/.claude/plans/i-want-to-build-magical-catmull.md` (approved by Anthony); contracts in
-`collector/providers/INTERFACE.md`; endpoint details in `docs/DATA-SOURCES.md`.
+`~/.claude/plans/i-want-to-build-magical-catmull.md` (approved by Anthony), with a
+backed-up copy at `docs/PLAN.md`; contracts in `collector/providers/INTERFACE.md`;
+endpoint details in `docs/DATA-SOURCES.md`.
+
+**New feature added to the plan on resume (Anthony's request): peak-hours analysis** —
+which times of day / days of week burn the most tokens. See the "Peak hours / time-frame
+analysis" section of the plan: `hourly_rollups` table + `/api/peak-hours` + History-tab
+heatmap + weekly-report mention. Design component `peak-hours-heatmap` lands in 3a; the
+rest in 3b/4.
+
+**Clarified 2026-07-15 evening:** Anthony also meant Claude's own busy/peak hours where
+tokens count more against plan limits. Researched: Anthropic's peak-hour quota reductions
+(weekday ~5–11 AM PT, up to half quota) were REMOVED on 2026-05-06 — no time-of-day
+multiplier exists today. Plan handles it via a fine-print note on the heatmap plus an empty
+`providerPeakWindows` config hook so the feature lights up with config-only changes if
+Anthropic reintroduces peak throttling. See the plan's peak-hours section.
 
 ## What is DONE and verified live
 
@@ -51,11 +65,14 @@ Read this first when resuming. The full plan lives at
 
 ## Currently running on this Mac (not yet installed as LaunchAgents)
 
-- Collector daemon: started from the paused session (background shell). It DIES when that
-  session ends — on resume, restart with `cd ~/Projects/ai-usage-dashboard && node
-  collector/main.js` (background) until Phase 5 installs the LaunchAgent.
+- Collector daemon: STILL RUNNING as of the 2026-07-15 evening resume (it survived the
+  session pause — verified via `curl http://127.0.0.1:8990/api/status`, fresh generatedAt).
+  If it ever dies before Phase 5 installs the LaunchAgent, restart with
+  `cd ~/Projects/ai-usage-dashboard && node collector/main.js` (background).
 - Menu bar app: `build/AI Usage.app` is running; it survives the session but will show
   "AI –" ~10 min after the collector stops. Relaunch: `open "build/AI Usage.app"`.
+- Note: Claude % can show stale between Claude Code sessions (Keychain token expires,
+  statusline only writes during sessions) — it self-heals on the next session; not a bug.
 
 ## Gotchas discovered (don't relearn these)
 
