@@ -1,0 +1,617 @@
+/**
+ * collector/providers/codex.js
+ *
+ * Data-source provider for the Codex CLI / ChatGPT usage. See collector/providers/INTERFACE.md
+ * for the contract and docs/DATA-SOURCES.md for where every field comes from.
+ *
+ * Never imports another provider or dashboard code. Never logs secrets. Never refreshes
+ * OAuth tokens.
+ */
+import { glob, open, readdir, readFile, stat } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { ProviderError } from "../lib/provider-error.js";
+import { readNewLines } from "../lib/jsonl-cursor.js";
+
+const FIVE_HOUR_MIN = [240, 360];
+const WEEKLY_MIN = [10000, 10200];
+const TAIL_READ_BYTES = 512 * 1024; // 512 KB
+const LARGE_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
+
+/**
+ * Turns one `rate_limits.primary` / `rate_limits.secondary` object into a LimitWindow.
+ * Exported (pure) for tests.
+ *
+ * @param {string} key - "primary" | "secondary" | any wham-derived key
+ * @param {{used_percent?: number, window_minutes?: number, resets_at?: number}|null|undefined} rl
+ * @returns {object|null}
+ */
+export function windowFromRateLimit(key, rl) {
+  if (!rl || typeof rl !== "object") return null;
+  const minutes = typeof rl.window_minutes === "number" ? rl.window_minutes : undefined;
+  const utilization = typeof rl.used_percent === "number" ? rl.used_percent : 0;
+  const resetsAt = typeof rl.resets_at === "number" ? new Date(rl.resets_at * 1000).toISOString() : null;
+
+  return {
+    key,
+    label: labelForWindow(minutes),
+    utilization,
+    resetsAt,
+    ...(minutes !== undefined ? { windowMinutes: minutes } : {}),
+  };
+}
+
+function labelForWindow(minutes) {
+  if (typeof minutes !== "number") return "Usage window";
+  if (minutes >= FIVE_HOUR_MIN[0] && minutes <= FIVE_HOUR_MIN[1]) return "5-hour";
+  if (minutes >= WEEKLY_MIN[0] && minutes <= WEEKLY_MIN[1]) return "Weekly";
+  return `${Math.round(minutes / 60)}-hour window`;
+}
+
+/**
+ * Reads the newest ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl file and scans it
+ * (tail-first for large files) for the last recorded rate_limits snapshot. Optionally
+ * refreshes via the wham/usage endpoint when that snapshot looks stale.
+ *
+ * @param {object} ctx
+ * @returns {Promise<{windows: object[], meta: object, source: string}>}
+ */
+export async function collectLimits(ctx) {
+  const codexDir = ctx.config?.codexDir ?? path.join(os.homedir(), ".codex");
+  const sessionsDir = path.join(codexDir, "sessions");
+
+  const newest = await newestRolloutFile(sessionsDir);
+  if (!newest) {
+    throw new ProviderError("format", "no Codex rollout files found under ~/.codex/sessions");
+  }
+
+  const snapshot = await readLastRateLimitSnapshot(newest.path);
+  if (!snapshot) {
+    throw new ProviderError(
+      "format",
+      `no rate_limits snapshot found in ${path.basename(newest.path)}`
+    );
+  }
+
+  let windows = buildWindowsFromSnapshot(snapshot.rateLimits);
+  let meta = {
+    plan: snapshot.rateLimits?.plan_type ?? null,
+    model: snapshot.model ?? null,
+    contextWindow: snapshot.contextWindow ?? null,
+  };
+  let source = "session_jsonl";
+
+  const staleAfterMin = ctx.config?.providers?.codex?.staleAfterMin;
+  const networkFallback = ctx.config?.providers?.codex?.networkFallback;
+  const snapshotTs = snapshot.ts ? Date.parse(snapshot.ts) : NaN;
+  const isStale =
+    typeof staleAfterMin === "number" &&
+    Number.isFinite(snapshotTs) &&
+    Date.now() - snapshotTs > staleAfterMin * 60_000;
+
+  if (isStale && networkFallback) {
+    try {
+      const fresh = await fetchWhamUsage(codexDir);
+      if (fresh) {
+        windows = fresh.windows;
+        meta = { ...meta, ...fresh.meta };
+        source = "wham_api";
+      }
+    } catch (err) {
+      // Any failure here silently falls back to the JSONL snapshot already computed above.
+      ctx.log?.("warn", `codex: wham/usage fallback failed, using local snapshot: ${err.message}`);
+    }
+  }
+
+  return { windows, meta, source };
+}
+
+function buildWindowsFromSnapshot(rateLimits) {
+  if (!rateLimits || typeof rateLimits !== "object") return [];
+  const windows = [];
+  const primary = windowFromRateLimit("primary", rateLimits.primary);
+  if (primary) windows.push(primary);
+  const secondary = windowFromRateLimit("secondary", rateLimits.secondary);
+  if (secondary) windows.push(secondary);
+  return windows;
+}
+
+async function newestRolloutFile(sessionsDir) {
+  const files = await listRolloutFiles(sessionsDir);
+  let best = null;
+  for (const f of files) {
+    let st;
+    try {
+      st = await stat(f);
+    } catch {
+      continue;
+    }
+    if (!best || st.mtimeMs > best.mtimeMs) {
+      best = { path: f, mtimeMs: st.mtimeMs, size: st.size };
+    }
+  }
+  return best;
+}
+
+async function listRolloutFiles(sessionsDir) {
+  const pattern = path.join(sessionsDir, "*", "*", "*", "rollout-*.jsonl");
+  const files = await globSafe(pattern);
+  if (files !== null) return files;
+  return manualWalkRollouts(sessionsDir);
+}
+
+async function globSafe(pattern) {
+  try {
+    const out = [];
+    for await (const f of glob(pattern)) out.push(f);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+async function manualWalkRollouts(sessionsDir) {
+  const files = [];
+  try {
+    const years = await readdir(sessionsDir, { withFileTypes: true });
+    for (const y of years) {
+      if (!y.isDirectory()) continue;
+      const yearDir = path.join(sessionsDir, y.name);
+      const months = await readdir(yearDir, { withFileTypes: true }).catch(() => []);
+      for (const m of months) {
+        if (!m.isDirectory()) continue;
+        const monthDir = path.join(yearDir, m.name);
+        const days = await readdir(monthDir, { withFileTypes: true }).catch(() => []);
+        for (const d of days) {
+          if (!d.isDirectory()) continue;
+          const dayDir = path.join(monthDir, d.name);
+          const entries = await readdir(dayDir, { withFileTypes: true }).catch(() => []);
+          for (const entry of entries) {
+            if (entry.isFile() && /^rollout-.*\.jsonl$/.test(entry.name)) {
+              files.push(path.join(dayDir, entry.name));
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // ~/.codex/sessions doesn't exist yet - nothing to scan
+  }
+  return files;
+}
+
+/**
+ * Reads a rollout file (tail-only for files over 5MB, per the perf note in the spec) and
+ * does a single forward pass tracking the *last* seen model and rate_limits snapshot -
+ * equivalent to scanning backward for "last", but simpler with a bounded tail chunk.
+ */
+async function readLastRateLimitSnapshot(filePath) {
+  let text;
+  try {
+    const st = await stat(filePath);
+    if (st.size > LARGE_FILE_BYTES) {
+      const fh = await open(filePath, "r");
+      try {
+        const start = Math.max(0, st.size - TAIL_READ_BYTES);
+        const length = st.size - start;
+        const buf = Buffer.alloc(length);
+        await fh.read(buf, 0, length, start);
+        text = buf.toString("utf8");
+      } finally {
+        await fh.close();
+      }
+    } else {
+      text = await readFile(filePath, "utf8");
+    }
+  } catch {
+    return null;
+  }
+
+  let model = null;
+  let rateLimits = null;
+  let contextWindow = null;
+  let ts = null;
+
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (!line) continue;
+    let obj;
+    try {
+      obj = JSON.parse(line);
+    } catch {
+      continue; // e.g. a partial line at the start of a tail-truncated chunk
+    }
+
+    const payload = obj?.payload;
+    if (!payload || typeof payload !== "object") continue;
+
+    if (obj.type === "turn_context" && typeof payload.model === "string") {
+      model = payload.model;
+    } else if (
+      payload.type === "thread_settings_applied" &&
+      typeof payload.thread_settings?.model === "string"
+    ) {
+      model = payload.thread_settings.model;
+    } else if (payload.type === "token_count" && payload.rate_limits && typeof payload.rate_limits === "object") {
+      rateLimits = payload.rate_limits;
+      ts = obj.timestamp ?? ts;
+      if (typeof payload.info?.model_context_window === "number") {
+        contextWindow = payload.info.model_context_window;
+      }
+    }
+  }
+
+  if (!rateLimits) return null;
+  return { rateLimits, model, contextWindow, ts };
+}
+
+/**
+ * Optional freshness fallback: GET https://chatgpt.com/backend-api/wham/usage with the
+ * Codex CLI's own auth. Parsed defensively against several plausible response shapes since
+ * this isn't a documented/stable API; any failure or unrecognized shape throws so the
+ * caller falls back to the JSONL snapshot.
+ */
+async function fetchWhamUsage(codexDir) {
+  const raw = await readFile(path.join(codexDir, "auth.json"), "utf8");
+  const auth = JSON.parse(raw);
+  const accessToken = auth?.tokens?.access_token;
+  const accountId = auth?.tokens?.account_id;
+  if (!accessToken) throw new Error("no Codex access token in ~/.codex/auth.json");
+
+  const res = await fetch("https://chatgpt.com/backend-api/wham/usage", {
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      ...(accountId ? { "ChatGPT-Account-Id": accountId } : {}),
+      "User-Agent":
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+      Origin: "https://chatgpt.com",
+    },
+  });
+  if (!res.ok) throw new Error(`wham/usage returned HTTP ${res.status}`);
+
+  const body = await res.json();
+  // Observed live shape (2026-07): { plan_type, rate_limit: { primary_window: { used_percent,
+  // limit_window_seconds, reset_after_seconds, reset_at }, secondary_window } }
+  const primaryRaw =
+    body?.rate_limit?.primary_window ??
+    body?.primary_window ?? body?.five_hour ?? body?.rate_limits?.primary ?? null;
+  const secondaryRaw =
+    body?.rate_limit?.secondary_window ??
+    body?.secondary_window ?? body?.weekly ?? body?.rate_limits?.secondary ?? null;
+
+  const windows = [];
+  const primary = normalizeWhamWindow("primary", primaryRaw);
+  if (primary) windows.push(primary);
+  const secondary = normalizeWhamWindow("secondary", secondaryRaw);
+  if (secondary) windows.push(secondary);
+
+  if (windows.length === 0) {
+    throw new Error("wham/usage response had no recognizable rate-limit window fields");
+  }
+
+  return {
+    windows,
+    meta: {
+      plan: typeof body?.plan_type === "string" ? body.plan_type : undefined,
+      rateLimitReachedType: body?.rate_limit_reached_type ?? null,
+    },
+  };
+}
+
+function normalizeWhamWindow(key, raw) {
+  if (!raw || typeof raw !== "object") return null;
+
+  const utilization =
+    typeof raw.used_percent === "number"
+      ? raw.used_percent
+      : typeof raw.percent_used === "number"
+      ? raw.percent_used
+      : null;
+  if (utilization == null) return null;
+
+  let resetsAt = null;
+  if (typeof raw.reset_at === "number") {
+    resetsAt = new Date(raw.reset_at * 1000).toISOString();
+  } else if (typeof raw.resets_in_seconds === "number") {
+    resetsAt = new Date(Date.now() + raw.resets_in_seconds * 1000).toISOString();
+  } else if (typeof raw.reset_after_seconds === "number") {
+    resetsAt = new Date(Date.now() + raw.reset_after_seconds * 1000).toISOString();
+  } else if (typeof raw.reset_time_ms === "number") {
+    resetsAt = new Date(raw.reset_time_ms).toISOString();
+  } else if (typeof raw.resets_at === "number") {
+    resetsAt = new Date(raw.resets_at * 1000).toISOString();
+  } else if (typeof raw.resets_at === "string") {
+    resetsAt = raw.resets_at;
+  }
+
+  const minutes =
+    typeof raw.window_minutes === "number"
+      ? raw.window_minutes
+      : typeof raw.limit_window_seconds === "number"
+      ? Math.round(raw.limit_window_seconds / 60)
+      : key === "primary"
+      ? 300
+      : 10080;
+
+  return {
+    key,
+    label: labelForWindow(minutes),
+    utilization,
+    resetsAt,
+    windowMinutes: minutes,
+  };
+}
+
+// ---------------------------------------------------------------------------------------
+// Events: per-model / per-project token detail measured locally from rollout files.
+// ---------------------------------------------------------------------------------------
+
+/**
+ * Streams every ~/.codex/sessions/**\/rollout-*.jsonl file in line order, emitting a
+ * UsageEvent per non-zero token_count delta.
+ *
+ * @param {object} ctx
+ * @param {{get(path: string): any, save(path: string, cursor: any): void}} cursorStore
+ * @returns {Promise<{events: object[], cursors: Record<string, any>}>}
+ */
+export async function collectEvents(ctx, cursorStore) {
+  const codexDir = ctx.config?.codexDir ?? path.join(os.homedir(), ".codex");
+  const sessionsDir = path.join(codexDir, "sessions");
+
+  const files = await listRolloutFiles(sessionsDir);
+  const events = [];
+  const cursors = {};
+
+  for (const filePath of files) {
+    let stats;
+    try {
+      stats = await stat(filePath);
+    } catch (err) {
+      ctx.log?.("warn", `codex: could not stat ${path.basename(filePath)}: ${err.message}`);
+      continue;
+    }
+
+    // PERF: the jsonl-cursor module's own cursor already carries {mtime, bytesRead}; skip
+    // the read entirely when neither has moved since last time (nothing new to ingest).
+    const prevCursor = cursorStore.get(filePath) ?? null;
+    if (
+      prevCursor &&
+      typeof prevCursor.bytesRead === "number" &&
+      prevCursor.mtime === stats.mtime.toISOString() &&
+      prevCursor.bytesRead === stats.size
+    ) {
+      continue;
+    }
+
+    // The rollout state machine (active model, running totals, subagent flag, session id,
+    // project) isn't expressible through cursorStore: db.js's file_cursors table (see
+    // collector/lib/db.js getCursor/saveCursor) is hard-typed to jsonl-cursor's own
+    // {inode, bytesRead, mtime, lineCount} shape and silently drops any other fields we'd
+    // try to smuggle through it. Instead we cache the live parser in memory for this
+    // process's lifetime, and on a cold start for a file that was already partially read
+    // (a real cursor exists with bytesRead > 0, but we have no in-memory parser for it),
+    // we silently replay just that already-consumed byte range through a fresh parser to
+    // rebuild its state before resuming incremental reads.
+    const fileBasename = path.basename(filePath);
+    const parser = await getOrRebuildParser(filePath, fileBasename, prevCursor);
+
+    let result;
+    try {
+      result = await readNewLines(filePath, prevCursor);
+    } catch (err) {
+      ctx.log?.("warn", `codex: failed reading ${fileBasename}: ${err.message}`);
+      continue;
+    }
+
+    for (const { lineNo, text } of result.lines ?? []) {
+      if (!text || !text.trim()) continue;
+      let obj;
+      try {
+        obj = JSON.parse(text);
+      } catch {
+        continue; // malformed rollout line - tolerate and move on
+      }
+      const ts = typeof obj.timestamp === "string" ? obj.timestamp : null;
+      const event = parser.feed(obj, lineNo, ts);
+      if (event) events.push(event);
+    }
+
+    cursorStore.save(filePath, result.cursor ?? null);
+    cursors[filePath] = result.cursor ?? null;
+  }
+
+  return { events, cursors };
+}
+
+// In-memory cache of live parsers, one per rollout file, valid only for this process's
+// lifetime (see the long comment above the call site in collectEvents for why this can't
+// live in cursorStore).
+const parserCache = new Map();
+
+/**
+ * Returns the cached live parser for `filePath` if this process already has one; otherwise
+ * creates a fresh parser and, if the file was already partially consumed in an earlier
+ * process (a real jsonl-cursor cursor with bytesRead > 0 exists), silently replays exactly
+ * that already-read byte range through it first so model/totals/session/project state is
+ * correct before we resume incremental reads. Replay only ever happens once per file per
+ * process (the result is cached), and only for files with new data since last cursor -
+ * files with no new data are skipped by the caller before this is reached.
+ */
+async function getOrRebuildParser(filePath, fileBasename, cursor) {
+  const cached = parserCache.get(filePath);
+  if (cached) return cached;
+
+  const parser = createRolloutParser(fileBasename);
+  if (cursor && typeof cursor.bytesRead === "number" && cursor.bytesRead > 0) {
+    await replayForState(filePath, cursor.bytesRead, parser);
+  }
+  parserCache.set(filePath, parser);
+  return parser;
+}
+
+async function replayForState(filePath, uptoBytes, parser) {
+  let text;
+  try {
+    const fh = await open(filePath, "r");
+    try {
+      const buf = Buffer.alloc(uptoBytes);
+      await fh.read(buf, 0, uptoBytes, 0);
+      text = buf.toString("utf8");
+    } finally {
+      await fh.close();
+    }
+  } catch {
+    return; // can't replay - proceed with fresh (imperfect but non-fatal) state
+  }
+
+  let lineNo = 0;
+  for (const raw of text.split("\n")) {
+    lineNo++;
+    const line = raw.trim();
+    if (!line) continue;
+    let obj;
+    try {
+      obj = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    parser.feed(obj, lineNo, typeof obj.timestamp === "string" ? obj.timestamp : null);
+    // Return value (a UsageEvent) is intentionally discarded here - replay only exists to
+    // rebuild internal state, not to re-emit events already counted in a prior process.
+  }
+}
+
+/**
+ * Encapsulates the per-file rollout state machine (active model, running token totals,
+ * subagent flag, session id, project) so collectEvents can feed it lines one at a time.
+ *
+ * getState()/setState() are exposed for tests and for the in-memory replay path above;
+ * they are NOT used to persist state through cursorStore (see the comment above
+ * getOrRebuildParser for why that doesn't work with this project's db.js).
+ *
+ * Exported (pure, no I/O) for tests.
+ *
+ * @param {string} [fileBasename] - used to build requestId = `${fileBasename}:${lineNo}`
+ */
+export function createRolloutParser(fileBasename = "unknown") {
+  let model = null;
+  let lastTotals = null;
+  let subagentActive = false;
+  let sessionId = null;
+  let project = null;
+
+  return {
+    /**
+     * @param {object} obj - one parsed rollout JSONL line
+     * @param {number} lineNo
+     * @param {string|null} [ts] - line timestamp; falls back to obj.timestamp, then now
+     * @returns {object|null} UsageEvent, or null if this line produced no billable delta
+     */
+    feed(obj, lineNo, ts) {
+      if (!obj || typeof obj !== "object") return null;
+
+      if (obj.type === "session_meta") {
+        const payload = obj.payload ?? {};
+        sessionId = payload.id || payload.session_id || sessionId;
+        const cwd = payload.cwd;
+        project = typeof cwd === "string" && cwd.trim() ? path.basename(cwd) : "codex";
+        return null;
+      }
+
+      const payload = obj.payload;
+      if (!payload || typeof payload !== "object") return null;
+
+      if (obj.type === "turn_context") {
+        if (typeof payload.model === "string") model = payload.model;
+        subagentActive = false;
+        return null;
+      }
+
+      if (payload.type === "thread_settings_applied") {
+        const m = payload.thread_settings?.model;
+        if (typeof m === "string") model = m;
+        return null;
+      }
+
+      if (payload.type === "sub_agent_activity") {
+        subagentActive = true;
+        return null;
+      }
+
+      if (payload.type === "token_count") {
+        const totals = payload.info?.total_token_usage;
+        if (!totals || typeof totals !== "object") return null;
+
+        const current = {
+          input_tokens: numOr0(totals.input_tokens),
+          cached_input_tokens: numOr0(totals.cached_input_tokens),
+          output_tokens: numOr0(totals.output_tokens),
+          reasoning_output_tokens: numOr0(totals.reasoning_output_tokens),
+        };
+        const prev = lastTotals ?? {
+          input_tokens: 0,
+          cached_input_tokens: 0,
+          output_tokens: 0,
+          reasoning_output_tokens: 0,
+        };
+
+        // Clamp negatives to 0 - thread rollbacks can shrink recorded totals.
+        const delta = {
+          input_tokens: clamp0(current.input_tokens - prev.input_tokens),
+          cached_input_tokens: clamp0(current.cached_input_tokens - prev.cached_input_tokens),
+          output_tokens: clamp0(current.output_tokens - prev.output_tokens),
+          reasoning_output_tokens: clamp0(current.reasoning_output_tokens - prev.reasoning_output_tokens),
+        };
+        lastTotals = current;
+
+        const totalDelta =
+          delta.input_tokens + delta.cached_input_tokens + delta.output_tokens + delta.reasoning_output_tokens;
+        if (totalDelta === 0) return null; // skip zero-delta events
+
+        return {
+          provider: "codex",
+          sessionId: sessionId ?? fileBasename,
+          project: project ?? "codex",
+          model: model ?? "unknown",
+          ts: ts ?? obj.timestamp ?? new Date().toISOString(),
+          requestId: `${fileBasename}:${lineNo}`,
+          input: clamp0(delta.input_tokens - delta.cached_input_tokens),
+          output: delta.output_tokens,
+          cacheCreation: 0,
+          cacheRead: delta.cached_input_tokens,
+          cacheCreation1h: 0,
+          cacheCreation5m: 0,
+          webSearch: 0,
+          webFetch: 0,
+          reasoningOutput: delta.reasoning_output_tokens,
+          isSubagent: subagentActive ? 1 : 0,
+        };
+      }
+
+      return null;
+    },
+
+    /** Snapshot the accumulated state so it can be persisted via cursorStore. */
+    getState() {
+      return { model, lastTotals, subagentActive, sessionId, project };
+    },
+
+    /** Restore accumulated state from a prior getState() snapshot. */
+    setState(state) {
+      if (!state || typeof state !== "object") return;
+      if (typeof state.model === "string") model = state.model;
+      if (state.lastTotals && typeof state.lastTotals === "object") lastTotals = state.lastTotals;
+      if (typeof state.subagentActive === "boolean") subagentActive = state.subagentActive;
+      if (typeof state.sessionId === "string") sessionId = state.sessionId;
+      if (typeof state.project === "string") project = state.project;
+    },
+  };
+}
+
+function numOr0(v) {
+  return typeof v === "number" && Number.isFinite(v) ? v : 0;
+}
+
+function clamp0(n) {
+  return n > 0 ? n : 0;
+}

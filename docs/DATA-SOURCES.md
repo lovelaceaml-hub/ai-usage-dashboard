@@ -23,6 +23,19 @@ re-verify or repair quickly if a source changes. Last verified: 2026-07-15 on th
 - Caveat (observed upstream, June–July 2026): weekly allocations have refreshed on
   irregular cadences; treat `resets_at` as display data.
 
+## Claude — statusline snapshot (authoritative fallback; primary in practice)
+
+- Live finding (2026-07-15): the Keychain token only refreshes when the `claude` CLI is
+  used. Anthony works through the desktop app, whose auth is internal — so the OAuth
+  endpoint can 401 for days at a time. Mitigation: Claude Code's official statusline hook.
+- `statusLine` in `~/.claude/settings.json` runs `scripts/claude-statusline.js` during every
+  Claude Code session; Claude Code pipes a JSON object to stdin that includes
+  `rate_limits: {five_hour: {used_percentage, resets_at}, seven_day: {...}}`
+  (`resets_at` = epoch seconds; documented at code.claude.com/docs/en/statusline; known to
+  be intermittently absent — hence dual-source).
+- The script writes `data/claude-ratelimits.json` (`{capturedAt, rate_limits}`) atomically;
+  `claude.js` uses it whenever the OAuth endpoint rejects auth. Freshness = capturedAt.
+
 ## Claude — per-model / per-project token detail (measured locally)
 
 - Files: `~/.claude/projects/<project-slug>/<session-uuid>.jsonl` and

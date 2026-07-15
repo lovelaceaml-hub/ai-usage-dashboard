@@ -1,0 +1,477 @@
+#!/usr/bin/env node
+// @ts-check
+/**
+ * Collector daemon entry point.
+ *
+ * Usage:
+ *   node collector/main.js            run forever (scheduler + HTTP server)
+ *   node collector/main.js --once     one collect round, write status.json, print it, exit 0
+ *   node collector/main.js --rebuild  rebuild daily_rollups from usage_events, exit 0
+ *
+ * This process is meant to run unattended for months under launchd. Every
+ * tick is guarded so a single provider hiccup never takes the daemon down.
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+
+import { openDb, upsertEvents, recordSnapshots, getCursor, saveCursor } from './lib/db.js';
+import { applyEvents, rebuildAll } from './lib/rollups.js';
+import { ProviderError } from './lib/provider-error.js';
+import { buildStatus, writeStatus } from './lib/status-writer.js';
+import { startServer } from './lib/http-server.js';
+import * as claudeProvider from './providers/claude.js';
+import * as codexProvider from './providers/codex.js';
+
+// ---------------------------------------------------------------------------
+// Paths / config
+// ---------------------------------------------------------------------------
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const PROJECT_ROOT = path.resolve(__dirname, '..');
+
+const configPath = path.join(PROJECT_ROOT, 'config', 'config.json');
+/** @type {any} */
+const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+
+const dataDir = path.isAbsolute(config.dataDir)
+  ? config.dataDir
+  : path.join(PROJECT_ROOT, config.dataDir || 'data');
+fs.mkdirSync(dataDir, { recursive: true });
+
+const dbPath = path.join(dataDir, 'usage.db');
+const logPath = path.join(dataDir, 'collector.log');
+
+// ---------------------------------------------------------------------------
+// Logging (never logs secrets)
+// ---------------------------------------------------------------------------
+
+const MAX_LOG_BYTES = 5 * 1024 * 1024;
+
+function rotateLogIfNeeded() {
+  try {
+    const st = fs.statSync(logPath);
+    if (st.size > MAX_LOG_BYTES) {
+      const rotated = `${logPath}.1`;
+      try {
+        fs.rmSync(rotated, { force: true });
+      } catch {
+        // best effort
+      }
+      fs.renameSync(logPath, rotated);
+    }
+  } catch (err) {
+    if (err && /** @type {any} */ (err).code !== 'ENOENT') {
+      // best effort — logging must never crash the daemon
+    }
+  }
+}
+
+/**
+ * @param {"info"|"warn"|"error"} level
+ * @param {string} msg
+ */
+function log(level, msg) {
+  const line = `${new Date().toISOString()} [${level}] ${msg}`;
+  try {
+    process.stderr.write(line + '\n');
+  } catch {
+    // ignore
+  }
+  try {
+    rotateLogIfNeeded();
+    fs.appendFileSync(logPath, line + '\n');
+  } catch {
+    // never let logging crash the daemon
+  }
+}
+
+process.on('unhandledRejection', (err) => {
+  log('error', `unhandledRejection: ${(err && /** @type {any} */ (err).stack) || err}`);
+});
+process.on('uncaughtException', (err) => {
+  log('error', `uncaughtException: ${(err && /** @type {any} */ (err).stack) || err}`);
+});
+
+// ---------------------------------------------------------------------------
+// Provider ctx (secrets read at call time only, never persisted/logged)
+// ---------------------------------------------------------------------------
+
+/**
+ * @param {string} service
+ * @returns {string}
+ */
+function readKeychain(service) {
+  return execFileSync('security', ['find-generic-password', '-s', service, '-w'], {
+    encoding: 'utf8',
+  }).trim();
+}
+
+/**
+ * @param {string} p
+ * @returns {string}
+ */
+function readFile(p) {
+  return fs.readFileSync(p, 'utf8');
+}
+
+const ctx = {
+  config,
+  log,
+  secrets: { readKeychain, readFile },
+};
+
+// ---------------------------------------------------------------------------
+// Provider registry (gemini.js is Phase 6 — not built yet, never imported)
+// ---------------------------------------------------------------------------
+
+const PROVIDERS = {
+  claude: claudeProvider,
+  codex: codexProvider,
+};
+
+const enabledProviders = Object.keys(PROVIDERS).filter(
+  (name) => config.providers && config.providers[name] && config.providers[name].enabled
+);
+
+// ---------------------------------------------------------------------------
+// In-memory provider state
+// ---------------------------------------------------------------------------
+
+/**
+ * @typedef {Object} ProviderRuntimeState
+ * @property {boolean} ok
+ * @property {boolean} stale
+ * @property {string|null} lastSuccessAt
+ * @property {Array<object>} windows
+ * @property {object} meta
+ * @property {string|null} error
+ * @property {number} parseErrors
+ * @property {number} backoffUntil   epoch ms; skip limits polling until this passes
+ * @property {number} backoffMs      current backoff duration, doubled on repeat rate-limits
+ * @property {boolean} inFlightLimits
+ * @property {boolean} inFlightEvents
+ */
+
+/** @type {Record<string, ProviderRuntimeState>} */
+const providerStates = {};
+for (const name of enabledProviders) {
+  providerStates[name] = {
+    ok: false,
+    stale: true,
+    lastSuccessAt: null,
+    windows: [],
+    meta: {},
+    error: null,
+    parseErrors: 0,
+    backoffUntil: 0,
+    backoffMs: 0,
+    inFlightLimits: false,
+    inFlightEvents: false,
+  };
+}
+
+const cursorStore = {
+  get: (/** @type {string} */ p) => getCursor(db, p),
+  save: (/** @type {string} */ p, /** @type {any} */ c) => saveCursor(db, p, c),
+};
+
+/**
+ * @param {string} name
+ * @returns {number} the provider's limits-poll interval in seconds
+ */
+function limitsIntervalSec(name) {
+  if (name === 'claude') return config.pollIntervals.claudeLimitsSec;
+  if (name === 'codex') return config.pollIntervals.codexLimitsSec;
+  return 180;
+}
+
+/** @param {string} name */
+function computeStaleness(name) {
+  const state = providerStates[name];
+  if (!state.lastSuccessAt) {
+    state.stale = true;
+    return;
+  }
+  const ageMs = Date.now() - new Date(state.lastSuccessAt).getTime();
+  // Snapshot-based sources only advance while their app is in use, so each provider
+  // may declare a wider staleness horizon (staleAfterMin) than 3 poll intervals.
+  const staleAfterMin = (config.providers[name] && config.providers[name].staleAfterMin) || 0;
+  const horizonMs = Math.max(3 * limitsIntervalSec(name) * 1000, staleAfterMin * 60 * 1000);
+  state.stale = ageMs > horizonMs;
+}
+
+/**
+ * @param {string} name
+ * @param {unknown} err
+ * @param {string} source  "limits" | "events" — for log context only
+ */
+function handleProviderError(name, err, source) {
+  const state = providerStates[name];
+  if (err instanceof ProviderError) {
+    if (err.kind === 'auth') {
+      state.stale = true;
+      state.error = err.message;
+      // ok is left as-is: existing data just goes stale, we never refresh tokens ourselves.
+    } else if (err.kind === 'rate_limited') {
+      const base = (err.retryAfterSec || 300) * 1000;
+      state.backoffMs = state.backoffMs ? Math.min(state.backoffMs * 2, 30 * 60 * 1000) : base;
+      state.backoffUntil = Date.now() + state.backoffMs;
+      state.error = err.message;
+    } else {
+      state.error = err.message;
+      computeStaleness(name);
+    }
+  } else {
+    state.error = (err && /** @type {any} */ (err).message) || String(err);
+    computeStaleness(name);
+  }
+  log('warn', `${name} ${source} error (${(err instanceof ProviderError && err.kind) || 'unknown'}): ${state.error}`);
+}
+
+let lastStatus = null;
+
+function refreshStatus() {
+  const alerts = computeAlerts();
+  const statusObj = buildStatus({ config, providerStates, db, alerts });
+  lastStatus = statusObj;
+  try {
+    writeStatus(dataDir, statusObj);
+  } catch (err) {
+    log('error', `failed to write status.json: ${(err && /** @type {any} */ (err).message) || err}`);
+  }
+  return statusObj;
+}
+
+function computeAlerts() {
+  const generatedAt = new Date().toISOString();
+  const thresholds = (config.alertThresholds || []).slice().sort((a, b) => a - b);
+  /** @type {Array<{provider:string, windowKey:string, threshold:number, firedAt:string}>} */
+  const alerts = [];
+  for (const name of enabledProviders) {
+    const state = providerStates[name];
+    for (const w of state.windows || []) {
+      let highest = null;
+      for (const t of thresholds) {
+        if (typeof w.utilization === 'number' && w.utilization >= t) highest = t;
+      }
+      if (highest !== null) {
+        alerts.push({ provider: name, windowKey: w.key, threshold: highest, firedAt: generatedAt });
+      }
+    }
+  }
+  return alerts;
+}
+
+/** @param {string} name */
+async function collectProviderLimits(name) {
+  const state = providerStates[name];
+  if (state.inFlightLimits) return;
+  if (state.backoffUntil && Date.now() < state.backoffUntil) return;
+  state.inFlightLimits = true;
+  try {
+    const mod = PROVIDERS[name];
+    const result = await mod.collectLimits(ctx);
+    state.windows = result.windows || [];
+    state.meta = result.meta || {};
+    state.ok = true;
+    // A snapshot source (e.g. Claude's statusline file) reports when IT was captured —
+    // that moment, not "now", is the data's true freshness.
+    const capturedAt = result.meta && result.meta.capturedAt;
+    state.lastSuccessAt = capturedAt || new Date().toISOString();
+    state.stale = false;
+    computeStaleness(name);
+    state.error = null;
+    state.backoffUntil = 0;
+    state.backoffMs = 0;
+    try {
+      recordSnapshots(db, name, state.windows, state.lastSuccessAt);
+    } catch (err) {
+      log('error', `${name}: recordSnapshots failed: ${(err && /** @type {any} */ (err).message) || err}`);
+    }
+    refreshStatus();
+  } catch (err) {
+    handleProviderError(name, err, 'limits');
+  } finally {
+    state.inFlightLimits = false;
+  }
+}
+
+/** @param {string} name */
+async function collectProviderEvents(name) {
+  const state = providerStates[name];
+  if (state.inFlightEvents) return;
+  state.inFlightEvents = true;
+  const mod = PROVIDERS[name];
+  try {
+    const { events } = await mod.collectEvents(ctx, cursorStore);
+    if (events && events.length) {
+      upsertEvents(db, events);
+      applyEvents(db, events, config);
+      log('info', `${name}: ingested ${events.length} events`);
+    }
+    state.error = null;
+    refreshStatus();
+  } catch (err) {
+    handleProviderError(name, err, 'events');
+  } finally {
+    try {
+      state.parseErrors = typeof mod.getParseErrors === 'function' ? mod.getParseErrors() : 0;
+    } catch {
+      // non-fatal
+    }
+    state.inFlightEvents = false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// DB + CLI entry
+// ---------------------------------------------------------------------------
+
+const args = process.argv.slice(2);
+const once = args.includes('--once');
+const rebuild = args.includes('--rebuild');
+
+const db = openDb(dbPath);
+
+const timers = [];
+/** @type {import('node:http').Server|null} */
+let server = null;
+
+function clearTimers() {
+  for (const t of timers) clearInterval(t);
+  timers.length = 0;
+}
+
+function shutdown(signal) {
+  log('info', `Received ${signal}, shutting down.`);
+  clearTimers();
+  const closeDbAndExit = () => {
+    try {
+      db.close();
+    } catch (err) {
+      log('warn', `error closing db: ${(err && /** @type {any} */ (err).message) || err}`);
+    }
+    process.exit(0);
+  };
+  if (server) {
+    server.close(closeDbAndExit);
+  } else {
+    closeDbAndExit();
+  }
+}
+
+async function initialRound() {
+  for (const name of enabledProviders) {
+    await collectProviderLimits(name);
+  }
+  for (const name of enabledProviders) {
+    await collectProviderEvents(name);
+  }
+  refreshStatus();
+}
+
+async function main() {
+  if (rebuild) {
+    log('info', 'Rebuilding rollups from usage_events...');
+    rebuildAll(db, config);
+    log('info', 'Rebuild complete.');
+    try {
+      db.close();
+    } catch {
+      // ignore
+    }
+    process.exit(0);
+    return;
+  }
+
+  await initialRound();
+
+  if (once) {
+    process.stdout.write(JSON.stringify(lastStatus, null, 2) + '\n');
+    try {
+      db.close();
+    } catch {
+      // ignore
+    }
+    process.exit(0);
+    return;
+  }
+
+  log(
+    'info',
+    `AI usage collector starting on port ${config.port}; enabled providers: ${enabledProviders.join(', ') || '(none)'}`
+  );
+
+  try {
+    server = await startServer({
+      config,
+      db,
+      getStatus: () => lastStatus,
+      hooks: {},
+    });
+  } catch (err) {
+    if (err && /** @type {any} */ (err).code === 'EADDRINUSE') {
+      log(
+        'error',
+        `Port ${config.port} is already in use — another collector daemon appears to still be ` +
+          `running. launchd will restart this process, but if the old instance never exits this ` +
+          `will keep failing; check for and stop the stale process holding the port. (${(err && /** @type {any} */ (err).message) || err})`
+      );
+      process.exit(1);
+      return;
+    }
+    throw err;
+  }
+
+  if (config.providers && config.providers.claude && config.providers.claude.enabled) {
+    timers.push(
+      setInterval(() => {
+        collectProviderLimits('claude').catch((err) =>
+          log('error', `claude limits tick threw: ${(err && err.message) || err}`)
+        );
+      }, config.pollIntervals.claudeLimitsSec * 1000)
+    );
+  }
+
+  if (config.providers && config.providers.codex && config.providers.codex.enabled) {
+    timers.push(
+      setInterval(() => {
+        collectProviderLimits('codex').catch((err) =>
+          log('error', `codex limits tick threw: ${(err && err.message) || err}`)
+        );
+      }, config.pollIntervals.codexLimitsSec * 1000)
+    );
+  }
+
+  timers.push(
+    setInterval(() => {
+      for (const name of enabledProviders) {
+        collectProviderEvents(name).catch((err) =>
+          log('error', `${name} events tick threw: ${(err && err.message) || err}`)
+        );
+      }
+    }, config.pollIntervals.transcriptIngestSec * 1000)
+  );
+
+  timers.push(
+    setInterval(() => {
+      try {
+        refreshStatus();
+      } catch (err) {
+        log('error', `status write tick failed: ${(err && /** @type {any} */ (err).message) || err}`);
+      }
+    }, config.pollIntervals.statusWriteSec * 1000)
+  );
+
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+}
+
+main().catch((err) => {
+  log('error', `fatal: ${(err && err.stack) || err}`);
+  process.exit(1);
+});
