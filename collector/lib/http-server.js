@@ -9,8 +9,10 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { historyDaily, historySnapshots, historyHourly } from './db.js';
+import { historyDaily, historySnapshots } from './db.js';
 import { backfillHourlyRollups } from './rollups.js';
+import { buildPeakHours } from './peak-hours.js';
+import { getLatestWeeklyReport, weeklyCalibration } from '../advisor/weekly-report.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DASHBOARD_DIR = path.resolve(__dirname, '..', '..', 'dashboard');
@@ -18,9 +20,6 @@ const DASHBOARD_DIR = path.resolve(__dirname, '..', '..', 'dashboard');
 // directly, so the app and the design system can never drift. Served read-only
 // with the same traversal guard + extension whitelist as the dashboard.
 const DESIGN_DIR = path.resolve(__dirname, '..', '..', 'design');
-
-const TIMEZONE =
-  (Intl.DateTimeFormat().resolvedOptions().timeZone) || 'America/Los_Angeles';
 
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -112,202 +111,152 @@ function serveStatic(req, res, pathname) {
   serveFromDir(res, DASHBOARD_DIR, rel);
 }
 
-const DOW_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
 /**
- * Day-of-week (0=Sun..6=Sat) for a local YYYY-MM-DD string. Parsed from its parts
- * as a LOCAL date so the weekday matches the wall-clock day the row was bucketed
- * under (never via Date(string), which would parse as UTC midnight).
- * @param {string} dayStr
- * @returns {number} 0-6, or -1 if unparseable.
+ * One /api/sessions row: the sessions columns the dashboard shows, camelCased,
+ * with the advisor verdict nested under `advisor` (null until classified).
+ * @param {Record<string, any>} r Joined sessions + advisor_sessions row.
+ * @returns {object}
  */
-function dowOfLocalDay(dayStr) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dayStr || ''));
-  if (!m) return -1;
-  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-  return d.getDay();
-}
-
-/**
- * 12-hour clock number for an hour 0-24 (24 => 12, wrapping midnight).
- * @param {number} hour
- * @returns {number} 1-12
- */
-function hour12(hour) {
-  const h = ((hour % 24) + 24) % 24 % 12;
-  return h === 0 ? 12 : h;
-}
-
-/**
- * "AM" / "PM" for an hour 0-24.
- * @param {number} hour
- * @returns {string}
- */
-function meridiem(hour) {
-  return (((hour % 24) + 24) % 24) < 12 ? 'AM' : 'PM';
-}
-
-/**
- * Human label for a contiguous heavy block on one day-of-week row.
- * A multi-hour block [start,end] inclusive reads start..end ("Sun 8-11 PM" for
- * hours 20-23); a single-hour block reads start..start+1 ("Tue 4-5 PM" for hour
- * 16) so it names a span rather than "4-4 PM". The meridiem collapses to one
- * suffix when both ends share it.
- * @param {number} dow 0-6
- * @param {number} startHour 0-23
- * @param {number} endHour 0-23 (inclusive)
- * @returns {string}
- */
-function frameLabel(dow, startHour, endHour) {
-  const dispEnd = endHour === startHour ? startHour + 1 : endHour;
-  const sM = meridiem(startHour);
-  const eM = meridiem(dispEnd);
-  const day = DOW_LABELS[dow] || '?';
-  if (sM === eM) {
-    return `${day} ${hour12(startHour)}-${hour12(dispEnd)} ${eM}`;
+function sessionRowToJson(r) {
+  let models = {};
+  try {
+    models = JSON.parse(r.models_json || '{}') || {};
+  } catch {
+    models = {};
   }
-  return `${day} ${hour12(startHour)} ${sM}-${hour12(dispEnd)} ${eM}`;
-}
-
-/**
- * Build one provider's peak-hours block from its hourly_rollups rows.
- *   - `tokens` / `weighted`: 7x24 grids (row = day-of-week 0=Sun, col = hour 0-23)
- *   - `topFrames`: up to 5 contiguous heavy blocks, ranked by total weighted.
- *     Heavy = a cell's weighted >= 1.5x the provider's mean NONZERO weighted cell
- *     (a simple, documented heuristic: it surfaces genuine spikes and stays empty
- *     when usage is flat). Blocks are merged within a day-of-week row only (they
- *     never wrap 23->0). shareOfWeek = block weighted / totalWeighted.
- * @param {Array<Record<string, any>>} rows hourly_rollups rows for one provider.
- * @returns {{tokens:number[][], weighted:number[][], totalTokens:number,
- *   totalWeighted:number, topFrames:Array<object>}}
- */
-function buildProviderPeakHours(rows) {
-  const tokens = Array.from({ length: 7 }, () => new Array(24).fill(0));
-  const weighted = Array.from({ length: 7 }, () => new Array(24).fill(0));
-  let totalTokens = 0;
-  let totalWeighted = 0;
-
-  for (const r of rows) {
-    const dow = dowOfLocalDay(r.day);
-    const hour = Number(r.hour);
-    if (dow < 0 || !(hour >= 0 && hour <= 23)) continue;
-    const tk = Number(r.tokens) || 0;
-    const wt = Number(r.weighted) || 0;
-    tokens[dow][hour] += tk;
-    weighted[dow][hour] += wt;
-    totalTokens += tk;
-    totalWeighted += wt;
-  }
-
-  // Threshold = 1.5x the mean of nonzero weighted cells.
-  let nonzeroSum = 0;
-  let nonzeroCount = 0;
-  for (let d = 0; d < 7; d++) {
-    for (let h = 0; h < 24; h++) {
-      if (weighted[d][h] > 0) {
-        nonzeroSum += weighted[d][h];
-        nonzeroCount++;
-      }
+  let advisor = null;
+  if (r.adequate_tier) {
+    let reasons = [];
+    try {
+      reasons = JSON.parse(r.reasons_json || '[]');
+    } catch {
+      reasons = [];
     }
+    const weightedUsed = Number(r.weighted_used) || 0;
+    const weightedIfAdequate = Number(r.weighted_if_adequate) || 0;
+    advisor = {
+      actualModel: r.actual_model,
+      adequateTier: r.adequate_tier,
+      recommendedModel: r.recommended_model,
+      confidence: r.confidence,
+      weightedUsed,
+      weightedIfAdequate,
+      savings: Math.max(0, weightedUsed - weightedIfAdequate),
+      reasons,
+      classifiedAt: r.classified_at,
+    };
   }
-  const threshold = nonzeroCount > 0 ? 1.5 * (nonzeroSum / nonzeroCount) : Infinity;
-
-  /** @type {Array<{dow:number, startHour:number, endHour:number, label:string, weighted:number, shareOfWeek:number}>} */
-  const blocks = [];
-  for (let d = 0; d < 7; d++) {
-    let start = -1;
-    let sum = 0;
-    for (let h = 0; h < 24; h++) {
-      const heavy = weighted[d][h] >= threshold;
-      if (heavy) {
-        if (start < 0) {
-          start = h;
-          sum = 0;
-        }
-        sum += weighted[d][h];
-      }
-      const atEnd = h === 23;
-      if ((!heavy || atEnd) && start >= 0) {
-        const end = heavy && atEnd ? h : h - 1;
-        blocks.push({
-          dow: d,
-          startHour: start,
-          endHour: end,
-          label: frameLabel(d, start, end),
-          weighted: sum,
-          shareOfWeek: totalWeighted > 0 ? sum / totalWeighted : 0,
-        });
-        start = -1;
-        sum = 0;
-      }
-    }
-  }
-
-  blocks.sort(
-    (a, b) => b.weighted - a.weighted || a.dow - b.dow || a.startHour - b.startHour
-  );
-
   return {
-    tokens,
-    weighted,
-    totalTokens,
-    totalWeighted,
-    topFrames: blocks.slice(0, 5),
+    sessionId: r.session_id,
+    provider: r.provider,
+    project: r.project,
+    startedAt: r.started_at,
+    endedAt: r.ended_at,
+    turns: Number(r.turns) || 0,
+    models,
+    output: Number(r.output) || 0,
+    toolCalls: Number(r.tool_calls) || 0,
+    filesEdited: Number(r.files_edited) || 0,
+    subagentCount: Number(r.subagent_count) || 0,
+    firstPrompt: r.first_prompt == null ? null : r.first_prompt,
+    advisor,
   };
 }
 
 /**
- * Build the full /api/peak-hours response for the last `days` local days.
+ * Rows for /api/sessions: recent sessions (by started_at) left-joined with
+ * their advisor verdicts, newest first.
  * @param {import('node:sqlite').DatabaseSync} db
- * @param {any} config Parsed config.json.
- * @param {number} days Already-clamped positive integer.
+ * @param {{days:number, provider?:string, limit:number}} opts
+ * @returns {Array<object>}
+ */
+function buildSessions(db, { days, provider, limit }) {
+  const cutoff = new Date(Date.now() - days * 86400000).toISOString();
+  const where = provider ? 'AND s.provider = ?' : '';
+  const params = provider ? [cutoff, provider, limit] : [cutoff, limit];
+  const rows = db
+    .prepare(
+      `SELECT s.*, a.actual_model, a.adequate_tier, a.recommended_model, a.confidence,
+              a.weighted_used, a.weighted_if_adequate, a.reasons_json, a.classified_at
+         FROM sessions s
+         LEFT JOIN advisor_sessions a ON a.session_id = s.session_id
+        WHERE s.started_at >= ? ${where}
+        ORDER BY s.started_at DESC
+        LIMIT ?`
+    )
+    .all(...params);
+  return rows.map(sessionRowToJson);
+}
+
+/** Local YYYY-MM-DD for `daysAgo` days before now (system-local, like db.js). */
+function localDayAgo(daysAgo) {
+  const d = new Date(Date.now() - daysAgo * 86400000);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+/**
+ * The /api/advisor response: the latest stored weekly report plus a live
+ * summary of the trailing `days` days — classified/over-provisioned counts,
+ * total potential savings, per-provider calibration ("weighted tokens per 1%
+ * of the weekly limit", approximate), and the top savings opportunities.
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {any} config
+ * @param {number} days
  * @returns {object}
  */
-function buildPeakHours(db, config, days) {
+function buildAdvisor(db, config, days) {
+  const cutoff = new Date(Date.now() - days * 86400000).toISOString();
+  const rows = db
+    .prepare(
+      `SELECT s.*, a.actual_model, a.adequate_tier, a.recommended_model, a.confidence,
+              a.weighted_used, a.weighted_if_adequate, a.reasons_json, a.classified_at
+         FROM sessions s
+         JOIN advisor_sessions a ON a.session_id = s.session_id
+        WHERE s.started_at >= ?
+        ORDER BY s.started_at DESC`
+    )
+    .all(cutoff);
+
   const enabled = Object.keys((config && config.providers) || {}).filter(
     (p) => config.providers[p] && config.providers[p].enabled
   );
-  const rows = historyHourly(db, { days });
-
-  /** @type {Record<string, Array<Record<string, any>>>} */
-  const byProvider = {};
-  for (const name of enabled) byProvider[name] = [];
-  for (const r of rows) {
-    if (byProvider[r.provider]) byProvider[r.provider].push(r);
-  }
-
-  /** @type {Record<string, object>} */
-  const providers = {};
+  const firstDay = localDayAgo(days - 1);
+  const lastDay = localDayAgo(0);
+  /** @type {Record<string, any>} */
+  const calibration = {};
   for (const name of enabled) {
-    providers[name] = buildProviderPeakHours(byProvider[name]);
+    calibration[name] = weeklyCalibration(db, name, firstDay, lastDay);
   }
+
+  let totalSavings = 0;
+  let overProvisionedCount = 0;
+  const sessions = rows.map(sessionRowToJson);
+  for (const s of sessions) {
+    if (s.advisor && s.advisor.savings > 0) {
+      overProvisionedCount++;
+      totalSavings += s.advisor.savings;
+    }
+  }
+  const topSessions = sessions
+    .filter((s) => s.advisor && s.advisor.savings > 0)
+    .sort((a, b) => b.advisor.savings - a.advisor.savings)
+    .slice(0, 12);
 
   return {
     days,
-    timezone: TIMEZONE,
     generatedAt: new Date().toISOString(),
-    providers,
-    providerPeakWindows: peakWindowsFromConfig(config),
+    weekly: getLatestWeeklyReport(db),
+    summary: {
+      classifiedCount: sessions.length,
+      overProvisionedCount,
+      totalSavings,
+      calibration,
+    },
+    topSessions,
   };
-}
-
-/**
- * The configured provider peak windows, echoed to the API. Drops the "comment"
- * documentation key (the config convention used elsewhere, e.g. modelWeights) so
- * the dashboard sees only real {provider: [windows]} entries — currently `{}`
- * because Anthropic removed peak-hour throttling on 2026-05-06.
- * @param {any} config
- * @returns {Record<string, any>}
- */
-function peakWindowsFromConfig(config) {
-  const src = (config && config.providerPeakWindows) || {};
-  /** @type {Record<string, any>} */
-  const out = {};
-  for (const key of Object.keys(src)) {
-    if (key === 'comment') continue;
-    out[key] = src[key];
-  }
-  return out;
 }
 
 /**
@@ -353,11 +302,31 @@ function handleRequest(req, res, { config, db, getStatus, hooks }) {
     }
 
     if (pathname === '/api/sessions' && req.method === 'GET') {
-      return sendJson(res, 501, { error: 'not built yet' });
+      const rawDays = Number(url.searchParams.get('days'));
+      const days = Number.isFinite(rawDays) && rawDays > 0 ? Math.floor(rawDays) : 30;
+      const rawLimit = Number(url.searchParams.get('limit'));
+      const limit =
+        Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), 500) : 50;
+      const provider = url.searchParams.get('provider') || undefined;
+      try {
+        return sendJson(res, 200, {
+          days,
+          limit,
+          sessions: buildSessions(db, { days, provider, limit }),
+        });
+      } catch (err) {
+        return sendJson(res, 500, { error: String((err && err.message) || err) });
+      }
     }
 
     if (pathname === '/api/advisor' && req.method === 'GET') {
-      return sendJson(res, 501, { error: 'not built yet' });
+      const rawDays = Number(url.searchParams.get('days'));
+      const days = Number.isFinite(rawDays) && rawDays > 0 ? Math.floor(rawDays) : 7;
+      try {
+        return sendJson(res, 200, buildAdvisor(db, config, days));
+      } catch (err) {
+        return sendJson(res, 500, { error: String((err && err.message) || err) });
+      }
     }
 
     if (pathname === '/api/test-notification' && req.method === 'POST') {

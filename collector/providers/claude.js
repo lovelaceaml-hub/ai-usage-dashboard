@@ -275,9 +275,13 @@ function prettifyKey(key) {
  * ~/.claude/projects/*\/*\/subagents/agent-*.jsonl (subagent transcripts), emitting one
  * UsageEvent per `"type":"assistant"` line that carries `message.usage`.
  *
+ * Alongside events, returns `sessionFacts` (see INTERFACE.md): per-session tool-call
+ * counts, edited-file paths, and the opening prompt, accumulated from the same lines
+ * in the same pass.
+ *
  * @param {object} ctx
  * @param {{get(path: string): any, save(path: string, cursor: any): void}} cursorStore
- * @returns {Promise<{events: object[], cursors: Record<string, any>}>}
+ * @returns {Promise<{events: object[], cursors: Record<string, any>, sessionFacts: object[]}>}
  */
 export async function collectEvents(ctx, cursorStore) {
   const claudeDir = ctx.config?.claudeDir ?? path.join(os.homedir(), ".claude");
@@ -287,6 +291,16 @@ export async function collectEvents(ctx, cursorStore) {
   const files = await enumerateClaudeFiles(projectsDir);
   const events = [];
   const cursors = {};
+  /** @type {Map<string, {sessionId:string, provider:string, toolCalls:number, filesEdited:Set<string>, firstPrompt:(string|null), firstPromptTs:(string|null)}>} */
+  const factsBySession = new Map();
+  const factsFor = (sessionId) => {
+    let f = factsBySession.get(sessionId);
+    if (!f) {
+      f = { sessionId, provider: "claude", toolCalls: 0, filesEdited: new Set(), firstPrompt: null, firstPromptTs: null };
+      factsBySession.set(sessionId, f);
+    }
+    return f;
+  };
 
   for (const file of files) {
     let stats;
@@ -339,13 +353,35 @@ export async function collectEvents(ctx, cursorStore) {
         lineNo,
       });
       if (event) events.push(event);
+
+      const lineFacts = extractLineFacts(obj);
+      if (lineFacts) {
+        const facts = factsFor(sessionId);
+        if (lineFacts.kind === "assistant") {
+          facts.toolCalls += lineFacts.toolCalls;
+          for (const f of lineFacts.filesEdited) facts.filesEdited.add(f);
+        } else if (lineFacts.kind === "user" && !file.isSubagent && facts.firstPrompt == null) {
+          // Subagent files' user line is the delegated task, not Anthony's prompt.
+          facts.firstPrompt = lineFacts.promptText;
+          facts.firstPromptTs = lineFacts.ts;
+        }
+      }
     }
 
     cursorStore.save(file.path, result.cursor ?? null);
     cursors[file.path] = result.cursor ?? null;
   }
 
-  return { events, cursors };
+  const sessionFacts = [...factsBySession.values()].map((f) => ({
+    sessionId: f.sessionId,
+    provider: f.provider,
+    toolCalls: f.toolCalls,
+    filesEdited: [...f.filesEdited],
+    firstPrompt: f.firstPrompt,
+    firstPromptTs: f.firstPromptTs,
+  }));
+
+  return { events, cursors, sessionFacts };
 }
 
 /**
@@ -406,6 +442,77 @@ export function parseAssistantLine(obj, { isSubagent = 0, sessionId, project, li
 
 function num(v) {
   return typeof v === "number" && Number.isFinite(v) ? v : 0;
+}
+
+// ---------------------------------------------------------------------------------------
+// Session facts: per-line signals for the advisor's feature extraction (tool calls,
+// files edited, first prompt). Same transcript lines the event parser reads — extracted
+// in the same single pass so the byte cursors keep deltas exactly-once.
+// ---------------------------------------------------------------------------------------
+
+/** Tool names whose invocation edits a file; `input.file_path`/`notebook_path` is the file. */
+const FILE_EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
+
+/**
+ * Pure, side-effect-free facts extractor (exported for tests). Given one parsed
+ * transcript line, returns the advisor-relevant signal it carries, or null:
+ *  - assistant lines -> {kind:"assistant", toolCalls, filesEdited[]} counting the
+ *    message's tool_use blocks and any file-editing tool inputs among them.
+ *  - user lines -> {kind:"user", promptText, ts} ONLY for a session's opening prompt
+ *    (parentUuid === null): mid-conversation user lines, tool results, sidechain/meta
+ *    lines, and command/system wrappers (text starting with "<" or "[") return null.
+ *    The parentUuid guard matters because incremental ingest can start mid-file — a
+ *    batch's first user line is not necessarily the session's first prompt.
+ * @param {object} obj - parsed JSON of one transcript line
+ * @returns {{kind:"assistant", toolCalls:number, filesEdited:string[]}
+ *          |{kind:"user", promptText:string, ts:(string|null)}|null}
+ */
+export function extractLineFacts(obj) {
+  if (!obj || typeof obj !== "object") return null;
+
+  if (obj.type === "assistant") {
+    const content = obj.message?.content;
+    if (!Array.isArray(content)) return null;
+    let toolCalls = 0;
+    const filesEdited = [];
+    for (const block of content) {
+      if (!block || block.type !== "tool_use") continue;
+      toolCalls++;
+      if (FILE_EDIT_TOOLS.has(block.name)) {
+        const file = block.input?.file_path || block.input?.notebook_path;
+        if (typeof file === "string" && file) filesEdited.push(file);
+      }
+    }
+    if (toolCalls === 0) return null;
+    return { kind: "assistant", toolCalls, filesEdited };
+  }
+
+  if (obj.type === "user") {
+    if (obj.parentUuid !== null) return null; // only the session-opening prompt
+    if (obj.isSidechain === true || obj.isMeta === true) return null;
+    const content = obj.message?.content;
+    let text = null;
+    if (typeof content === "string") {
+      text = content;
+    } else if (Array.isArray(content)) {
+      const parts = content
+        .filter((b) => b && b.type === "text" && typeof b.text === "string")
+        .map((b) => b.text);
+      if (parts.length) text = parts.join("\n");
+    }
+    if (!text) return null;
+    const trimmed = text.trim();
+    // "<command-name>..." / "<local-command-stdout>" wrappers and "[Request interrupted...]"
+    // style markers are plumbing, not what Anthony actually asked for.
+    if (!trimmed || trimmed.startsWith("<") || trimmed.startsWith("[")) return null;
+    return {
+      kind: "user",
+      promptText: trimmed.length > 500 ? `${trimmed.slice(0, 500)}…` : trimmed,
+      ts: typeof obj.timestamp === "string" ? obj.timestamp : null,
+    };
+  }
+
+  return null;
 }
 
 /**

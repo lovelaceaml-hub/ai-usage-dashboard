@@ -227,6 +227,81 @@ export function setMeta(db, key, value) {
 }
 
 /**
+ * @typedef {{sessionId:string, provider:string, toolCalls?:number,
+ *            filesEdited?:string[], firstPrompt?:(string|null),
+ *            firstPromptTs?:(string|null)}} SessionFacts
+ */
+
+/**
+ * Apply per-session facts a provider extracted alongside its usage events
+ * (see INTERFACE.md): tool-call counts, edited-file paths, and the first user
+ * prompt. Fills the sessions columns the event rollup pass leaves untouched.
+ *
+ *  - tool_calls: incremented by the batch's delta (each transcript line is read
+ *    exactly once thanks to the byte cursors, so deltas never double-count).
+ *  - files_edited: paths go into session_files (INSERT OR IGNORE), and the
+ *    column is refreshed to the distinct count — idempotent across batches.
+ *  - first_prompt: set only when currently NULL (the first prompt never changes;
+ *    for sessions whose opening lines were ingested before this feature existed
+ *    it simply stays NULL and the advisor tolerates that).
+ *
+ * The sessions row may not exist yet (a user prompt usually precedes the first
+ * assistant event), so a minimal stub is inserted first; the rollup pass later
+ * fills the aggregate columns via its own UPSERT.
+ * @param {DatabaseSync} db
+ * @param {Array<SessionFacts>} facts
+ * @returns {number} Number of sessions updated.
+ */
+export function applySessionFacts(db, facts) {
+  if (!Array.isArray(facts) || facts.length === 0) return 0;
+
+  const stub = db.prepare(
+    `INSERT INTO sessions (session_id, provider, project, started_at)
+       VALUES (?, ?, '', ?)
+       ON CONFLICT(session_id) DO NOTHING`
+  );
+  const addToolCalls = db.prepare(
+    `UPDATE sessions SET tool_calls = tool_calls + ? WHERE session_id = ?`
+  );
+  const addFile = db.prepare(
+    `INSERT OR IGNORE INTO session_files (session_id, file) VALUES (?, ?)`
+  );
+  const refreshFileCount = db.prepare(
+    `UPDATE sessions SET files_edited =
+       (SELECT COUNT(*) FROM session_files WHERE session_id = ?)
+     WHERE session_id = ?`
+  );
+  const setFirstPrompt = db.prepare(
+    `UPDATE sessions SET first_prompt = ? WHERE session_id = ? AND first_prompt IS NULL`
+  );
+
+  let updated = 0;
+  db.exec('BEGIN');
+  try {
+    for (const f of facts) {
+      if (!f || !f.sessionId) continue;
+      stub.run(f.sessionId, f.provider || '', f.firstPromptTs == null ? null : f.firstPromptTs);
+      if (Number(f.toolCalls) > 0) addToolCalls.run(Number(f.toolCalls), f.sessionId);
+      if (Array.isArray(f.filesEdited) && f.filesEdited.length) {
+        for (const file of f.filesEdited) {
+          if (file) addFile.run(f.sessionId, String(file));
+        }
+        refreshFileCount.run(f.sessionId, f.sessionId);
+      }
+      if (typeof f.firstPrompt === 'string' && f.firstPrompt.trim()) {
+        setFirstPrompt.run(f.firstPrompt.trim(), f.sessionId);
+      }
+      updated++;
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  return updated;
+}
+
+/**
  * @typedef {{input:number, output:number, weighted:number}} ModelTotals
  * @typedef {{input:number, output:number, cacheRead:number, cacheCreation:number,
  *            byModel:Object<string, ModelTotals>}} DayTotals

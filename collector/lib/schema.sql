@@ -80,6 +80,16 @@ CREATE TABLE IF NOT EXISTS hourly_rollups (
   PRIMARY KEY (day, hour, provider)
 );
 
+-- Distinct files a session edited (via Edit/Write-style tool calls), one row per
+-- (session, file). sessions.files_edited is the COUNT(*) of this table for the
+-- session — kept as a table (not a JSON blob) so incremental ingest batches can
+-- add files idempotently with INSERT OR IGNORE.
+CREATE TABLE IF NOT EXISTS session_files (
+  session_id TEXT NOT NULL,
+  file       TEXT NOT NULL,
+  PRIMARY KEY (session_id, file)
+);
+
 CREATE TABLE IF NOT EXISTS advisor_sessions (
   session_id          TEXT PRIMARY KEY,
   actual_model        TEXT NOT NULL,

@@ -17,11 +17,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 
-import { openDb, upsertEvents, recordSnapshots, getCursor, saveCursor } from './lib/db.js';
+import { openDb, upsertEvents, recordSnapshots, getCursor, saveCursor, applySessionFacts } from './lib/db.js';
 import { applyEvents, rebuildAll } from './lib/rollups.js';
 import { ProviderError } from './lib/provider-error.js';
 import { buildStatus, writeStatus } from './lib/status-writer.js';
 import { startServer } from './lib/http-server.js';
+import { classifySessions } from './advisor/classify.js';
+import { maybeGenerateWeeklyReport } from './advisor/weekly-report.js';
 import * as claudeProvider from './providers/claude.js';
 import * as codexProvider from './providers/codex.js';
 
@@ -307,11 +309,29 @@ async function collectProviderEvents(name) {
   state.inFlightEvents = true;
   const mod = PROVIDERS[name];
   try {
-    const { events } = await mod.collectEvents(ctx, cursorStore);
+    const { events, sessionFacts } = await mod.collectEvents(ctx, cursorStore);
     if (events && events.length) {
       upsertEvents(db, events);
       applyEvents(db, events, config);
       log('info', `${name}: ingested ${events.length} events`);
+    }
+    // Optional per-session facts (tool calls, files edited, first prompt) — applied
+    // after the rollup pass so the sessions rows they touch already exist.
+    if (sessionFacts && sessionFacts.length) {
+      try {
+        applySessionFacts(db, sessionFacts);
+      } catch (err) {
+        log('error', `${name}: applySessionFacts failed: ${(err && /** @type {any} */ (err).message) || err}`);
+      }
+    }
+    // Advisor pass rides the ingest tick: re-classifies recent sessions (cheap,
+    // pure SQL + heuristics) so the Advisor tab stays current as work streams in.
+    if (events && events.length) {
+      try {
+        classifySessions(db, config);
+      } catch (err) {
+        log('error', `${name}: advisor classify failed: ${(err && /** @type {any} */ (err).message) || err}`);
+      }
     }
     state.error = null;
     refreshStatus();
@@ -364,6 +384,22 @@ function shutdown(signal) {
   }
 }
 
+/** One advisor round: classify sessions, then generate the completed week's
+ *  report if it's due. Never throws — the advisor must not take the daemon down. */
+function advisorRound() {
+  try {
+    classifySessions(db, config);
+  } catch (err) {
+    log('error', `advisor classify failed: ${(err && /** @type {any} */ (err).message) || err}`);
+  }
+  try {
+    const report = maybeGenerateWeeklyReport(db, config);
+    if (report) log('info', `advisor: generated weekly report for week of ${report.weekStart}`);
+  } catch (err) {
+    log('error', `advisor weekly report failed: ${(err && /** @type {any} */ (err).message) || err}`);
+  }
+}
+
 async function initialRound() {
   for (const name of enabledProviders) {
     await collectProviderLimits(name);
@@ -371,6 +407,9 @@ async function initialRound() {
   for (const name of enabledProviders) {
     await collectProviderEvents(name);
   }
+  // Classify whatever is already in the DB (covers sessions ingested by older
+  // code) and catch up on a missed Sunday report before serving requests.
+  advisorRound();
   refreshStatus();
 }
 
@@ -465,6 +504,15 @@ async function main() {
         log('error', `status write tick failed: ${(err && /** @type {any} */ (err).message) || err}`);
       }
     }, config.pollIntervals.statusWriteSec * 1000)
+  );
+
+  // Hourly advisor round: mainly so the Sunday weekly report gets generated even
+  // during a quiet week with no new events (classification itself already rides
+  // every ingest tick).
+  timers.push(
+    setInterval(() => {
+      advisorRound();
+    }, 60 * 60 * 1000)
   );
 
   process.on('SIGTERM', () => shutdown('SIGTERM'));

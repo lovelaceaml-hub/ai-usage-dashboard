@@ -11,7 +11,9 @@ export async function collectLimits(ctx)
 // throws ProviderError
 
 export async function collectEvents(ctx, cursors)
-// -> { events: [UsageEvent], cursors }   // caller persists cursors
+// -> { events: [UsageEvent], cursors, sessionFacts?: [SessionFacts] }
+// caller persists cursors; sessionFacts is OPTIONAL (advisor feature signals —
+// a provider that can't extract them just omits the key)
 ```
 
 ## Shapes
@@ -38,6 +40,15 @@ UsageEvent = {
   webSearch: int, webFetch: int,
   reasoningOutput: int,   // Codex reasoning tokens; 0 for Claude
   isSubagent: 0|1
+}
+
+SessionFacts = {           // per-session advisor signals from the SAME lines/pass as events
+  sessionId: string,
+  provider: string,
+  toolCalls: int,          // DELTA for this batch (cursors make each line exactly-once)
+  filesEdited: [string],   // file paths edited this batch; deduped per session in SQL
+  firstPrompt: string|null,   // opening user prompt (parentUuid null), <=500 chars;
+  firstPromptTs: string|null  // null when the opening line predates this feature
 }
 
 ctx = {
@@ -82,6 +93,11 @@ class ProviderError extends Error {
   `message.model`, project from the line's `cwd` when present else de-slugged dir name.
   Dedupe key `requestId` (fallback `message.id`); streaming repeats the same requestId with
   growing usage — LAST line wins (INSERT OR REPLACE).
+- Session facts: assistant `tool_use` content blocks → toolCalls (Edit/Write/MultiEdit/
+  NotebookEdit inputs also yield filesEdited paths); a top-level file's user line with
+  `parentUuid: null` (skipping sidechain/meta lines and `<`/`[`-wrapped plumbing text) →
+  firstPrompt. Subagent-file tool calls count toward the parent session; subagent user
+  lines never become firstPrompt (they're the delegated task, not Anthony's prompt).
 
 ## codex.js specifics
 

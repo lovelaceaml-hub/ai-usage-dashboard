@@ -10,8 +10,11 @@ subscription usage in one place:
   Codex's local session files, with per-model (Sol/Terra/Luna/mini/…) token detail.
 - **History kept forever** with trend charts, per-project breakdowns, a **peak-hours
   heatmap** showing which days and hours of the week burn the most tokens, Mac
-  notifications before a limit is hit, and a "model advisor" that explains when a cheaper
-  model would have done the job.
+  notifications before a limit is hit, and a **model advisor** that explains when a
+  cheaper model would have done the job: every session gets a plain-English verdict
+  (with the reasoning shown), flagged sessions show the estimated savings as an
+  approximate share of the weekly limit, and a Sunday weekly report sums up the habits
+  — including the week's top time frames.
   (Note: Claude itself has no busy-hour penalty — Anthropic removed peak-hour limit
   reductions in May 2026, so a token counts the same at any time of day. The heatmap is
   about *your* habits, and a config hook exists in the plan in case peak throttling ever
