@@ -8,9 +8,14 @@ subscription usage in one place:
   and per-project token detail from Claude Code's local records.
 - **Codex (ChatGPT Plus)** — limit percentage, window, and reset time read straight from
   Codex's local session files, with per-model (Sol/Terra/Luna/mini/…) token detail.
-- **History kept forever** with trend charts, per-project breakdowns, Mac notifications
-  before a limit is hit, and a "model advisor" that explains when a cheaper model would
-  have done the job.
+- **History kept forever** with trend charts, per-project breakdowns, a **peak-hours
+  heatmap** showing which days and hours of the week burn the most tokens, Mac
+  notifications before a limit is hit, and a "model advisor" that explains when a cheaper
+  model would have done the job.
+  (Note: Claude itself has no busy-hour penalty — Anthropic removed peak-hour limit
+  reductions in May 2026, so a token counts the same at any time of day. The heatmap is
+  about *your* habits, and a config hook exists in the plan in case peak throttling ever
+  returns.)
 
 ## How it fits together
 
