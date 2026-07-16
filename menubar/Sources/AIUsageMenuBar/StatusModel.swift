@@ -37,6 +37,9 @@ struct Window: Codable {
     var utilization: Double?
     var resetsAt: String?
     var windowMinutes: Int?
+    /// True when the window's reset moment has passed: its percentage belongs to a
+    /// finished limit period and must not be shown as the current number.
+    var expired: Bool?
 }
 
 // MARK: - Parsing & formatting helpers

@@ -132,15 +132,19 @@ final class MenuController: NSObject, NSMenuDelegate {
 
         for w in windows {
             let label = w.label ?? w.key ?? "window"
+            let expired = w.expired == true
             let pct: String
-            if let u = w.utilization {
+            if expired {
+                // The window already reset — its old percentage is not the current one.
+                pct = "–%"
+            } else if let u = w.utilization {
                 pct = "\(Int(u.rounded()))%"
             } else {
                 pct = "–%"
             }
             var line = "\(label)   \(pct)"
             if let resets = StatusHelpers.friendlyTime(w.resetsAt) {
-                line += "  ·  resets \(resets)"
+                line += expired ? "  ·  window reset \(resets), awaiting fresh data" : "  ·  resets \(resets)"
             }
             menu.addItem(disabledItem(line, indent: 1))
         }

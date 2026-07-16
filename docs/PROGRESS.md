@@ -1,4 +1,36 @@
-# Project status — updated 2026-07-16 (fourth session): Phase 4 DONE
+# Project status — updated 2026-07-16 (fifth session): stale-data honesty + daemon responsiveness fixes
+
+## Fifth session (2026-07-16 afternoon): "the data is wrong" investigation
+
+Anthony reported the app showing "Claude 75%, resets 1:33 PM" while Claude Code desktop
+showed "Current session 39%, resets in 3h19m". Root causes found and fixed:
+
+1. **Expired windows were shown as current.** The 75% was a statusline snapshot from
+   12:33 PM; nothing treated "resetsAt is already in the past" as disqualifying, so the
+   old % stayed up as if live. FIX: `isExpiredWindow` in status-writer.js; expired windows
+   now carry `expired: true` in status.json, are excluded from the menu bar % / attention
+   flag / alerts, and render as "–% · window reset <time>, awaiting fresh data" in the
+   dashboard (lib.js self-computes expiry client-side too) and the Swift dropdown.
+   4 new tests; old test fixtures moved to dynamic future reset times.
+2. **The desktop app's statusline payload fabricates five_hour.resets_at** — two
+   snapshots both exactly capturedAt + 3600.0s (see DATA-SOURCES.md). So "resets 1:33 PM"
+   was never real. Expiry handling makes this honest; nothing else to fix on our side.
+3. **The desktop app runs the statusline hook only sporadically** (observed >70 min gaps
+   mid-session), and the Keychain OAuth token had been expired since Jul 10 (desktop never
+   refreshes it — confirmed). So during desktop-only use, Claude data lags by design;
+   verified there is NO better source (transcripts carry no rate limits, desktop app state
+   is internal, CLI has no usage subcommand).
+4. **The daemon's HTTP server froze for seconds at a time** (curl timeouts) because ingest
+   parse loops, the codex cold-start replay, and the synchronous Keychain read all block
+   the shared event loop. FIX: `makeLoopYielder` (jsonl-cursor.js) yields every 500 parsed
+   lines in the claude/codex line loops + codex replay; `readKeychain` is now async
+   execFile. DB queries were measured fine (<4 ms each).
+
+All 83 tests pass. Menu bar app rebuilt and reinstalled to /Applications; both launchd
+services kickstarted; dashboard click-verified (all 5 tabs, zero console errors) and the
+expired-rendering path exercised live in the page.
+
+# Prior status (fourth session): Phase 4 DONE
 
 **IMPORTANT — two AIs worked here in parallel (resolved, but read this).** On the night
 of 2026-07-15/16, OpenAI's Codex (ChatGPT app, code mode) worked on this repo at the same

@@ -12,7 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ProviderError } from "../lib/provider-error.js";
-import { readNewLines } from "../lib/jsonl-cursor.js";
+import { readNewLines, makeLoopYielder } from "../lib/jsonl-cursor.js";
 
 // ---------------------------------------------------------------------------------------
 // Parse-error counter (Hard rule #3: tolerate unknown/missing fields, surface a counter,
@@ -319,7 +319,9 @@ export async function collectEvents(ctx, cursorStore) {
       continue;
     }
 
+    const maybeYield = makeLoopYielder();
     for (const { lineNo, text } of result.lines ?? []) {
+      await maybeYield(); // keep the daemon's HTTP server responsive during big batches
       if (!text || !text.trim()) continue;
       let obj;
       try {

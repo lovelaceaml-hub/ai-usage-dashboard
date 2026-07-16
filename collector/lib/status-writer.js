@@ -79,6 +79,21 @@ function formatFriendly(iso, now) {
 }
 
 /**
+ * A window whose resetsAt is already in the past describes a limit period that
+ * has ended — its utilization no longer says anything about the CURRENT period
+ * (the source that wrote it just hasn't produced a fresh reading yet), so no
+ * consumer may present it as the current percentage.
+ * @param {LimitWindow} w
+ * @param {Date} now
+ * @returns {boolean}
+ */
+export function isExpiredWindow(w, now) {
+  if (!w || !w.resetsAt) return false;
+  const t = new Date(w.resetsAt).getTime();
+  return Number.isFinite(t) && t <= now.getTime();
+}
+
+/**
  * Picks the window with the highest utilization from a provider's windows.
  * @param {LimitWindow[]} windows
  * @returns {LimitWindow|null}
@@ -116,16 +131,29 @@ function buildMenubar(config, providerStates, generatedAt) {
     const state = providerStates[name] || {};
     const label = labels[name] || name.charAt(0).toUpperCase();
     const dName = displayName(name);
-    const maxWindow = maxUtilizationWindow(state.windows);
+    // Expired windows describe a limit period that already ended — never show
+    // their percentage as current, in the bar text or the attention flag.
+    const liveWindows = (state.windows || []).filter((w) => !isExpiredWindow(w, now));
+    const maxWindow = maxUtilizationWindow(liveWindows);
 
     if (maxWindow && maxWindow.utilization >= attentionThreshold) attention = true;
 
     if (state.stale || !maxWindow) {
       parts.push(`${label} –%`);
-      const asOf = formatFriendly(state.lastSuccessAt, now);
-      tooltipClauses.push(
-        asOf ? `${dName} – (as of ${asOf})` : `${dName} – (no data yet)`
-      );
+      const expiredMax = maxUtilizationWindow(state.windows);
+      if (!state.stale && expiredMax && isExpiredWindow(expiredMax, now)) {
+        const resetAt = formatFriendly(expiredMax.resetsAt, now);
+        tooltipClauses.push(
+          resetAt
+            ? `${dName} – (limit window reset ${resetAt}; waiting for a fresh reading)`
+            : `${dName} – (limit window reset; waiting for a fresh reading)`
+        );
+      } else {
+        const asOf = formatFriendly(state.lastSuccessAt, now);
+        tooltipClauses.push(
+          asOf ? `${dName} – (as of ${asOf})` : `${dName} – (no data yet)`
+        );
+      }
     } else {
       const pct = Math.round(maxWindow.utilization);
       parts.push(`${label} ${pct}%`);
@@ -190,12 +218,13 @@ export function buildStatus({ config, providerStates, db, alerts }) {
       error: state.error || null,
       parseErrors: state.parseErrors || 0,
       windows: (state.windows || []).map((w) => {
-        /** @type {LimitWindow} */
+        /** @type {LimitWindow & {expired?: boolean}} */
         const win = {
           key: w.key,
           label: w.label,
           utilization: w.utilization,
           resetsAt: w.resetsAt ?? null,
+          expired: isExpiredWindow(w, new Date(generatedAt)),
         };
         if (w.windowMinutes !== undefined) win.windowMinutes = w.windowMinutes;
         return win;

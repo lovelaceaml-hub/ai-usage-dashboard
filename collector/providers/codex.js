@@ -11,7 +11,7 @@ import { glob, open, readdir, readFile, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { ProviderError } from "../lib/provider-error.js";
-import { readNewLines } from "../lib/jsonl-cursor.js";
+import { readNewLines, makeLoopYielder } from "../lib/jsonl-cursor.js";
 
 const FIVE_HOUR_MIN = [240, 360];
 const WEEKLY_MIN = [10000, 10200];
@@ -403,7 +403,9 @@ export async function collectEvents(ctx, cursorStore) {
       continue;
     }
 
+    const maybeYield = makeLoopYielder();
     for (const { lineNo, text } of result.lines ?? []) {
+      await maybeYield(); // keep the daemon's HTTP server responsive during big batches
       if (!text || !text.trim()) continue;
       let obj;
       try {
@@ -465,8 +467,10 @@ async function replayForState(filePath, uptoBytes, parser) {
   }
 
   let lineNo = 0;
+  const maybeYield = makeLoopYielder();
   for (const raw of text.split("\n")) {
     lineNo++;
+    await maybeYield(); // replay can cover a whole large file — never freeze the daemon for it
     const line = raw.trim();
     if (!line) continue;
     let obj;

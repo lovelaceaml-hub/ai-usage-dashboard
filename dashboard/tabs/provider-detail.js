@@ -46,7 +46,7 @@ export function renderProviderTab(panel, state, provider, tabKey) {
   const todayByModel = (data.today && data.today.byModel) || {};
 
   const gaugesHtml = windows.length
-    ? windows.map((w) => limitGaugeBar({ label: w.label, pct: w.utilization, resetsAt: w.resetsAt, stale: !!data.stale })).join('')
+    ? windows.map((w) => limitGaugeBar({ label: w.label, pct: w.utilization, resetsAt: w.resetsAt, stale: !!data.stale, expired: !!w.expired })).join('')
     : emptyState('No data yet', `Haven't seen a usage reading for ${label} yet.`);
 
   const errorNoticeHtml = !data.ok && data.error

@@ -130,3 +130,20 @@ function normalizeCursor(cursor) {
     lineCount: Number(cursor.lineCount) || 0,
   };
 }
+
+/**
+ * Returns a `maybeYield()` function that gives the event loop a breath every
+ * `n`th call. The collector daemon parses transcript lines synchronously in
+ * long loops; without these yields a big batch (e.g. an active session that
+ * grew by megabytes) freezes the HTTP server and every timer for seconds at a
+ * time. Call it once per parsed line inside any long parse loop.
+ * @param {number} [n]
+ * @returns {() => Promise<void>|undefined}
+ */
+export function makeLoopYielder(n = 500) {
+  let count = 0;
+  return function maybeYield() {
+    if (++count % n !== 0) return undefined;
+    return new Promise((resolve) => setImmediate(resolve));
+  };
+}

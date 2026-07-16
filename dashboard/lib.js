@@ -183,17 +183,39 @@ export function providerChip(provider, { plan, stale, compact } = {}) {
   </span>`;
 }
 
+/** True when a window's reset moment has already passed — its percentage
+ * belongs to a finished limit period and must not be shown as current.
+ * Recomputed client-side too, so an open page goes honest the moment the
+ * reset passes rather than waiting for the next collector read.
+ * @param {string|null|undefined} resetsAt
+ * @param {boolean|undefined} expiredFlag  the collector's own verdict, if present
+ */
+export function isExpiredWindow(resetsAt, expiredFlag) {
+  if (expiredFlag) return true;
+  if (!resetsAt) return false;
+  const t = new Date(resetsAt).getTime();
+  return !Number.isNaN(t) && t <= Date.now();
+}
+
 /** One .lg-bar (full-width gauge) block. */
-export function limitGaugeBar({ label, pct, resetsAt, stale }) {
+export function limitGaugeBar({ label, pct, resetsAt, stale, expired }) {
+  const isExpired = isExpiredWindow(resetsAt, expired);
+  if (isExpired) pct = null;
   const status = statusFor(pct);
   const pctText = pct == null ? '–%' : `${Math.round(pct)}%`;
   const width = pct == null ? 0 : Math.max(0, Math.min(100, pct));
   const resetAbs = formatResetAbsolute(resetsAt);
   const countdown = formatCountdown(resetsAt);
-  const resetText = resetAbs
+  const resetText = isExpired
+    ? (resetAbs ? `Window reset ${resetAbs}` : 'Window reset')
+    : resetAbs
     ? `${stale ? 'As of' : 'Resets'} ${resetAbs}${countdown ? ` &middot; ${countdown}` : ''}`
     : (stale ? 'No recent read' : 'No reset time yet');
-  const note = stale ? "Couldn't reach just now" : noteForStatus(status);
+  const note = isExpired
+    ? 'Awaiting a fresh reading'
+    : stale
+    ? "Couldn't reach just now"
+    : noteForStatus(status);
   return `<div class="lg-bar" data-status="${status}"${stale ? ' data-stale="true"' : ''}>
     <div class="lg-bar__row">
       <span class="lg-bar__label">${escapeHtml(label)}</span>
@@ -208,7 +230,9 @@ export function limitGaugeBar({ label, pct, resetsAt, stale }) {
 }
 
 /** One .lg-ring-group (compact ring + meta) block for the Overview grid. */
-export function limitGaugeRing({ label, pct, resetsAt, stale }) {
+export function limitGaugeRing({ label, pct, resetsAt, stale, expired }) {
+  const isExpired = isExpiredWindow(resetsAt, expired);
+  if (isExpired) pct = null;
   const status = statusFor(pct);
   const pctText = pct == null ? '–%' : `${Math.round(pct)}%`;
   const r = 27;
@@ -216,7 +240,11 @@ export function limitGaugeRing({ label, pct, resetsAt, stale }) {
   const clamped = pct == null ? 0 : Math.max(0, Math.min(100, pct));
   const offset = circumference * (1 - clamped / 100);
   const resetAbs = formatResetAbsolute(resetsAt);
-  const resetText = resetAbs ? `${stale ? 'as of' : 'resets'} ${resetAbs}` : 'no data yet';
+  const resetText = isExpired
+    ? (resetAbs ? `window reset ${resetAbs}` : 'window reset')
+    : resetAbs
+    ? `${stale ? 'as of' : 'resets'} ${resetAbs}`
+    : 'no data yet';
   return `<div class="lg-ring-group">
     <div class="lg-ring" data-status="${status}"${stale ? ' data-stale="true"' : ''}>
       <svg viewBox="0 0 64 64">

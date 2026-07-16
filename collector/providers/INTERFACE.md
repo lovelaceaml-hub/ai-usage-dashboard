@@ -69,7 +69,7 @@ ctx = {
   config,                 // parsed config.json
   log(level, msg),        // never log secrets
   secrets: {
-    readKeychain(service),// -> string (spawns `security find-generic-password -s <service> -w`)
+    readKeychain(service),// -> Promise<string> (spawns `security find-generic-password -s <service> -w`; async so a slow Keychain can't block the event loop)
     readFile(path)        // -> string
   }
 }

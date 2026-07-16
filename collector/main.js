@@ -15,12 +15,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 
 import { openDb, upsertEvents, recordSnapshots, getCursor, saveCursor, applyEnrichment } from './lib/db.js';
 import { applyEvents, rebuildAll } from './lib/rollups.js';
 import { ProviderError } from './lib/provider-error.js';
-import { buildStatus, writeStatus } from './lib/status-writer.js';
+import { buildStatus, writeStatus, isExpiredWindow } from './lib/status-writer.js';
 import { startServer } from './lib/http-server.js';
 import { checkAndNotify } from './lib/notify.js';
 import * as claudeProvider from './providers/claude.js';
@@ -106,13 +109,18 @@ process.on('uncaughtException', (err) => {
 // ---------------------------------------------------------------------------
 
 /**
+ * Async so a slow Keychain lookup can never freeze the event loop (which would
+ * stall the HTTP server and every timer in this process).
  * @param {string} service
- * @returns {string}
+ * @returns {Promise<string>}
  */
-function readKeychain(service) {
-  return execFileSync('security', ['find-generic-password', '-s', service, '-w'], {
-    encoding: 'utf8',
-  }).trim();
+async function readKeychain(service) {
+  const { stdout } = await execFileAsync(
+    'security',
+    ['find-generic-password', '-s', service, '-w'],
+    { encoding: 'utf8' }
+  );
+  return stdout.trim();
 }
 
 /**
@@ -265,9 +273,12 @@ function computeAlerts() {
   const thresholds = (config.alertThresholds || []).slice().sort((a, b) => a - b);
   /** @type {Array<{provider:string, windowKey:string, threshold:number, firedAt:string}>} */
   const alerts = [];
+  const now = new Date(generatedAt);
   for (const name of enabledProviders) {
     const state = providerStates[name];
     for (const w of state.windows || []) {
+      // A window whose reset time has passed no longer describes current usage.
+      if (isExpiredWindow(w, now)) continue;
       let highest = null;
       for (const t of thresholds) {
         if (typeof w.utilization === 'number' && w.utilization >= t) highest = t;

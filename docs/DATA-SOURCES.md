@@ -35,6 +35,16 @@ re-verify or repair quickly if a source changes. Last verified: 2026-07-15 on th
   be intermittently absent — hence dual-source).
 - The script writes `data/claude-ratelimits.json` (`{capturedAt, rate_limits}`) atomically;
   `claude.js` uses it whenever the OAuth endpoint rejects auth. Freshness = capturedAt.
+- **Live finding (2026-07-16): the desktop app's statusline payload fabricates
+  `five_hour.resets_at`.** Two independent snapshots (Claude Code desktop 2.1.145) both had
+  `resets_at` = capturedAt + exactly 3600.0s, while the desktop's own usage panel showed a
+  different, real reset time. So treat statusline `resets_at` as "valid for about an hour",
+  NOT as the true window end. The expired-window handling (status-writer `isExpiredWindow`)
+  makes this safe: once that hour passes the % is dropped to "–" instead of shown as current.
+- **Live finding (2026-07-16): the desktop app runs the statusline hook only sporadically**
+  (observed gaps >70 min during an active session; a terminal `claude` session refreshes it
+  every ~60s). During desktop-only use the snapshot can lag an hour or more — the dashboard
+  and menu bar must (and now do) say so rather than presenting the old % as current.
 
 ## Claude — per-model / per-project token detail (measured locally)
 

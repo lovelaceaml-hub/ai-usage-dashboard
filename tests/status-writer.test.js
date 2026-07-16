@@ -3,13 +3,20 @@ import assert from 'node:assert';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import os from 'node:os';
-import { buildStatus } from '../collector/lib/status-writer.js';
+import { buildStatus, isExpiredWindow } from '../collector/lib/status-writer.js';
 import { openDb } from '../collector/lib/db.js';
 
 const testConfig = {
   port: 8990,
   alertThresholds: [80, 95]
 };
+
+// A reset time safely in the future: windows whose resetsAt has PASSED are
+// treated as expired (their % is no longer current), so live-looking fixtures
+// must always reset in the future regardless of when the tests run.
+const FUTURE_RESET = new Date(Date.now() + 3 * 3600000).toISOString();
+// And one safely in the past, for the expiry tests themselves.
+const PAST_RESET = new Date(Date.now() - 3600000).toISOString();
 
 test('status-writer.buildStatus produces correct contract shape', (t) => {
   const providerStates = {
@@ -24,7 +31,7 @@ test('status-writer.buildStatus produces correct contract shape', (t) => {
           key: 'five_hour',
           label: '5-hour',
           utilization: 63.5,
-          resetsAt: '2026-07-15T23:00:00Z'
+          resetsAt: FUTURE_RESET
         }
       ],
       meta: { plan: 'max', model: 'claude-fable-5' }
@@ -40,7 +47,7 @@ test('status-writer.buildStatus produces correct contract shape', (t) => {
           key: 'primary',
           label: '5-hour',
           utilization: 42.0,
-          resetsAt: '2026-07-15T23:00:00Z'
+          resetsAt: FUTURE_RESET
         }
       ],
       meta: { plan: 'free', model: 'gpt-4-turbo' }
@@ -92,7 +99,7 @@ test('status-writer.buildStatus menubar text format', (t) => {
       error: null,
       parseErrors: 0,
       windows: [
-        { key: 'five_hour', label: '5-hour', utilization: 63, resetsAt: '2026-07-15T23:00:00Z' }
+        { key: 'five_hour', label: '5-hour', utilization: 63, resetsAt: FUTURE_RESET }
       ],
       meta: {}
     },
@@ -103,7 +110,7 @@ test('status-writer.buildStatus menubar text format', (t) => {
       error: null,
       parseErrors: 0,
       windows: [
-        { key: 'primary', label: '5-hour', utilization: 56, resetsAt: '2026-07-15T23:00:00Z' }
+        { key: 'primary', label: '5-hour', utilization: 56, resetsAt: FUTURE_RESET }
       ],
       meta: {}
     }
@@ -165,7 +172,7 @@ test('status-writer.buildStatus attention flag at threshold', (t) => {
       error: null,
       parseErrors: 0,
       windows: [
-        { key: 'five_hour', label: '5-hour', utilization: 80, resetsAt: '2026-07-15T23:00:00Z' }
+        { key: 'five_hour', label: '5-hour', utilization: 80, resetsAt: FUTURE_RESET }
       ],
       meta: {}
     }
@@ -190,7 +197,7 @@ test('status-writer.buildStatus attention flag at threshold', (t) => {
       error: null,
       parseErrors: 0,
       windows: [
-        { key: 'five_hour', label: '5-hour', utilization: 79, resetsAt: '2026-07-15T23:00:00Z' }
+        { key: 'five_hour', label: '5-hour', utilization: 79, resetsAt: FUTURE_RESET }
       ],
       meta: {}
     }
@@ -223,7 +230,7 @@ test('status-writer.buildStatus includes today totals from db', (t) => {
         error: null,
         parseErrors: 0,
         windows: [
-          { key: 'five_hour', label: '5-hour', utilization: 50, resetsAt: '2026-07-15T23:00:00Z' }
+          { key: 'five_hour', label: '5-hour', utilization: 50, resetsAt: FUTURE_RESET }
         ],
         meta: {}
       }
@@ -258,7 +265,7 @@ test('status-writer.buildStatus disables provider when not in config', (t) => {
       error: null,
       parseErrors: 0,
       windows: [
-        { key: 'five_hour', label: '5-hour', utilization: 50, resetsAt: '2026-07-15T23:00:00Z' }
+        { key: 'five_hour', label: '5-hour', utilization: 50, resetsAt: FUTURE_RESET }
       ],
       meta: {}
     },
@@ -269,7 +276,7 @@ test('status-writer.buildStatus disables provider when not in config', (t) => {
       error: null,
       parseErrors: 0,
       windows: [
-        { key: 'primary', label: '5-hour', utilization: 50, resetsAt: '2026-07-15T23:00:00Z' }
+        { key: 'primary', label: '5-hour', utilization: 50, resetsAt: FUTURE_RESET }
       ],
       meta: {}
     }
@@ -289,4 +296,64 @@ test('status-writer.buildStatus disables provider when not in config', (t) => {
   // Only claude should appear in menubar
   assert.ok(status.menubar.text.includes('C'), 'enabled provider in menubar');
   assert.ok(!status.menubar.text.includes('X'), 'disabled provider not in menubar');
+});
+
+// --- Expired windows (reset time already passed) ---------------------------------
+// Real incident 2026-07-16: the statusline snapshot said "5-hour 75%, resets 1:33 PM";
+// after 1:33 PM the menu bar kept showing 75% while Claude Code itself showed the NEW
+// window at 39%. A window whose resetsAt has passed describes a finished limit period
+// and must never be presented as the current percentage.
+
+function expiredClaudeStates(utilization = 75) {
+  return {
+    claude: {
+      ok: true,
+      stale: false, // within the staleness horizon — expiry must be enforced independently
+      lastSuccessAt: new Date(Date.now() - 10 * 60000).toISOString(),
+      error: null,
+      parseErrors: 0,
+      windows: [
+        { key: 'five_hour', label: '5-hour', utilization, resetsAt: PAST_RESET }
+      ],
+      meta: { plan: 'max' }
+    }
+  };
+}
+
+const expiryConfig = {
+  ...testConfig,
+  providers: { claude: { enabled: true } },
+  menubar: { providerLabels: { claude: 'C' } }
+};
+
+test('isExpiredWindow: past reset is expired, future/missing is not', () => {
+  const now = new Date();
+  assert.strictEqual(isExpiredWindow({ resetsAt: PAST_RESET }, now), true, 'past reset expired');
+  assert.strictEqual(isExpiredWindow({ resetsAt: FUTURE_RESET }, now), false, 'future reset not expired');
+  assert.strictEqual(isExpiredWindow({ resetsAt: null }, now), false, 'no reset time: never expired');
+  assert.strictEqual(isExpiredWindow({ resetsAt: 'garbage' }, now), false, 'unparseable: never expired');
+});
+
+test('buildStatus marks expired windows and hides their % from the menubar', () => {
+  const status = buildStatus({ config: expiryConfig, providerStates: expiredClaudeStates() });
+
+  assert.strictEqual(status.providers.claude.windows[0].expired, true, 'window carries expired=true');
+  assert.ok(status.menubar.text.includes('C –%'), `menubar shows dash, got "${status.menubar.text}"`);
+  assert.ok(!status.menubar.text.includes('75'), 'old percentage not in menubar text');
+  assert.ok(/window reset/i.test(status.menubar.tooltip), `tooltip explains the reset, got "${status.menubar.tooltip}"`);
+});
+
+test('buildStatus: expired window never sets the attention flag', () => {
+  const status = buildStatus({ config: expiryConfig, providerStates: expiredClaudeStates(97) });
+  assert.strictEqual(status.menubar.attention, false, 'no attention from a finished window');
+});
+
+test('buildStatus: live window still shows normally alongside an expired one', () => {
+  const states = expiredClaudeStates(75);
+  states.claude.windows.push({ key: 'seven_day', label: 'Weekly', utilization: 41, resetsAt: FUTURE_RESET });
+  const status = buildStatus({ config: expiryConfig, providerStates: states });
+
+  assert.ok(status.menubar.text.includes('C 41%'), `live window's % shown, got "${status.menubar.text}"`);
+  assert.strictEqual(status.providers.claude.windows[0].expired, true, 'expired window flagged');
+  assert.strictEqual(status.providers.claude.windows[1].expired, false, 'live window not flagged');
 });
