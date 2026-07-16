@@ -129,9 +129,11 @@
      Per-provider identity accents — drawn from the fixed categorical order
      (never a bespoke off-system hue). Assigned once, reused everywhere a
      provider needs an edge/dot/chip color. See design/index.html notes.
-       Claude  -> slot 8 (orange)  — warm, distinct from status hues
-       Codex   -> slot 2 (aqua)    — cool, maximally separated from Claude
-       Gemini  -> slot 1 (blue)    — reserved, provider disabled today
+       Claude      -> slot 8 (orange)  — warm, distinct from status hues
+       Codex       -> slot 2 (aqua)    — cool, maximally separated from Claude
+       Gemini      -> slot 1 (blue)    — reserved, provider disabled today
+       Antigravity -> slot 5 (violet)  — next unused slot, distinct from all
+                                          three above
   --------------------------------------------------------------------- */
   --provider-claude: #eb6834;
   --provider-claude-bg: #fce8de;
@@ -139,6 +141,8 @@
   --provider-codex-bg: #dff4ec;
   --provider-gemini: #2a78d6;
   --provider-gemini-bg: #e8f0fb;
+  --provider-antigravity: #8a63d2;
+  --provider-antigravity-bg: #efe9fa;
 
   /* ---------------------------------------------------------------------
      Categorical chart palette (8 slots, fixed order — dataviz skill)
@@ -258,6 +262,8 @@
     --provider-codex-bg: #0f2e24;
     --provider-gemini: #3987e5;
     --provider-gemini-bg: #16283f;
+    --provider-antigravity: #9085e9;
+    --provider-antigravity-bg: #241c3d;
 
     --chart-series-1: #3987e5;
     --chart-series-2: #199e70;
@@ -348,6 +354,8 @@
   --provider-codex-bg: #0f2e24;
   --provider-gemini: #3987e5;
   --provider-gemini-bg: #16283f;
+  --provider-antigravity: #9085e9;
+  --provider-antigravity-bg: #241c3d;
 
   --chart-series-1: #3987e5;
   --chart-series-2: #199e70;
@@ -449,6 +457,8 @@
   --provider-codex-bg: #dff4ec;
   --provider-gemini: #2a78d6;
   --provider-gemini-bg: #e8f0fb;
+  --provider-antigravity: #8a63d2;
+  --provider-antigravity-bg: #efe9fa;
 
   --chart-series-1: #2a78d6;
   --chart-series-2: #1baf7a;

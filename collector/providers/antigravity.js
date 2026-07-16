@@ -1,0 +1,582 @@
+/**
+ * collector/providers/antigravity.js
+ *
+ * Data-source provider for the Antigravity IDE (Google's Gemini-powered IDE). See
+ * collector/providers/INTERFACE.md for the contract and the "antigravity.js specifics"
+ * section for where every field comes from.
+ *
+ * Never imports another provider or dashboard code. Never logs secrets — in particular,
+ * NEVER log or persist the csrf token, and never log anything beyond error messages from
+ * ps/lsof output.
+ *
+ * Two sources, tried in order:
+ *   1. local_rpc     - the running Antigravity language server's own GetUserStatus RPC.
+ *   2. state_vscdb   - a cached snapshot of the same payload, read from the IDE's own
+ *                       sqlite state db when the IDE isn't running. state.vscdb also
+ *                       contains refresh tokens under OTHER keys — we read only the
+ *                       'antigravityUnifiedStateSync.userStatus' key, never anything else.
+ */
+import { execFile } from 'node:child_process';
+import { stat } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { promisify } from 'node:util';
+import { ProviderError } from '../lib/provider-error.js';
+
+const execFileAsync = promisify(execFile);
+
+const RPC_PATH = '/exa.language_server_pb.LanguageServerService/GetUserStatus';
+const RPC_TIMEOUT_MS = 3000;
+const USER_STATUS_KEY = 'antigravityUnifiedStateSync.userStatus';
+const MAX_WALK_DEPTH = 6;
+const NOT_RUNNING_MESSAGE =
+  'Antigravity is not running and no cached quota snapshot was found';
+
+function defaultVscdbPath() {
+  return path.join(
+    os.homedir(),
+    'Library',
+    'Application Support',
+    'Antigravity IDE',
+    'User',
+    'globalStorage',
+    'state.vscdb'
+  );
+}
+
+// ---------------------------------------------------------------------------------------
+// Discovery (ps/lsof) + RPC — cached at module level for this process's lifetime.
+// ---------------------------------------------------------------------------------------
+
+/** @type {{pid: number, port: number, csrf: string}|null} */
+let discoveryCache = null;
+
+/** Test-only: forget the cached {pid, port, csrf} so the next collectLimits rediscovers. */
+export function _resetDiscoveryCache() {
+  discoveryCache = null;
+}
+
+/**
+ * Finds the Antigravity language server line in `ps -axww -o pid=,command=` output and
+ * extracts its pid + csrf token. Prefers a process started with
+ * `--app_data_dir antigravity-ide`; falls back to the older `--app_data_dir antigravity`
+ * (no "-ide" suffix) only when no antigravity-ide process exists — an old daily build may
+ * still be running alongside the current one.
+ *
+ * Exported (pure) for tests.
+ *
+ * @param {string} psText
+ * @returns {{pid: number, csrf: string}|null}
+ */
+export function parsePsOutput(psText) {
+  if (!psText) return null;
+
+  let ideLine = null;
+  let legacyLine = null;
+  for (const line of String(psText).split('\n')) {
+    if (!line.includes('language_server_macos')) continue;
+    if (/--app_data_dir\s+antigravity-ide(?:\s|$)/.test(line)) {
+      ideLine = line;
+      break; // preferred match — stop looking
+    }
+    if (!legacyLine && /--app_data_dir\s+antigravity(?:\s|$)/.test(line)) {
+      legacyLine = line;
+    }
+  }
+
+  const chosen = ideLine || legacyLine;
+  if (!chosen) return null;
+
+  const trimmed = chosen.trim();
+  const spaceIdx = trimmed.indexOf(' ');
+  if (spaceIdx === -1) return null;
+  const pid = Number.parseInt(trimmed.slice(0, spaceIdx), 10);
+  if (!Number.isFinite(pid)) return null;
+
+  const csrfMatch = chosen.match(/--csrf_token[=\s]+(\S+)/);
+  if (!csrfMatch) return null;
+
+  return { pid, csrf: csrfMatch[1] };
+}
+
+/**
+ * Extracts every listening TCP port from `lsof -nP -iTCP -sTCP:LISTEN -a -p <pid>` output.
+ * Exported (pure) for tests.
+ *
+ * @param {string} lsofText
+ * @returns {number[]}
+ */
+export function parseLsofOutput(lsofText) {
+  if (!lsofText) return [];
+  const ports = [];
+  const seen = new Set();
+  const re = /:(\d+)\s*\(LISTEN\)/g;
+  let m;
+  while ((m = re.exec(lsofText)) !== null) {
+    const port = Number.parseInt(m[1], 10);
+    if (Number.isFinite(port) && !seen.has(port)) {
+      seen.add(port);
+      ports.push(port);
+    }
+  }
+  return ports;
+}
+
+/**
+ * POSTs GetUserStatus to one candidate port. Returns the parsed JSON body on success
+ * (HTTP 200 with a `userStatus` field), or null on any failure — non-200 (e.g. the
+ * HTTPS-only port rejecting a plain HTTP POST), a network error, or a non-JSON body. Never
+ * throws, never logs the csrf token.
+ *
+ * @param {number} port
+ * @param {string} csrf
+ * @returns {Promise<object|null>}
+ */
+async function tryRpcCall(port, csrf) {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}${RPC_PATH}`, {
+      method: 'POST',
+      headers: {
+        'Connect-Protocol-Version': '1',
+        'Content-Type': 'application/json',
+        'X-Codeium-Csrf-Token': csrf,
+      },
+      body: '{}',
+      signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
+    });
+    if (res.status !== 200) return null;
+    const json = await res.json();
+    if (!json || typeof json !== 'object' || !json.userStatus) return null;
+    return json;
+  } catch {
+    return null;
+  }
+}
+
+/** Runs ps + lsof, tries every candidate port, and caches the first one that answers. */
+async function discoverAndFetch(ctx) {
+  let psText;
+  try {
+    const { stdout } = await execFileAsync('ps', ['-axww', '-o', 'pid=,command=']);
+    psText = stdout;
+  } catch (err) {
+    ctx?.log?.('warn', `antigravity: ps failed: ${(err && err.message) || err}`);
+    return null;
+  }
+
+  const discovered = parsePsOutput(psText);
+  if (!discovered) return null; // no antigravity language server running
+
+  let lsofText;
+  try {
+    const { stdout } = await execFileAsync('lsof', [
+      '-nP',
+      '-iTCP',
+      '-sTCP:LISTEN',
+      '-a',
+      '-p',
+      String(discovered.pid),
+    ]);
+    lsofText = stdout;
+  } catch (err) {
+    ctx?.log?.('warn', `antigravity: lsof failed: ${(err && err.message) || err}`);
+    return null;
+  }
+
+  const ports = parseLsofOutput(lsofText);
+  for (const port of ports) {
+    const json = await tryRpcCall(port, discovered.csrf);
+    if (json) {
+      discoveryCache = { pid: discovered.pid, port, csrf: discovered.csrf };
+      return json;
+    }
+  }
+  return null;
+}
+
+/**
+ * Tries the cached {pid, port, csrf} first (skipping ps/lsof entirely); on any failure
+ * clears the cache and re-discovers once before giving up.
+ */
+async function fetchViaRpc(ctx) {
+  if (discoveryCache) {
+    const json = await tryRpcCall(discoveryCache.port, discoveryCache.csrf);
+    if (json) return json;
+    discoveryCache = null;
+  }
+  return discoverAndFetch(ctx);
+}
+
+/**
+ * Maps the RPC JSON body's `userStatus.cascadeModelConfigData.clientModelConfigs[]` into
+ * the plain models shape `bucketWindows` expects. Models with no `quotaInfo` at all are
+ * skipped. Exported (pure) for tests.
+ *
+ * @param {object} json  parsed GetUserStatus response body
+ * @returns {Array<{label: string, remainingFraction?: number, resetTime?: string|null, exhausted?: boolean}>}
+ */
+export function mapRpcUserStatus(json) {
+  const configs = json?.userStatus?.cascadeModelConfigData?.clientModelConfigs;
+  if (!Array.isArray(configs)) return [];
+
+  const models = [];
+  for (const c of configs) {
+    if (!c || typeof c !== 'object') continue;
+    const quotaInfo = c.quotaInfo;
+    if (!quotaInfo || typeof quotaInfo !== 'object') continue; // no quotaInfo -> skip entirely
+    models.push({
+      label: typeof c.label === 'string' ? c.label : 'unknown',
+      remainingFraction:
+        typeof quotaInfo.remainingFraction === 'number' ? quotaInfo.remainingFraction : undefined,
+      resetTime: quotaInfo.resetTime || null,
+      exhausted: quotaInfo.isExhausted === true,
+    });
+  }
+  return models;
+}
+
+// ---------------------------------------------------------------------------------------
+// Fallback: cached protobuf snapshot in state.vscdb.
+// ---------------------------------------------------------------------------------------
+
+/**
+ * Minimal tolerant protobuf field walker. Returns as much as it could parse and never
+ * throws — on truncation, an unknown wire type, or a field number of 0 it just stops and
+ * returns what it has so far. Exported (pure) for tests.
+ *
+ * @param {Buffer|Uint8Array} buf
+ * @returns {Array<{fieldNo: number, wire: number, value: bigint|Buffer}>}
+ */
+export function walkProto(buf) {
+  const fields = [];
+  if (!buf || buf.length === 0) return fields;
+  let offset = 0;
+
+  while (offset < buf.length) {
+    const tag = readVarint(buf, offset);
+    if (!tag) break;
+    const fieldNo = Number(tag.value >> 3n);
+    const wire = Number(tag.value & 0x7n);
+    offset = tag.offset;
+    if (fieldNo === 0) break;
+
+    if (wire === 0) {
+      const v = readVarint(buf, offset);
+      if (!v) break;
+      fields.push({ fieldNo, wire, value: v.value });
+      offset = v.offset;
+    } else if (wire === 1) {
+      if (offset + 8 > buf.length) break;
+      fields.push({ fieldNo, wire, value: buf.subarray(offset, offset + 8) });
+      offset += 8;
+    } else if (wire === 2) {
+      const len = readVarint(buf, offset);
+      if (!len) break;
+      const length = Number(len.value);
+      offset = len.offset;
+      if (!Number.isFinite(length) || length < 0 || offset + length > buf.length) break;
+      fields.push({ fieldNo, wire, value: buf.subarray(offset, offset + length) });
+      offset += length;
+    } else if (wire === 5) {
+      if (offset + 4 > buf.length) break;
+      fields.push({ fieldNo, wire, value: buf.subarray(offset, offset + 4) });
+      offset += 4;
+    } else {
+      break; // unknown wire type — stop, return what we've parsed so far
+    }
+  }
+
+  return fields;
+}
+
+function readVarint(buf, offset) {
+  let result = 0n;
+  let shift = 0n;
+  let pos = offset;
+  while (true) {
+    if (pos >= buf.length) return null; // truncated
+    const byte = buf[pos];
+    result |= BigInt(byte & 0x7f) << shift;
+    pos++;
+    if ((byte & 0x80) === 0) break;
+    shift += 7n;
+    if (shift > 63n) return null; // malformed / absurdly long varint
+  }
+  return { value: result, offset: pos };
+}
+
+const PURE_BASE64_RE = /^[A-Za-z0-9+/]+=*$/;
+
+/**
+ * Recursively searches wire-2 fields for the UserStatus proto: a buffer whose top-level
+ * fields include field 33 (wire 2). Candidate fields are recognized as base64-wrapped
+ * sub-messages when their raw bytes decode as >500 chars of pure base64 text; those get
+ * base64-decoded and searched in turn, up to MAX_WALK_DEPTH.
+ */
+function findUserStatusFields(buf, depth) {
+  if (depth > MAX_WALK_DEPTH) return null;
+  const fields = walkProto(buf);
+  if (fields.some((f) => f.fieldNo === 33 && f.wire === 2)) return fields;
+
+  for (const f of fields) {
+    if (f.wire !== 2 || f.value.length <= 500) continue;
+    let text;
+    try {
+      text = f.value.toString('utf8');
+    } catch {
+      continue;
+    }
+    if (!PURE_BASE64_RE.test(text)) continue;
+    let inner;
+    try {
+      inner = Buffer.from(text, 'base64');
+    } catch {
+      continue;
+    }
+    if (!inner.length) continue;
+    const found = findUserStatusFields(inner, depth + 1);
+    if (found) return found;
+  }
+  return null;
+}
+
+/**
+ * Decodes the base64 value stored under the state.vscdb userStatus key into the same
+ * plain models shape as `mapRpcUserStatus`. Returns null if the UserStatus proto (a buffer
+ * with a field 33) can't be located anywhere in the nested structure. Exported (pure) for
+ * tests.
+ *
+ * @param {string} base64Value
+ * @returns {{models: Array<{label: string, remainingFraction?: number, resetTime?: string|null}>}|null}
+ */
+export function decodeUserStatus(base64Value) {
+  if (!base64Value || typeof base64Value !== 'string') return null;
+
+  let outerBuf;
+  try {
+    outerBuf = Buffer.from(base64Value, 'base64');
+  } catch {
+    return null;
+  }
+  if (!outerBuf.length) return null;
+
+  const userStatusFields = findUserStatusFields(outerBuf, 0);
+  if (!userStatusFields) return null;
+
+  const container = userStatusFields.find((f) => f.fieldNo === 33 && f.wire === 2);
+  if (!container) return null;
+  const containerFields = walkProto(container.value);
+  const modelEntries = containerFields.filter((f) => f.fieldNo === 1 && f.wire === 2);
+
+  const models = [];
+  for (const entry of modelEntries) {
+    const modelFields = walkProto(entry.value);
+    const labelField = modelFields.find((f) => f.fieldNo === 1 && f.wire === 2);
+    if (!labelField) continue;
+
+    const quotaField = modelFields.find((f) => f.fieldNo === 15 && f.wire === 2);
+    if (!quotaField) continue; // models lacking quotaInfo (field 15) are skipped
+
+    const quotaFields = walkProto(quotaField.value);
+    const fracField = quotaFields.find((f) => f.fieldNo === 1 && f.wire === 5);
+    const remainingFraction = fracField ? fracField.value.readFloatLE(0) : undefined;
+
+    let resetTime = null;
+    const tsField = quotaFields.find((f) => f.fieldNo === 2 && f.wire === 2);
+    if (tsField) {
+      const tsFields = walkProto(tsField.value);
+      const secField = tsFields.find((f) => f.fieldNo === 1 && f.wire === 0);
+      if (secField) {
+        resetTime = new Date(Number(secField.value) * 1000).toISOString();
+      }
+    }
+
+    let label;
+    try {
+      label = labelField.value.toString('utf8');
+    } catch {
+      label = 'unknown';
+    }
+
+    models.push({ label, remainingFraction, resetTime });
+  }
+
+  return { models };
+}
+
+/** Reads only the userStatus key from state.vscdb; never touches any other key. */
+function readUserStatusValue(vscdbPath) {
+  const db = new DatabaseSync(vscdbPath, { readOnly: true });
+  try {
+    const row = db.prepare('SELECT value FROM ItemTable WHERE key = ?').get(USER_STATUS_KEY);
+    return row ? row.value : null;
+  } finally {
+    db.close();
+  }
+}
+
+// ---------------------------------------------------------------------------------------
+// Bucketing: both sources feed the same function.
+// ---------------------------------------------------------------------------------------
+
+function familyForLabel(label) {
+  const s = String(label || '');
+  if (/gemini/i.test(s)) return 'gemini';
+  if (/claude/i.test(s)) return 'claude';
+  if (/gpt/i.test(s)) return 'gpt';
+  return 'other';
+}
+
+function familyDisplayName(family) {
+  if (family === 'gpt') return 'GPT';
+  return family.charAt(0).toUpperCase() + family.slice(1);
+}
+
+function labelForBucketKey(key, families) {
+  if (key === 'gemini_bucket') return 'Gemini models';
+  if (key === 'claude_gpt_bucket') return 'Claude & GPT models';
+  const unique = [...new Set(families)].map(familyDisplayName);
+  return `${unique.join(' & ')} models`;
+}
+
+/**
+ * Groups models sharing an identical quota (resetTime + remainingFraction) into windows.
+ * `remainingFraction` is the fraction REMAINING; utilization = (1 - remaining) * 100. Per
+ * proto3 JSON semantics a model that has quotaInfo but omits remainingFraction is treated
+ * as 0 remaining (100% utilization) — same for `exhausted === true`. Exported (pure) for
+ * tests.
+ *
+ * @param {Array<{label: string, remainingFraction?: number, resetTime?: string|null, exhausted?: boolean}>} models
+ * @returns {Array<{key: string, label: string, utilization: number, resetsAt: string|null, models: string[]}>}
+ */
+export function bucketWindows(models) {
+  if (!Array.isArray(models) || models.length === 0) return [];
+
+  const groups = new Map();
+  for (const m of models) {
+    if (!m || typeof m !== 'object' || typeof m.label !== 'string') continue;
+    const exhausted = m.exhausted === true;
+    const hasFraction = typeof m.remainingFraction === 'number' && Number.isFinite(m.remainingFraction);
+    const effectiveRemaining = exhausted ? 0 : hasFraction ? m.remainingFraction : 0;
+    const resetTime = m.resetTime || null;
+    const sig = `${resetTime || ''}|${effectiveRemaining.toFixed(4)}`;
+    if (!groups.has(sig)) {
+      groups.set(sig, { resetTime, effectiveRemaining, members: [] });
+    }
+    groups.get(sig).members.push(m);
+  }
+
+  const windows = [];
+  let bucketCounter = 0;
+  for (const group of groups.values()) {
+    const families = group.members.map((m) => familyForLabel(m.label));
+    const familySet = new Set(families);
+
+    let key;
+    if (familySet.size === 1 && familySet.has('gemini')) {
+      key = 'gemini_bucket';
+    } else if ([...familySet].every((f) => f === 'claude' || f === 'gpt')) {
+      key = 'claude_gpt_bucket';
+    } else {
+      bucketCounter += 1;
+      key = `bucket_${bucketCounter}`;
+    }
+
+    const utilization = Math.max(
+      0,
+      Math.min(100, Math.round((1 - group.effectiveRemaining) * 100))
+    );
+
+    windows.push({
+      key,
+      label: labelForBucketKey(key, families),
+      utilization,
+      resetsAt: group.resetTime,
+      models: group.members.map((m) => m.label),
+    });
+  }
+
+  windows.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  return windows;
+}
+
+// ---------------------------------------------------------------------------------------
+// Provider contract
+// ---------------------------------------------------------------------------------------
+
+/**
+ * Collects Antigravity quota limits: try the running IDE's own RPC first, fall back to
+ * the cached snapshot in state.vscdb when the IDE isn't running or the RPC can't be
+ * reached, and throw when neither source is available.
+ *
+ * @param {object} ctx  Provider context (config, log, secrets).
+ * @returns {Promise<{windows: object[], meta: object, source: string}>}
+ */
+export async function collectLimits(ctx) {
+  let rpcJson = null;
+  try {
+    rpcJson = await fetchViaRpc(ctx);
+  } catch (err) {
+    ctx?.log?.('warn', `antigravity: RPC attempt failed: ${(err && err.message) || err}`);
+    rpcJson = null;
+  }
+
+  if (rpcJson) {
+    const models = mapRpcUserStatus(rpcJson);
+    const windows = bucketWindows(models);
+    const userTier = rpcJson.userStatus?.userTier;
+    const plan = (userTier && (userTier.description || userTier.name)) || null;
+    return {
+      windows,
+      meta: { plan, capturedAt: new Date().toISOString() },
+      source: 'local_rpc',
+    };
+  }
+
+  // Fallback: cached snapshot in state.vscdb.
+  const vscdbPath = ctx?.config?.providers?.antigravity?.vscdbPath || defaultVscdbPath();
+
+  let mtime;
+  try {
+    mtime = (await stat(vscdbPath)).mtime;
+  } catch {
+    throw new ProviderError('network', NOT_RUNNING_MESSAGE);
+  }
+
+  let value;
+  try {
+    value = readUserStatusValue(vscdbPath);
+  } catch (err) {
+    throw new ProviderError(
+      'format',
+      `could not read Antigravity's cached quota snapshot: ${(err && err.message) || err}`
+    );
+  }
+  if (!value) {
+    throw new ProviderError('network', NOT_RUNNING_MESSAGE);
+  }
+
+  const decoded = decodeUserStatus(value);
+  if (!decoded || !Array.isArray(decoded.models) || decoded.models.length === 0) {
+    throw new ProviderError('format', "Antigravity's cached quota snapshot could not be decoded");
+  }
+
+  return {
+    windows: bucketWindows(decoded.models),
+    meta: { plan: null, capturedAt: mtime.toISOString() },
+    source: 'state_vscdb',
+  };
+}
+
+/**
+ * Collects per-turn events from Antigravity. There is no token stream to read (same as
+ * gemini.js) — returns empty.
+ *
+ * @param {object} _ctx
+ * @param {object} cursors
+ * @returns {Promise<{events: any[], cursors: object}>}
+ */
+export async function collectEvents(_ctx, cursors) {
+  return { events: [], cursors: cursors || {} };
+}

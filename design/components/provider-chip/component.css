@@ -1,5 +1,6 @@
-/* Provider chip — small identity marker for Claude / Codex (/ Gemini,
-   reserved). Pairs an identity dot (the provider's fixed categorical hue)
+/* Provider chip — small identity marker for Claude / Codex / Antigravity
+   (/ Gemini, reserved). Pairs an identity dot (the provider's fixed
+   categorical hue)
    with an optional plan badge and an optional freshness dot (ok = live,
    stale = no recent read) that is independent of the provider color. */
 
@@ -20,6 +21,7 @@
 .pc-chip[data-provider="claude"] { --pc-accent: var(--provider-claude); --pc-accent-bg: var(--provider-claude-bg); }
 .pc-chip[data-provider="codex"] { --pc-accent: var(--provider-codex); --pc-accent-bg: var(--provider-codex-bg); }
 .pc-chip[data-provider="gemini"] { --pc-accent: var(--provider-gemini); --pc-accent-bg: var(--provider-gemini-bg); }
+.pc-chip[data-provider="antigravity"] { --pc-accent: var(--provider-antigravity); --pc-accent-bg: var(--provider-antigravity-bg); }
 
 .pc-chip__dot {
   flex: none;

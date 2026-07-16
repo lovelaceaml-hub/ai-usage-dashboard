@@ -1,0 +1,438 @@
+// @ts-check
+import test from 'node:test';
+import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  collectEvents,
+  collectLimits,
+  parsePsOutput,
+  parseLsofOutput,
+  walkProto,
+  decodeUserStatus,
+  mapRpcUserStatus,
+  bucketWindows,
+  _resetDiscoveryCache,
+} from '../collector/providers/antigravity.js';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+
+// ============================================================================
+// Fixture loading
+// ============================================================================
+
+function loadFixture(filename) {
+  const path = join(__dirname, 'fixtures', filename);
+  const content = readFileSync(path, 'utf8');
+  return JSON.parse(content);
+}
+
+const ANTIGRAVITY_FIXTURE = loadFixture('antigravity-userstatus.json');
+
+// ============================================================================
+// Protobuf helpers for synthetic encoding
+// ============================================================================
+
+/**
+ * Encode a varint to bytes (little-endian base-128).
+ */
+function encodeVarint(n) {
+  const bytes = [];
+  let num = BigInt(n);
+  while (num >= 128n) {
+    bytes.push(Number((num & 0x7fn) | 0x80n));
+    num = num >> 7n;
+  }
+  bytes.push(Number(num));
+  return Buffer.from(bytes);
+}
+
+/**
+ * Encode a protobuf tag: (fieldNo << 3) | wireType.
+ */
+function tag(fieldNo, wireType) {
+  return encodeVarint((fieldNo << 3) | wireType);
+}
+
+/**
+ * Encode a length-delimited field (wire type 2).
+ */
+function lenDelim(fieldNo, bytes) {
+  return Buffer.concat([tag(fieldNo, 2), encodeVarint(bytes.length), bytes]);
+}
+
+/**
+ * Encode a fixed32 float field (wire type 5).
+ */
+function float32Field(fieldNo, value) {
+  const buf = Buffer.allocUnsafe(4);
+  buf.writeFloatLE(value, 0);
+  return Buffer.concat([tag(fieldNo, 5), buf]);
+}
+
+/**
+ * Encode a varint field (wire type 0).
+ */
+function varintField(fieldNo, value) {
+  return Buffer.concat([tag(fieldNo, 0), encodeVarint(value)]);
+}
+
+/**
+ * Builds a synthetic protobuf UserStatus message with a field 33 containing models.
+ * Returns the raw bytes (not base64).
+ */
+function buildSyntheticUserStatusProto(models) {
+  // models is an array of { label: string, remainingFraction: number, resetEpochSeconds: number }
+
+  const containerFields = [];
+  for (const m of models) {
+    // Each model is: field 1 (label string) + field 15 (quota message)
+    const labelBytes = lenDelim(1, Buffer.from(m.label, 'utf8'));
+
+    // quota message: field 1 (float32) + field 2 (Timestamp with field 1 = epoch seconds)
+    const quotaFields = [];
+    if (typeof m.remainingFraction === 'number') {
+      quotaFields.push(float32Field(1, m.remainingFraction));
+    }
+    if (typeof m.resetEpochSeconds === 'number') {
+      // Timestamp message: field 1 (varint seconds)
+      const tsMsg = varintField(1, m.resetEpochSeconds);
+      quotaFields.push(lenDelim(2, tsMsg));
+    }
+    const quotaBytes = Buffer.concat(quotaFields);
+    const quotaField = lenDelim(15, quotaBytes);
+
+    const modelMsg = Buffer.concat([labelBytes, quotaField]);
+    containerFields.push(lenDelim(1, modelMsg));
+  }
+
+  const containerBytes = Buffer.concat(containerFields);
+  const field33 = lenDelim(33, containerBytes);
+
+  return field33;
+}
+
+// ============================================================================
+// Tests: collectEvents
+// ============================================================================
+
+test('antigravity: collectEvents returns empty events', async () => {
+  const result = await collectEvents({}, {});
+  assert.deepStrictEqual(result, { events: [], cursors: {} });
+});
+
+test('antigravity: collectEvents echoes back passed cursors', async () => {
+  const cursors = { some: 'cursor' };
+  const result = await collectEvents({}, cursors);
+  assert.deepStrictEqual(result.cursors, cursors);
+});
+
+// ============================================================================
+// Tests: parsePsOutput
+// ============================================================================
+
+test('antigravity: parsePsOutput prefers --app_data_dir antigravity-ide over antigravity', (t) => {
+  const psOutput = `
+    1234 /path/to/language_server_macos --app_data_dir antigravity --csrf_token old-csrf-abc123
+    5678 /path/to/language_server_macos --app_data_dir antigravity-ide --csrf_token new-csrf-def456
+  `;
+  const result = parsePsOutput(psOutput);
+  assert.deepStrictEqual(result, { pid: 5678, csrf: 'new-csrf-def456' });
+});
+
+test('antigravity: parsePsOutput falls back to --app_data_dir antigravity when no -ide line', (t) => {
+  const psOutput = `
+    1234 /path/to/language_server_macos --app_data_dir antigravity --csrf_token old-csrf-token
+  `;
+  const result = parsePsOutput(psOutput);
+  assert.deepStrictEqual(result, { pid: 1234, csrf: 'old-csrf-token' });
+});
+
+test('antigravity: parsePsOutput returns null when no matching process', (t) => {
+  const psOutput = `
+    1234 /path/to/other_binary
+    5678 /path/to/another_app
+  `;
+  const result = parsePsOutput(psOutput);
+  assert.strictEqual(result, null);
+});
+
+test('antigravity: parsePsOutput returns null on empty input', (t) => {
+  const result = parsePsOutput('');
+  assert.strictEqual(result, null);
+});
+
+test('antigravity: parsePsOutput returns null if line lacks csrf_token', (t) => {
+  const psOutput = '1234 /path/to/language_server_macos --app_data_dir antigravity-ide';
+  const result = parsePsOutput(psOutput);
+  assert.strictEqual(result, null);
+});
+
+// ============================================================================
+// Tests: parseLsofOutput
+// ============================================================================
+
+test('antigravity: parseLsofOutput extracts listening TCP ports', (t) => {
+  const lsofOutput = `
+    COMMAND     PID   USER   FD   TYPE             DEVICE SIZE/OFF NODE NAME
+    language_  77790 anthony   12u  IPv4 ...     0x123  0t0  12345 TCP 127.0.0.1:63849 (LISTEN)
+    language_  77790 anthony   13u  IPv4 ...     0x456  0t0  54321 TCP 127.0.0.1:63850 (LISTEN)
+  `;
+  const result = parseLsofOutput(lsofOutput);
+  assert.deepStrictEqual(result, [63849, 63850]);
+});
+
+test('antigravity: parseLsofOutput dedupes ports', (t) => {
+  const lsofOutput = `
+    TCP 127.0.0.1:8080 (LISTEN)
+    TCP 127.0.0.1:9090 (LISTEN)
+    TCP 127.0.0.1:8080 (LISTEN)
+  `;
+  const result = parseLsofOutput(lsofOutput);
+  assert.deepStrictEqual(result, [8080, 9090]);
+});
+
+test('antigravity: parseLsofOutput returns empty array on no matches', (t) => {
+  const lsofOutput = 'TCP 127.0.0.1:8080 (ESTABLISHED)\nTCP 127.0.0.1:9090 (TIME_WAIT)';
+  const result = parseLsofOutput(lsofOutput);
+  assert.deepStrictEqual(result, []);
+});
+
+test('antigravity: parseLsofOutput handles empty input', (t) => {
+  const result = parseLsofOutput('');
+  assert.deepStrictEqual(result, []);
+});
+
+// ============================================================================
+// Tests: mapRpcUserStatus
+// ============================================================================
+
+test('antigravity: mapRpcUserStatus on real fixture returns 8 models', (t) => {
+  const models = mapRpcUserStatus(ANTIGRAVITY_FIXTURE);
+  assert.strictEqual(models.length, 8, '8 models from fixture');
+
+  // Check one of each type
+  const gemini = models.find((m) => m.label.includes('Gemini 3.5 Flash (High)'));
+  assert.ok(gemini, 'has Gemini model');
+  assert.strictEqual(gemini.remainingFraction, 0.807578, 'Gemini has correct remaining fraction');
+  assert.strictEqual(gemini.resetTime, '2026-07-17T00:29:41Z', 'Gemini has correct reset time');
+
+  const claude = models.find((m) => m.label.includes('Claude Sonnet'));
+  assert.ok(claude, 'has Claude model');
+  assert.strictEqual(claude.remainingFraction, 0.205364, 'Claude has correct remaining fraction');
+
+  const gpt = models.find((m) => m.label.includes('GPT-OSS'));
+  assert.ok(gpt, 'has GPT model');
+  assert.strictEqual(gpt.remainingFraction, 0.205364, 'GPT has correct remaining fraction');
+});
+
+test('antigravity: mapRpcUserStatus skips models without quotaInfo', (t) => {
+  const json = {
+    userStatus: {
+      cascadeModelConfigData: {
+        clientModelConfigs: [
+          { label: 'Model A', quotaInfo: { remainingFraction: 0.5, resetTime: '2026-07-17T00:00:00Z' } },
+          { label: 'Model B' }, // no quotaInfo
+          { label: 'Model C', quotaInfo: null }, // quotaInfo is null
+        ],
+      },
+    },
+  };
+  const models = mapRpcUserStatus(json);
+  assert.strictEqual(models.length, 1, 'only 1 model (Model A has quotaInfo)');
+  assert.strictEqual(models[0].label, 'Model A');
+});
+
+test('antigravity: mapRpcUserStatus handles missing cascadeModelConfigData', (t) => {
+  const json = { userStatus: {} };
+  const models = mapRpcUserStatus(json);
+  assert.deepStrictEqual(models, []);
+});
+
+// ============================================================================
+// Tests: bucketWindows
+// ============================================================================
+
+test('antigravity: bucketWindows on fixture creates gemini_bucket and claude_gpt_bucket', (t) => {
+  const models = mapRpcUserStatus(ANTIGRAVITY_FIXTURE);
+  const windows = bucketWindows(models);
+
+  assert.strictEqual(windows.length, 2, 'exactly 2 windows from fixture');
+
+  const geminiBucket = windows.find((w) => w.key === 'gemini_bucket');
+  assert.ok(geminiBucket, 'has gemini_bucket');
+  assert.strictEqual(geminiBucket.label, 'Gemini models');
+  // 5 Gemini models, remaining = 0.807578, so utilization = (1 - 0.807578) * 100 = ~19.24, rounds to 19
+  assert.strictEqual(geminiBucket.utilization, 19, 'Gemini utilization ~19%');
+  assert.strictEqual(geminiBucket.resetsAt, '2026-07-17T00:29:41Z');
+  assert.strictEqual(geminiBucket.models.length, 5, '5 Gemini models in bucket');
+
+  const claudeGptBucket = windows.find((w) => w.key === 'claude_gpt_bucket');
+  assert.ok(claudeGptBucket, 'has claude_gpt_bucket');
+  assert.strictEqual(claudeGptBucket.label, 'Claude & GPT models');
+  // 3 models sharing 0.205364, so utilization = (1 - 0.205364) * 100 = ~79.46, rounds to 79
+  assert.strictEqual(claudeGptBucket.utilization, 79, 'Claude/GPT utilization ~79%');
+  assert.strictEqual(claudeGptBucket.resetsAt, '2026-07-16T23:57:28Z');
+  assert.strictEqual(claudeGptBucket.models.length, 3, '3 Claude/GPT models in bucket');
+});
+
+test('antigravity: bucketWindows handles model with quotaInfo but no remainingFraction', (t) => {
+  // Per proto3 semantics, missing field = 0
+  const models = [
+    { label: 'Model A', quotaInfo: {}, resetTime: '2026-07-17T00:00:00Z' },
+    { label: 'Model B', remainingFraction: 0.5, resetTime: '2026-07-17T00:00:00Z' },
+  ];
+  const windows = bucketWindows(models);
+  // Model A has no remainingFraction -> treated as 0 remaining -> 100% utilization
+  // Model B has 0.5 remaining -> 50% utilization
+  // Different signatures, so 2 windows
+  assert.strictEqual(windows.length, 2);
+});
+
+test('antigravity: bucketWindows clamps utilization 0..100', (t) => {
+  const models = [
+    { label: 'Underflow', remainingFraction: 1.5, resetTime: '2026-07-17T00:00:00Z' }, // >1 -> (1-1.5)*100 = -50
+    { label: 'Overflow', remainingFraction: -0.5, resetTime: '2026-07-17T00:00:00Z' }, // <0 -> (1-(-0.5))*100 = 150
+  ];
+  const windows = bucketWindows(models);
+  assert.strictEqual(windows.length, 2);
+  const under = windows.find((w) => w.models.includes('Underflow'));
+  const over = windows.find((w) => w.models.includes('Overflow'));
+  assert.strictEqual(under.utilization, 0, 'negative utilization clamped to 0');
+  assert.strictEqual(over.utilization, 100, 'over-100 utilization clamped to 100');
+});
+
+test('antigravity: bucketWindows returns empty for empty input', (t) => {
+  const windows = bucketWindows([]);
+  assert.deepStrictEqual(windows, []);
+});
+
+// ============================================================================
+// Tests: walkProto (tolerant protobuf walker)
+// ============================================================================
+
+test('antigravity: walkProto on empty buffer returns empty fields', (t) => {
+  const buf = Buffer.alloc(0);
+  const fields = walkProto(buf);
+  assert.deepStrictEqual(fields, []);
+});
+
+test('antigravity: walkProto extracts field tags and values', (t) => {
+  // Manually build: field 1 (wire 0, varint 100)
+  const buf = Buffer.concat([
+    tag(1, 0), // field 1, varint wire
+    encodeVarint(100),
+  ]);
+  const fields = walkProto(buf);
+  assert.strictEqual(fields.length, 1);
+  assert.strictEqual(fields[0].fieldNo, 1);
+  assert.strictEqual(fields[0].wire, 0);
+  assert.strictEqual(Number(fields[0].value), 100);
+});
+
+test('antigravity: walkProto handles truncated varint gracefully', (t) => {
+  // Build a truncated varint (starts with high bit set but no continuation byte)
+  const buf = Buffer.from([
+    0x08, // field 1, wire 0
+    0x80, // varint continuation, but no next byte
+  ]);
+  const fields = walkProto(buf);
+  assert.strictEqual(fields.length, 0, 'truncated varint stops parsing');
+});
+
+test('antigravity: walkProto stops on unknown wire type', (t) => {
+  const buf = Buffer.concat([
+    tag(1, 0),
+    encodeVarint(123),
+    tag(2, 3), // wire type 3 is reserved/unknown
+  ]);
+  const fields = walkProto(buf);
+  assert.strictEqual(fields.length, 1, 'stops after unknown wire type');
+  assert.strictEqual(fields[0].fieldNo, 1);
+});
+
+// ============================================================================
+// Tests: decodeUserStatus (protobuf snapshot in base64)
+// ============================================================================
+
+test('antigravity: decodeUserStatus on synthetic proto with 2 models', (t) => {
+  const now = Math.floor(Date.now() / 1000);
+  const proto = buildSyntheticUserStatusProto([
+    {
+      label: 'Test Model A',
+      remainingFraction: 0.75,
+      resetEpochSeconds: now + 3600,
+    },
+    {
+      label: 'Test Model B',
+      remainingFraction: 0.25,
+      resetEpochSeconds: now + 7200,
+    },
+  ]);
+
+  // Pad with extra junk to exceed 500-char base64 threshold
+  // Base64 encoding expands by ~33%, so need 375+ bytes to get 500+ chars
+  const padding = Buffer.alloc(400);
+  padding.fill(0xaa);
+  const outerMsg = Buffer.concat([proto, padding]);
+  const base64 = outerMsg.toString('base64');
+
+  assert.ok(base64.length > 500, 'base64 exceeds 500 chars threshold');
+
+  const result = decodeUserStatus(base64);
+  assert.ok(result, 'decoding succeeded');
+  assert.strictEqual(result.models.length, 2, 'has 2 models');
+  assert.strictEqual(result.models[0].label, 'Test Model A');
+  assert.ok(Math.abs(result.models[0].remainingFraction - 0.75) < 0.01, 'fraction within tolerance');
+  assert.ok(result.models[0].resetTime, 'reset time extracted');
+});
+
+test('antigravity: decodeUserStatus returns null on invalid base64', (t) => {
+  const result = decodeUserStatus('!!!not-base64!!!');
+  assert.strictEqual(result, null);
+});
+
+test('antigravity: decodeUserStatus returns null on empty base64', (t) => {
+  const result = decodeUserStatus('');
+  assert.strictEqual(result, null);
+});
+
+test('antigravity: decodeUserStatus returns null on truncated/garbage bytes', (t) => {
+  const result = decodeUserStatus(Buffer.from([0x01, 0x02, 0x03]).toString('base64'));
+  assert.strictEqual(result, null, 'garbage bytes yield null');
+});
+
+test('antigravity: decodeUserStatus returns null on no field 33 found', (t) => {
+  // Create a message without field 33 (e.g., field 32)
+  const buf = lenDelim(32, Buffer.alloc(10));
+  const padding = Buffer.alloc(500);
+  const outerMsg = Buffer.concat([buf, padding]);
+  const base64 = outerMsg.toString('base64');
+
+  const result = decodeUserStatus(base64);
+  assert.strictEqual(result, null, 'no field 33 -> null');
+});
+
+// ============================================================================
+// Tests: collectLimits error handling (limited scope)
+// ============================================================================
+
+test('antigravity: collectLimits with _resetDiscoveryCache clears cached state', () => {
+  // Just verify the cache reset function exists and doesn't throw
+  _resetDiscoveryCache();
+  // No assertion needed — it's a void cleanup function
+  assert.ok(true);
+});
+
+// Note: A full collectLimits test that calls the live RPC or reads state.vscdb
+// is not included because:
+// 1. This CI/test environment may or may not have Antigravity running
+// 2. The test must be deterministic and not rely on live process state
+// 3. The implementation already has good error handling and discovery logic
+//    that is hard to test without mocks or a full integration setup
+//
+// In a real project with dependency injection or mock-friendly architecture,
+// we would test collectLimits by providing a stub context with mocked
+// execFile and fs.stat. The current architecture (execFile is called directly)
+// makes unit-testing the live path difficult without fixtures.

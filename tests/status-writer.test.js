@@ -357,3 +357,118 @@ test('buildStatus: live window still shows normally alongside an expired one', (
   assert.strictEqual(status.providers.claude.windows[0].expired, true, 'expired window flagged');
   assert.strictEqual(status.providers.claude.windows[1].expired, false, 'live window not flagged');
 });
+
+// --- Window models field (antigravity and other multi-model providers) ------
+
+test('buildStatus: window with models array passes through to output', (t) => {
+  const providerStates = {
+    antigravity: {
+      ok: true,
+      stale: false,
+      lastSuccessAt: '2026-07-15T12:00:00Z',
+      error: null,
+      parseErrors: 0,
+      windows: [
+        {
+          key: 'gemini_bucket',
+          label: 'Gemini models',
+          utilization: 19,
+          resetsAt: FUTURE_RESET,
+          models: ['Gemini 3.5 Flash (High)', 'Gemini 3.5 Flash (Low)', 'Gemini 3.1 Pro (Low)'],
+        },
+      ],
+      meta: { plan: 'Google AI Pro' },
+    },
+  };
+
+  const config = {
+    ...testConfig,
+    providers: { antigravity: { enabled: true } },
+    menubar: { providerLabels: { antigravity: 'A' } },
+  };
+
+  const status = buildStatus({ config, providerStates });
+
+  assert.ok(status.providers.antigravity.windows[0].models, 'models field present in output');
+  assert.deepStrictEqual(
+    status.providers.antigravity.windows[0].models,
+    ['Gemini 3.5 Flash (High)', 'Gemini 3.5 Flash (Low)', 'Gemini 3.1 Pro (Low)'],
+    'models array preserved exactly'
+  );
+});
+
+test('buildStatus: window without models field omits it from output', (t) => {
+  const providerStates = {
+    claude: {
+      ok: true,
+      stale: false,
+      lastSuccessAt: '2026-07-15T12:00:00Z',
+      error: null,
+      parseErrors: 0,
+      windows: [
+        {
+          key: 'five_hour',
+          label: '5-hour',
+          utilization: 50,
+          resetsAt: FUTURE_RESET,
+        },
+      ],
+      meta: {},
+    },
+  };
+
+  const config = {
+    ...testConfig,
+    providers: { claude: { enabled: true } },
+    menubar: { providerLabels: { claude: 'C' } },
+  };
+
+  const status = buildStatus({ config, providerStates });
+
+  assert.strictEqual(
+    'models' in status.providers.claude.windows[0],
+    false,
+    'models field absent when not in input'
+  );
+});
+
+test('buildStatus: menubar text includes antigravity with utilization', (t) => {
+  const providerStates = {
+    claude: {
+      ok: true,
+      stale: false,
+      lastSuccessAt: '2026-07-15T12:00:00Z',
+      error: null,
+      parseErrors: 0,
+      windows: [{ key: 'five_hour', label: '5-hour', utilization: 45, resetsAt: FUTURE_RESET }],
+      meta: {},
+    },
+    antigravity: {
+      ok: true,
+      stale: false,
+      lastSuccessAt: '2026-07-15T12:00:00Z',
+      error: null,
+      parseErrors: 0,
+      windows: [{ key: 'gemini_bucket', label: 'Gemini models', utilization: 42, resetsAt: FUTURE_RESET }],
+      meta: { plan: 'Google AI Pro' },
+    },
+  };
+
+  const config = {
+    ...testConfig,
+    providers: {
+      claude: { enabled: true },
+      antigravity: { enabled: true },
+    },
+    menubar: { providerLabels: { claude: 'C', antigravity: 'A' } },
+  };
+
+  const status = buildStatus({ config, providerStates });
+
+  // Format should be "C 45% · A 42%"
+  assert.ok(status.menubar.text.includes('C'), 'includes claude label');
+  assert.ok(status.menubar.text.includes('A'), 'includes antigravity label');
+  assert.ok(status.menubar.text.includes('45'), 'includes claude percentage');
+  assert.ok(status.menubar.text.includes('42'), 'includes antigravity percentage');
+  assert.ok(status.menubar.text.includes('·'), 'includes separator');
+});

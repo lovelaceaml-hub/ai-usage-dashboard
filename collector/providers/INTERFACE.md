@@ -7,7 +7,7 @@ config flag. No provider may import another provider or any dashboard code.
 ```js
 export async function collectLimits(ctx)
 // -> { windows: [LimitWindow], meta: { plan, model?, contextWindow?, extraUsage? }, source: string }
-// source: "oauth_api" | "session_jsonl" | "wham_api" | "quota_api"
+// source: "oauth_api" | "session_jsonl" | "wham_api" | "quota_api" | "local_rpc" | "state_vscdb"
 // throws ProviderError
 
 export async function collectEvents(ctx, cursors)
@@ -47,7 +47,8 @@ LimitWindow = {
   label: string,          // "5-hour" | "Weekly" | "Weekly Opus" ... (user-facing)
   utilization: number,    // 0-100 float. AUTHORITATIVE - never computed from local tokens
   resetsAt: string|null,  // ISO 8601 UTC
-  windowMinutes: number?  // when the source provides it
+  windowMinutes: number?, // when the source provides it
+  models: string[]?       // which models share this quota window — Antigravity only for now
 }
 
 UsageEvent = {
@@ -136,3 +137,54 @@ class ProviderError extends Error {
   resetsAt = resetTime, key = modelId. May need `v1internal:loadCodeAssist`
   (`metadata.ideType: "GEMINI_CLI"`) first for the project id.
 - Events: none in v1 (return empty).
+
+## antigravity.js specifics
+
+- Discovery: run `ps -axww -o pid=,command=` (async `execFile`). Find the line containing
+  `language_server_macos` AND `--app_data_dir antigravity-ide`; extract the pid (first
+  token) and the value after `--csrf_token`. A second process with
+  `--app_data_dir antigravity` (no "-ide" suffix, an old daily build) may also be present —
+  only fall back to it when no antigravity-ide process exists. NEVER log, persist, or
+  include the csrf token in any error message.
+- Ports: `lsof -nP -iTCP -sTCP:LISTEN -a -p <pid>`; extract every listening port via a
+  `:(\d+) (LISTEN)` regex. The process listens on two ports — one HTTPS-only (a plain HTTP
+  POST gets HTTP 400 "Client sent an HTTP request to an HTTPS server."), the other answers.
+  Try each candidate port in turn; on non-200 or a non-JSON body, move to the next port.
+- RPC: POST `http://127.0.0.1:<port>/exa.language_server_pb.LanguageServerService/GetUserStatus`,
+  headers `Connect-Protocol-Version: 1`, `Content-Type: application/json`,
+  `X-Codeium-Csrf-Token: <csrf>`, body `{}`, `AbortSignal.timeout(3000)`. Success = HTTP 200
+  with a JSON body containing `userStatus`. The working `{pid, port, csrf}` is cached at
+  module level; on any subsequent failure the cache is cleared and rediscovery happens once
+  before falling back to state.vscdb.
+- Response shape: `userStatus.cascadeModelConfigData.clientModelConfigs[]`, each
+  `{ label, quotaInfo?: { remainingFraction?, resetTime?, isExhausted? } }`; plan comes from
+  `userStatus.userTier.description || .name`. `remainingFraction` is the fraction
+  REMAINING — utilization = `(1 - remainingFraction) * 100`, clamped 0-100. This is proto3
+  JSON, so zero values are omitted: `quotaInfo` present but `remainingFraction` absent means
+  0 remaining (100% utilization); `isExhausted === true` also means 100%. Models with no
+  `quotaInfo` at all are skipped.
+- Fallback (state_vscdb): used when discovery/RPC fails. Path:
+  `~/Library/Application Support/Antigravity IDE/User/globalStorage/state.vscdb`, opened
+  with `new DatabaseSync(path, { readOnly: true })`. Query only
+  `SELECT value FROM ItemTable WHERE key = 'antigravityUnifiedStateSync.userStatus'`, then
+  close the handle promptly. **Security note: this file also stores refresh tokens under
+  other keys — read only the userStatus key, never any other key, and never log its
+  contents.** The stored value is base64 text wrapping protobuf bytes, sometimes with an
+  extra layer of base64-wrapped nesting; `walkProto` is a tolerant field walker (wire types
+  0/1/2/5) and `decodeUserStatus` recursively searches wire-2 fields (depth cap ~6) for a
+  buffer containing field 33 (wire 2) — the UserStatus proto's model-config container. Its
+  repeated field 1 entries are models: field 1 (wire 2) = label, field 15 (wire 2) = quota
+  `{ field 1 (wire 5) = float32 LE remainingFraction, field 2 (wire 2) = Timestamp
+  { field 1 (wire 0) = epoch seconds } }`; same remaining-fraction semantics as the RPC path.
+  Models without field 15 are skipped. `meta.capturedAt` for this source is the vscdb file's
+  mtime (fs.stat), not "now" — the collector's expired-window logic depends on that
+  distinction.
+- Bucketing (`bucketWindows`, shared by both sources): all models sharing an identical
+  `resetTime + remainingFraction` signature are grouped into one window (verified live: all
+  Gemini models share one quota bucket, Claude + GPT models share a second). Member
+  families are classified from the label (`/gemini/i`, `/claude/i`, `/gpt/i`, else
+  `'other'`); window key is `gemini_bucket` when every member is gemini,
+  `claude_gpt_bucket` when members are a subset of `{claude, gpt}`, else `bucket_<n>` in
+  stable order. No `windowMinutes` (the ~5h period is observed, not authoritative) and no
+  weekly window — Antigravity's payload doesn't have one.
+- Events: no token stream exists — return empty, same as gemini.js.

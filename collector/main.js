@@ -29,6 +29,7 @@ import { checkAndNotify } from './lib/notify.js';
 import * as claudeProvider from './providers/claude.js';
 import * as codexProvider from './providers/codex.js';
 import * as geminiProvider from './providers/gemini.js';
+import * as antigravityProvider from './providers/antigravity.js';
 import { classifyNewSessions } from './advisor/classify.js';
 import { reenrichClaudeSessions } from './advisor/enrich.js';
 import { generateWeeklyReport, currentWeekStart, getWeeklyReport } from './advisor/weekly-report.js';
@@ -146,6 +147,7 @@ const PROVIDERS = {
   claude: claudeProvider,
   codex: codexProvider,
   gemini: geminiProvider,
+  antigravity: antigravityProvider,
 };
 
 const enabledProviders = Object.keys(PROVIDERS).filter(
@@ -202,6 +204,7 @@ function limitsIntervalSec(name) {
   if (name === 'claude') return config.pollIntervals.claudeLimitsSec;
   if (name === 'codex') return config.pollIntervals.codexLimitsSec;
   if (name === 'gemini') return config.pollIntervals.geminiLimitsSec || 180;
+  if (name === 'antigravity') return config.pollIntervals?.antigravityLimitsSec || 60;
   return 180;
 }
 
@@ -536,6 +539,16 @@ async function main() {
           log('error', `gemini limits tick threw: ${(err && err.message) || err}`)
         );
       }, (config.pollIntervals.geminiLimitsSec || 180) * 1000)
+    );
+  }
+
+  if (config.providers && config.providers.antigravity && config.providers.antigravity.enabled) {
+    timers.push(
+      setInterval(() => {
+        collectProviderLimits('antigravity').catch((err) =>
+          log('error', `antigravity limits tick threw: ${(err && err.message) || err}`)
+        );
+      }, (config.pollIntervals?.antigravityLimitsSec || 60) * 1000)
     );
   }
 

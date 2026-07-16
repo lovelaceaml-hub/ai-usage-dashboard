@@ -34,6 +34,7 @@ const PROVIDER_DISPLAY_NAMES = {
   claude: 'Claude',
   codex: 'Codex',
   gemini: 'Gemini',
+  antigravity: 'Antigravity',
 };
 
 /** @param {string} name */
@@ -227,6 +228,7 @@ export function buildStatus({ config, providerStates, db, alerts }) {
           expired: isExpiredWindow(w, new Date(generatedAt)),
         };
         if (w.windowMinutes !== undefined) win.windowMinutes = w.windowMinutes;
+        if (Array.isArray(w.models)) win.models = w.models;
         return win;
       }),
       extraUsage: meta.extraUsage ?? null,

@@ -19,6 +19,7 @@
 .wc-card[data-provider="claude"] { --wc-accent: var(--provider-claude); }
 .wc-card[data-provider="codex"] { --wc-accent: var(--provider-codex); }
 .wc-card[data-provider="gemini"] { --wc-accent: var(--provider-gemini); }
+.wc-card[data-provider="antigravity"] { --wc-accent: var(--provider-antigravity); }
 
 .wc-card__header {
   display: flex;

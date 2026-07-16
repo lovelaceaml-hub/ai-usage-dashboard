@@ -64,3 +64,4 @@
 .tb-item[data-provider="claude"] .tb-item__dot { background: var(--provider-claude); }
 .tb-item[data-provider="codex"] .tb-item__dot { background: var(--provider-codex); }
 .tb-item[data-provider="gemini"] .tb-item__dot { background: var(--provider-gemini); }
+.tb-item[data-provider="antigravity"] .tb-item__dot { background: var(--provider-antigravity); }
