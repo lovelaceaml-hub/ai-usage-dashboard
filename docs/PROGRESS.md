@@ -42,16 +42,21 @@ Anthropic reintroduces peak throttling. See the plan's peak-hours section.
 
 ## What is IN PROGRESS
 
-- **Phase 3a — design system (PARTIAL)**: the builder agent died mid-run (API error).
-  DONE: `design/tokens.css` + components foundations, limit-gauge, window-card,
-  provider-chip, model-bar, session-row (each `component.css` + `preview.html` with
-  `<!-- @dsCard group="..." -->` first-line markers).
-  MISSING: advisor-card, alert-banner, tabs, chart-theme, design/index.html.
-  NOT YET REVIEWED by director; not yet synced.
-- **Claude Design project created**: claude.ai/design project "AI Usage Dashboard",
-  projectId `2ea8dcef-8541-474f-9730-efb07ceb4aae`. Nothing uploaded yet. Sync via
-  DesignSync tool: list_files → finalize_plan (writes: design paths, localDir project root)
-  → write_files, per its incremental rules.
+- **Phase 3a — design system (BUILT, director-reviewed, awaiting Anthony)**: all 11
+  components done (`component.css` + `preview.html` each, `@dsCard` markers): foundations,
+  limit-gauge, window-card, provider-chip, model-bar, session-row, advisor-card,
+  alert-banner, tabs, chart-theme, **peak-hours-heatmap** (new feature), plus
+  `design/index.html` gallery with Auto/Light/Dark toggle. tokens.css gained no new
+  tokens but two dark-mode fixes (chart-* aliases re-declared per theme; `[data-theme]`
+  subtrees re-resolve `color`). Director verified visually via local server (launch.json
+  entry `ai-usage-design`, port 8094, serves the design/ folder). Committed + pushed.
+  REMAINING for 3a: Anthony reviews the components at claude.ai/design and requests
+  tweaks in plain English; revisions get re-synced until he's happy.
+- **Claude Design project SYNCED (2026-07-15 evening)**: "AI Usage Dashboard", projectId
+  `2ea8dcef-8541-474f-9730-efb07ceb4aae` — all 24 files uploaded (tokens.css, index.html,
+  11 components x2), paths relative to design/ so relative CSS links resolve. Future
+  syncs: DesignSync list_files → finalize_plan (localDir = design/) → write_files,
+  incremental, one component at a time.
 
 ## What is NOT started (per plan phases)
 
