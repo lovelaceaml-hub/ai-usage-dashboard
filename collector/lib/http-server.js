@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { historyDaily, historySnapshots, historyHourly } from './db.js';
 import { backfillHourlyRollups } from './rollups.js';
+import { getAdvisorSummary } from '../advisor/weekly-report.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DASHBOARD_DIR = path.resolve(__dirname, '..', '..', 'dashboard');
@@ -311,6 +312,125 @@ function peakWindowsFromConfig(config) {
 }
 
 /**
+ * Build the /api/sessions response: recent sessions with their advisor verdicts.
+ * Shape matches the dashboard contract exactly (newest first).
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {number} days
+ * @param {number} limit  Already clamped to 1..200 by the caller.
+ * @returns {object}
+ */
+function buildSessions(db, days, limit) {
+  const cutoff = new Date(Date.now() - days * 86400000).toISOString();
+  const rows = db.prepare(
+    `SELECT s.session_id, s.provider, s.project, s.started_at, s.ended_at,
+            s.turns, s.models_json, s.output,
+            s.tool_calls, s.subagent_count, s.files_edited, s.first_prompt,
+            a.actual_model, a.adequate_tier, a.recommended_model,
+            a.confidence, a.weighted_used, a.weighted_if_adequate,
+            a.reasons_json
+       FROM sessions s
+       LEFT JOIN advisor_sessions a ON s.session_id = a.session_id
+      WHERE s.started_at >= ?
+      ORDER BY s.started_at DESC
+      LIMIT ?`
+  ).all(cutoff, limit);
+
+  const sessions = rows.map((r) => {
+    let models = {};
+    try { models = JSON.parse(r.models_json || '{}'); } catch { /* skip */ }
+
+    const session = {
+      session_id: r.session_id,
+      provider: r.provider,
+      project: r.project,
+      started_at: r.started_at,
+      ended_at: r.ended_at,
+      turns: r.turns,
+      models,
+      output: r.output,
+      tool_calls: Number(r.tool_calls) || 0,
+      subagent_count: Number(r.subagent_count) || 0,
+      files_edited: Number(r.files_edited) || 0,
+      first_prompt: r.first_prompt || null,
+      advisor: null,
+    };
+
+    if (r.actual_model != null) {
+      let reasons = [];
+      try { reasons = JSON.parse(r.reasons_json || '[]'); } catch { /* skip */ }
+      const weightedUsed = Number(r.weighted_used) || 0;
+      const savingsWeighted = Math.max(0, weightedUsed - (Number(r.weighted_if_adequate) || 0));
+      session.advisor = {
+        adequate_tier: r.adequate_tier,
+        actual_model: r.actual_model,
+        recommended_model: r.recommended_model,
+        confidence: r.confidence,
+        reasons,
+        weighted_used: weightedUsed,
+        savings_weighted: savingsWeighted,
+        right_sized: savingsWeighted === 0,
+      };
+    }
+
+    return session;
+  });
+
+  return { days, generatedAt: new Date().toISOString(), sessions };
+}
+
+/**
+ * Strip the documentation "comment" key from a per-provider config map (modelLadders
+ * / modelWeights) so the API echoes only real provider entries.
+ * @param {any} src
+ * @returns {Record<string, any>}
+ */
+function stripComment(src) {
+  /** @type {Record<string, any>} */
+  const out = {};
+  for (const key of Object.keys(src || {})) {
+    if (key === 'comment') continue;
+    out[key] = src[key];
+  }
+  return out;
+}
+
+/**
+ * Build the /api/advisor response: this week + last week's report plus the config
+ * ladder/weights the verdicts are derived from. topTimeFrames reuse the peak-hours
+ * logic (buildPeakHours) rather than duplicating it.
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {any} config
+ * @returns {object}
+ */
+function buildAdvisor(db, config) {
+  // Top time frames for the current week, from the peak-hours engine (7 days).
+  /** @type {Array<{label:string, shareOfWeek:number}>} */
+  let topTimeFrames = [];
+  try {
+    const peakData = buildPeakHours(db, config, 7);
+    for (const pData of Object.values(peakData.providers || {})) {
+      if (pData && Array.isArray(pData.topFrames)) {
+        topTimeFrames = topTimeFrames.concat(pData.topFrames);
+      }
+    }
+    topTimeFrames.sort((a, b) => (b.weighted || 0) - (a.weighted || 0));
+    topTimeFrames = topTimeFrames
+      .slice(0, 5)
+      .map((f) => ({ label: f.label, shareOfWeek: f.shareOfWeek }));
+  } catch { /* non-fatal — report still renders without time frames */ }
+
+  const { currentWeek, lastWeek } = getAdvisorSummary(db, config, { topTimeFrames });
+
+  return {
+    generatedAt: new Date().toISOString(),
+    currentWeek,
+    lastWeek,
+    ladder: stripComment(config && config.modelLadders),
+    weights: stripComment(config && config.modelWeights),
+  };
+}
+
+/**
  * @param {import('node:http').IncomingMessage} req
  * @param {import('node:http').ServerResponse} res
  * @param {object} deps
@@ -353,11 +473,25 @@ function handleRequest(req, res, { config, db, getStatus, hooks }) {
     }
 
     if (pathname === '/api/sessions' && req.method === 'GET') {
-      return sendJson(res, 501, { error: 'not built yet' });
+      const daysParam = Number(url.searchParams.get('days'));
+      const limitParam = Number(url.searchParams.get('limit'));
+      const days = Number.isFinite(daysParam) && daysParam > 0 ? Math.floor(daysParam) : 30;
+      // Contract: limit clamped to 1..200.
+      const rawLimit = Number.isFinite(limitParam) && limitParam > 0 ? Math.floor(limitParam) : 50;
+      const limit = Math.min(200, rawLimit);
+      try {
+        return sendJson(res, 200, buildSessions(db, days, limit));
+      } catch (err) {
+        return sendJson(res, 500, { error: String((err && err.message) || err) });
+      }
     }
 
     if (pathname === '/api/advisor' && req.method === 'GET') {
-      return sendJson(res, 501, { error: 'not built yet' });
+      try {
+        return sendJson(res, 200, buildAdvisor(db, config));
+      } catch (err) {
+        return sendJson(res, 500, { error: String((err && err.message) || err) });
+      }
     }
 
     if (pathname === '/api/test-notification' && req.method === 'POST') {

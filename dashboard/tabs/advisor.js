@@ -25,6 +25,20 @@ const MAX_OPPORTUNITIES = 5;
 // so toggling "last week's report" open doesn't snap shut every poll.
 let lastWeekExpanded = false;
 
+/**
+ * Weekly-limit percentages: whole numbers when >= 1, one decimal below that,
+ * and "less than 0.1" for tiny-but-nonzero values — so the headline and the
+ * big stat can never disagree ("0.2%" vs "0%").
+ * @param {number} pct
+ * @returns {string}
+ */
+function formatLimitPct(pct) {
+  if (pct >= 1) return String(Math.round(pct));
+  if (pct >= 0.1) return pct.toFixed(1);
+  if (pct > 0) return 'less than 0.1';
+  return '0';
+}
+
 export function renderAdvisor(panel, state) {
   panel.innerHTML = `
     <div class="dash-section">
@@ -93,7 +107,7 @@ function renderHeadline(panel, result) {
   const verdictAttr = hasVerdict ? ` data-verdict="${overProvisioned ? 'over-provisioned' : 'justified'}"` : '';
 
   const savingsValue = pct != null
-    ? `&asymp;${Math.round(pct)}% of your weekly limit`
+    ? `&asymp;${formatLimitPct(pct)}% of your weekly limit`
     : (hasVerdict ? 'Not enough data to estimate yet' : 'No sessions classified yet');
   const savingsLabel = pct != null
     ? 'estimated, approximate &middot; measured locally'
@@ -183,7 +197,7 @@ function opportunityCard(s, totals) {
     : '';
   const pct = deriveWeeklyPct(s.savings_weighted, totals);
   const savingsValue = pct != null
-    ? `${formatTokens(s.savings_weighted)} tokens &middot; &asymp;${Math.round(pct)}% of your weekly limit`
+    ? `${formatTokens(s.savings_weighted)} tokens &middot; &asymp;${formatLimitPct(pct)}% of your weekly limit`
     : `${formatTokens(s.savings_weighted)} tokens`;
   const metaParts = [PROVIDER_LABELS[s.provider] || s.provider, s.project].filter(Boolean);
 
@@ -244,7 +258,7 @@ function renderLastWeek(panel, result) {
     : '';
   const pct = totals.savingsPctOfWeekly;
   const pctSentence = pct != null
-    ? `, about ${Math.round(pct)}% of that week's limit could have been saved (approximate, measured locally)`
+    ? `, about ${formatLimitPct(pct)}% of that week's limit could have been saved (approximate, measured locally)`
     : '';
 
   wrap.innerHTML = `<details class="dash-collapsible"${lastWeekExpanded ? ' open' : ''}>

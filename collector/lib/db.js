@@ -227,6 +227,66 @@ export function setMeta(db, key, value) {
 }
 
 /**
+ * Apply session-feature enrichment emitted by a provider's collectEvents (see
+ * collector/providers/INTERFACE.md). `sessionMeta` is keyed by sessionId:
+ *   { toolCalls:number, files:string[], subagentIds:string[], firstPrompt:string|null }
+ *
+ * files_edited and subagent_count are maintained as DISTINCT counts via the
+ * session_files / session_subagents side tables (INSERT OR IGNORE dedupes across
+ * incremental reads). tool_calls is additive — each transcript line is read exactly
+ * once by the cursor, and the one-time re-enrichment pass zeroes columns first, so
+ * the running total never double-counts. first_prompt is written once (earliest wins).
+ *
+ * @param {DatabaseSync} db
+ * @param {Record<string, {toolCalls?:number, files?:string[], subagentIds?:string[], firstPrompt?:(string|null)}>} sessionMeta
+ * @returns {number} Number of sessions touched.
+ */
+export function applyEnrichment(db, sessionMeta) {
+  const ids = Object.keys(sessionMeta || {});
+  if (ids.length === 0) return 0;
+
+  const insFile = db.prepare(
+    'INSERT OR IGNORE INTO session_files (session_id, file_path) VALUES (?, ?)'
+  );
+  const insAgent = db.prepare(
+    'INSERT OR IGNORE INTO session_subagents (session_id, agent_id) VALUES (?, ?)'
+  );
+  const addTools = db.prepare(
+    'UPDATE sessions SET tool_calls = tool_calls + ? WHERE session_id = ?'
+  );
+  const setPrompt = db.prepare(
+    `UPDATE sessions SET first_prompt = ?
+       WHERE session_id = ? AND (first_prompt IS NULL OR first_prompt = '')`
+  );
+  const recount = db.prepare(
+    `UPDATE sessions SET
+        files_edited   = (SELECT COUNT(*) FROM session_files     WHERE session_id = sessions.session_id),
+        subagent_count = (SELECT COUNT(*) FROM session_subagents WHERE session_id = sessions.session_id)
+      WHERE session_id = ?`
+  );
+
+  let touched = 0;
+  db.exec('BEGIN');
+  try {
+    for (const sid of ids) {
+      const m = sessionMeta[sid];
+      if (!m) continue;
+      for (const f of m.files || []) if (f) insFile.run(sid, f);
+      for (const a of m.subagentIds || []) if (a) insAgent.run(sid, a);
+      if (m.toolCalls) addTools.run(Number(m.toolCalls) || 0, sid);
+      if (m.firstPrompt) setPrompt.run(String(m.firstPrompt).slice(0, 500), sid);
+      recount.run(sid);
+      touched++;
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  return touched;
+}
+
+/**
  * @typedef {{input:number, output:number, weighted:number}} ModelTotals
  * @typedef {{input:number, output:number, cacheRead:number, cacheCreation:number,
  *            byModel:Object<string, ModelTotals>}} DayTotals

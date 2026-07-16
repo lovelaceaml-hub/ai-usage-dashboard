@@ -1,4 +1,12 @@
-# Handoff — resume here (updated 2026-07-15 night, end of third session)
+# Handoff — resume here (updated 2026-07-16, end of fourth session)
+
+> **Phase 4 (advisor) is DONE.** Read PROGRESS.md first — especially the note about
+> Codex (ChatGPT) having worked on this repo in parallel and what was kept/reverted.
+> The collector now runs under a launchd LaunchAgent (KeepAlive) — restart it with
+> `launchctl kickstart -k gui/$UID/com.anthony.ai-usage-collector`, NOT by hand.
+> Next work: finish Phase 5 (verify notifications + install scripts, heartbeats, and
+> write USER-MANUAL / SETUP-GUIDE / CREATION-GUIDE / TROUBLESHOOTING), then Phase 6
+> (verify + enable the Gemini provider, currently disabled in config).
 
 This document is for whoever picks the project up next (a future Claude session or a
 human). It is self-contained: read this + `PROGRESS.md`, and you can continue without

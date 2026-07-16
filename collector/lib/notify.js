@@ -1,168 +1,131 @@
 // @ts-check
 /**
- * Notification module for the AI Usage collector daemon.
+ * collector/lib/notify.js
  *
- * Fires macOS notifications when a provider's utilization crosses an alert
- * threshold. De-duplicated per window+threshold: once a notification fires for
- * a given (provider, windowKey, threshold) combination, it won't fire again
- * until the window's resets_at changes (i.e. a new billing period starts).
+ * Mac notifications at configurable thresholds (default 80% and 95%).
+ * De-duplicated per window + threshold using the notify_state table:
+ * a notification only fires once per quota window, and re-arms when
+ * the window's resets_at changes (new quota period).
  *
- * Zero external dependencies — uses osascript (built into macOS) and the
- * notify_state SQLite table the schema already creates.
+ * Fires via osascript — notification failure never crashes the daemon.
  */
 
 import { execFileSync } from 'node:child_process';
 
 /**
- * @typedef {Object} Alert
- * @property {string} provider
- * @property {string} windowKey
- * @property {number} threshold
- * @property {string} firedAt
- */
-
-/**
- * @typedef {Object} ProviderStatus
- * @property {Array<{key:string, label:string, utilization:number, resetsAt?:string|null}>} windows
- */
-
-const DOW_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
-const PROVIDER_DISPLAY = {
-  claude: 'Claude',
-  codex: 'Codex',
-  gemini: 'Gemini',
-};
-
-/**
- * Format an ISO date string as a friendly local reset time:
- * "Mon 3:24 AM", "today 11:00 PM", etc.
- * @param {string|null|undefined} iso
+ * Format a reset time as a short human-readable string.
+ * @param {string|null} resetsAt  ISO 8601 timestamp.
  * @returns {string}
  */
-function friendlyReset(iso) {
-  if (!iso) return '';
-  try {
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return '';
-    const now = new Date();
-    const sameDay =
-      d.getFullYear() === now.getFullYear() &&
-      d.getMonth() === now.getMonth() &&
-      d.getDate() === now.getDate();
-    const time = d.toLocaleTimeString('en-US', {
-      hour: 'numeric',
-      minute: '2-digit',
-      hour12: true,
-    });
-    if (sameDay) return `today ${time}`;
-    const day = DOW_LABELS[d.getDay()] || '';
-    return `${day} ${time}`;
-  } catch {
-    return '';
+function formatReset(resetsAt) {
+  if (!resetsAt) return 'unknown reset time';
+  const resetMs = new Date(resetsAt).getTime();
+  if (!Number.isFinite(resetMs)) return 'unknown reset time';
+
+  const diffMs = resetMs - Date.now();
+  if (diffMs < 0) return 'reset overdue';
+  if (diffMs < 60 * 60 * 1000) {
+    const mins = Math.round(diffMs / 60000);
+    return `resets in ${mins} minute${mins === 1 ? '' : 's'}`;
   }
+
+  // Format as a day + time: "Mon 3:24 AM"
+  const d = new Date(resetsAt);
+  const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const day = days[d.getDay()];
+  let hour = d.getHours();
+  const ampm = hour >= 12 ? 'PM' : 'AM';
+  if (hour > 12) hour -= 12;
+  if (hour === 0) hour = 12;
+  const min = String(d.getMinutes()).padStart(2, '0');
+  return `resets ${day} ${hour}:${min} ${ampm}`;
 }
 
-/**
- * Send a macOS notification via osascript.
- * @param {string} message  Notification body text.
- * @param {string} title    Notification title.
- */
-function sendNotification(message, title) {
-  const script = `display notification "${message.replace(/"/g, '\\"')}" with title "${title.replace(/"/g, '\\"')}"`;
-  execFileSync('osascript', ['-e', script], { timeout: 5000 });
-}
+const PROVIDER_NAMES = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };
 
 /**
- * Check all current alerts against the notify_state table and fire macOS
- * notifications for any that haven't been sent yet (or whose window has
- * reset since the last notification).
+ * Check alerts against notify_state and fire Mac notifications for any new
+ * threshold crossings.
  *
  * @param {import('node:sqlite').DatabaseSync} db
- * @param {Alert[]} alerts           Current alerts from computeAlerts().
- * @param {object} config            Parsed config.json.
- * @param {Record<string, ProviderStatus>} providerStates  Provider runtime states.
- * @param {(level: string, msg: string) => void} log  Logging function.
+ * @param {Array<{provider:string, windowKey:string, threshold:number, firedAt:string}>} alerts
+ * @param {Record<string, {windows: Array<{key:string, utilization:number, resetsAt:string|null}>}>} providerStates
+ * @param {any} config
+ * @param {(level:string, msg:string) => void} log
  */
-export function checkAndNotify(db, alerts, config, providerStates, log) {
-  if (!alerts || !alerts.length) return;
+export function checkAndNotify(db, alerts, providerStates, config, log) {
+  if (!Array.isArray(alerts) || alerts.length === 0) return;
+
+  const getState = db.prepare(
+    'SELECT fired_at, armed_resets_at FROM notify_state WHERE key = ?'
+  );
+  const setState = db.prepare(
+    `INSERT OR REPLACE INTO notify_state (key, fired_at, armed_resets_at)
+       VALUES (?, ?, ?)`
+  );
 
   for (const alert of alerts) {
     try {
-      const stateKey = `${alert.provider}:${alert.windowKey}:${alert.threshold}`;
+      const key = `${alert.provider}:${alert.windowKey}:${alert.threshold}`;
 
-      // Find the window data for this alert to get resetsAt and utilization.
-      const providerState = providerStates[alert.provider];
-      const windows = providerState ? providerState.windows || [] : [];
-      const window = windows.find((w) => w.key === alert.windowKey);
-      const currentResetsAt = window && window.resetsAt ? String(window.resetsAt) : null;
-      const utilization = window ? Math.round(window.utilization) : alert.threshold;
+      // Find the actual window to get current utilization and resetsAt.
+      const pState = providerStates[alert.provider];
+      if (!pState) continue;
+      const window = (pState.windows || []).find((w) => w.key === alert.windowKey);
+      if (!window) continue;
 
-      // Check if we already notified for this key.
-      const existing = db.prepare(
-        'SELECT fired_at, armed_resets_at FROM notify_state WHERE key = ?'
-      ).get(stateKey);
+      const currentResetsAt = window.resetsAt || null;
+      const existing = getState.get(key);
 
       if (existing) {
-        // Already fired. Only re-fire if the window has reset (resets_at changed).
+        // Already fired. Re-arm only if the resets_at changed (new quota period).
         const armedResetsAt = existing.armed_resets_at || null;
-        if (!currentResetsAt || currentResetsAt === armedResetsAt) {
-          // Same billing period — skip.
-          continue;
-        }
-        // resets_at changed → new billing period, re-fire.
+        if (armedResetsAt === currentResetsAt) continue; // same window — skip
       }
-
-      // Build the notification message.
-      const providerName = PROVIDER_DISPLAY[alert.provider] || alert.provider;
-      const windowLabel = window && window.label
-        ? String(window.label).toLowerCase()
-        : alert.windowKey;
-      const resetStr = friendlyReset(currentResetsAt);
-      const resetSuffix = resetStr ? ` — resets ${resetStr}` : '';
-      const message = `${providerName} ${windowLabel} usage at ${utilization}%${resetSuffix}`;
 
       // Fire the notification.
-      try {
-        sendNotification(message, 'AI Usage');
-        log('info', `Notification fired: ${message}`);
-      } catch (err) {
-        log('warn', `Notification display failed (non-fatal): ${(err && /** @type {any} */ (err).message) || err}`);
-        // Still record the state so we don't spam retries.
-      }
+      const providerName = PROVIDER_NAMES[alert.provider] || alert.provider;
+      const windowLabel = window.label || alert.windowKey;
+      const utilPct = Math.round(window.utilization);
+      const resetStr = formatReset(currentResetsAt);
+      const message = `${providerName} ${windowLabel} usage is at ${utilPct}% — ${resetStr}`;
 
-      // Record that we fired this notification.
-      const now = new Date().toISOString();
-      db.prepare(
-        `INSERT INTO notify_state (key, fired_at, armed_resets_at)
-         VALUES (?, ?, ?)
-         ON CONFLICT(key) DO UPDATE SET fired_at = excluded.fired_at, armed_resets_at = excluded.armed_resets_at`
-      ).run(stateKey, now, currentResetsAt);
+      fireNotification(message, log);
+
+      // Record that we fired.
+      setState.run(key, new Date().toISOString(), currentResetsAt);
     } catch (err) {
-      // Notification failures must NEVER crash the daemon.
+      // Notification failures must never crash the daemon.
       try {
-        log('warn', `checkAndNotify error for ${alert.provider}:${alert.windowKey}:${alert.threshold}: ${(err && /** @type {any} */ (err).message) || err}`);
+        log('warn', `notify: failed for alert ${JSON.stringify(alert)}: ${(err && err.message) || err}`);
       } catch {
-        // Even logging can fail — swallow everything.
+        // ignore
       }
     }
   }
 }
 
 /**
- * Fire a single test notification (called from POST /api/test-notification).
- * Returns an object describing the result.
- * @param {(level: string, msg: string) => void} log
- * @returns {{ ok: boolean, message: string }}
+ * Fire a macOS notification via osascript.
+ * @param {string} message
+ * @param {(level:string, msg:string) => void} log
  */
-export function fireTestNotification(log) {
+function fireNotification(message, log) {
   try {
-    sendNotification('This is a test notification from the AI Usage Dashboard.', 'AI Usage');
-    log('info', 'Test notification fired successfully.');
-    return { ok: true, message: 'Test notification sent.' };
+    execFileSync('osascript', [
+      '-e',
+      `display notification "${escapeAppleScript(message)}" with title "AI Usage"`,
+    ], { timeout: 5000 });
   } catch (err) {
-    const errMsg = (err && /** @type {any} */ (err).message) || String(err);
-    log('warn', `Test notification failed: ${errMsg}`);
-    return { ok: false, message: `Notification failed: ${errMsg}` };
+    log('warn', `notify: osascript failed: ${(err && err.message) || err}`);
   }
+}
+
+/**
+ * Escape a string for AppleScript double-quoted context.
+ * @param {string} s
+ * @returns {string}
+ */
+function escapeAppleScript(s) {
+  return String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }

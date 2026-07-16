@@ -1,4 +1,17 @@
-# Project status — updated 2026-07-15 (night, third session): Phase 3b DONE
+# Project status — updated 2026-07-16 (fourth session): Phase 4 DONE
+
+**IMPORTANT — two AIs worked here in parallel (resolved, but read this).** On the night
+of 2026-07-15/16, OpenAI's Codex (ChatGPT app, code mode) worked on this repo at the same
+time as Claude, without coordination. Codex: installed the LaunchAgents + /Applications
+app (Phase 5 plumbing — live and working), made commit 8ec1023 (labeled "Gemini provider"
+but actually a grab-bag: gemini.js, notify.js, install scripts, advisor drafts, a
+dashboard Advisor tab), and started rewriting the advisor engine the next morning.
+Anthony chose to have Claude take over: all Codex advisor/engine code was audited
+line-by-line (one fatal http-server.js syntax error found and fixed; subagent counts were
+inflated 846 -> real 46), its half-finished morning rename of the install scripts was
+REVERTED (it contradicted the LaunchAgents actually installed; copies preserved in the
+session scratchpad), and the Gemini provider was kept but DISABLED in config until
+verified. Rule going forward: ONE AI per project folder at a time.
 
 Read this first when resuming. The full plan lives at
 `~/.claude/plans/i-want-to-build-magical-catmull.md` (approved by Anthony), with a
@@ -56,6 +69,20 @@ Anthropic reintroduces peak throttling. See the plan's peak-hours section.
   banner rendering live. launch.json (Projects root) gained an `ai-usage-dashboard`
   entry (port 8990).
 
+- **Phase 4 — model advisor (DONE, director-verified 2026-07-16)**: engine in
+  collector/advisor/{features,rules,classify,weekly-report,enrich}.js; session
+  enrichment now populates tool_calls, files_edited (distinct paths), first_prompt
+  (cleaned; scheduled tasks show as "Scheduled task: <name>"), and subagent_count =
+  distinct subagent transcripts. One-time back-enrichment guard: meta key
+  `enrich_reenrich_v2` (bump suffix to force re-run). /api/sessions + /api/advisor live
+  (contracts documented in http-server.js); weekly report persists per Sunday-start week
+  in advisor_weekly and names top time frames. Advisor tab shows real verdicts.
+  Verified: 79/79 tests; back-enriched 77 sessions from 336 transcripts; 87 sessions
+  classified; 10 classifications spot-reviewed (verdicts sensible — e.g. it correctly
+  flags the nightly plaud-auto-pull scheduled task as not needing Opus); tab checked in
+  both themes, zero console errors. Advisor rules/thresholds are a data table in
+  rules.js if Anthony wants them tuned.
+
 ## What is IN PROGRESS
 
 - **Phase 3a — design system (BUILT, director-reviewed, awaiting Anthony)**: all 11
@@ -74,11 +101,14 @@ Anthropic reintroduces peak throttling. See the plan's peak-hours section.
   syncs: DesignSync list_files → finalize_plan (localDir = design/) → write_files,
   incremental, one component at a time.
 
-## What is NOT started (per plan phases)
+## What is NOT started / remaining (per plan phases)
 
-- 4 advisor engine (collector/advisor/, spec in plan; per-provider ladders in config.json;
-  /api/sessions and /api/advisor are still 501 stubs; Advisor tab placeholder swaps for
-  real data; weekly report should name the top time frames from /api/peak-hours).
+- 5 (PARTIALLY done by Codex, unplanned): LaunchAgents + /Applications app are LIVE
+  (com.anthony.ai-usage-collector with KeepAlive, com.anthony.ai-usage-app at login);
+  install.sh/uninstall.sh committed (reviewed only lightly — re-verify before relying on
+  them). REMAINING: verify notify.js actually fires (POST /api/test-notification),
+  heartbeats, and the full plain-English docs set (USER-MANUAL, SETUP-GUIDE,
+  CREATION-GUIDE, TROUBLESHOOTING — required by Anthony's standing instructions).
 - 5 notifications (notify.js), LaunchAgents (collector + menubar login item; nvm-resolving
   wrapper — see anthony-mac-environment skill), install.sh/uninstall.sh, full docs
   (USER-MANUAL, SETUP-GUIDE, CREATION-GUIDE, TROUBLESHOOTING).

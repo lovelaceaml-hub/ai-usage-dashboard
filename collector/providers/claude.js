@@ -287,6 +287,8 @@ export async function collectEvents(ctx, cursorStore) {
   const files = await enumerateClaudeFiles(projectsDir);
   const events = [];
   const cursors = {};
+  /** @type {Record<string, EnrichAcc>} accumulated session enrichment for this batch */
+  const meta = {};
 
   for (const file of files) {
     let stats;
@@ -332,6 +334,15 @@ export async function collectEvents(ctx, cursorStore) {
         : obj.sessionId || path.basename(file.path, ".jsonl");
       const project = deriveProject(obj.cwd, file.projectDirName, homeDir);
 
+      // Session-feature enrichment (tool calls, files edited, subagents, first
+      // prompt). Accumulated from EVERY new line — not just assistant-usage lines
+      // — so files_edited/first_prompt come from the same incremental read.
+      accumulateEnrichment(meta, obj, {
+        sessionId,
+        isSubagent: file.isSubagent,
+        agentId: file.isSubagent ? path.basename(file.path) : null,
+      });
+
       const event = parseAssistantLine(obj, {
         isSubagent: file.isSubagent ? 1 : 0,
         sessionId,
@@ -345,7 +356,136 @@ export async function collectEvents(ctx, cursorStore) {
     cursors[file.path] = result.cursor ?? null;
   }
 
-  return { events, cursors };
+  return { events, cursors, sessionMeta: serializeMeta(meta) };
+}
+
+// ---------------------------------------------------------------------------------------
+// Session-feature enrichment (Phase 4 advisor). See collector/providers/INTERFACE.md.
+// These helpers are exported so a one-time re-enrichment pass (collector/advisor/enrich.js)
+// can reuse the EXACT same extraction logic over already-ingested transcripts.
+// ---------------------------------------------------------------------------------------
+
+/**
+ * @typedef {Object} EnrichAcc
+ * @property {number} toolCalls        Count of tool_use blocks seen.
+ * @property {Set<string>} files       Distinct file paths edited (Edit/Write/MultiEdit/NotebookEdit).
+ * @property {Set<string>} subagentIds Distinct subagent transcript ids.
+ * @property {string|null} firstPrompt Earliest real user prompt text (top-level only).
+ * @property {string|null} firstPromptTs ISO ts of the chosen first prompt (for earliest-wins).
+ */
+
+const EDIT_TOOL_NAMES = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
+
+/**
+ * Fold one parsed transcript line into a per-session enrichment accumulator.
+ * Pure aside from mutating `meta`. Used by collectEvents (incremental) and by the
+ * one-time re-enrichment pass (full scan) so both agree exactly.
+ *
+ * @param {Record<string, EnrichAcc>} meta   Accumulator keyed by sessionId.
+ * @param {any} obj                          Parsed JSONL line.
+ * @param {{sessionId:string, isSubagent:boolean, agentId:(string|null)}} fileInfo
+ */
+export function accumulateEnrichment(meta, obj, fileInfo) {
+  if (!obj || typeof obj !== "object") return;
+  const sid = fileInfo.sessionId;
+  if (!sid) return;
+  let acc = meta[sid];
+  if (!acc) {
+    acc = { toolCalls: 0, files: new Set(), subagentIds: new Set(), firstPrompt: null, firstPromptTs: null };
+    meta[sid] = acc;
+  }
+
+  // Any line from a subagent transcript proves that subagent exists for the parent.
+  if (fileInfo.isSubagent && fileInfo.agentId) acc.subagentIds.add(fileInfo.agentId);
+
+  if (obj.type === "assistant") {
+    const content = obj.message?.content;
+    if (Array.isArray(content)) {
+      for (const block of content) {
+        if (!block || block.type !== "tool_use") continue;
+        acc.toolCalls += 1;
+        if (EDIT_TOOL_NAMES.has(block.name)) {
+          const p = block.input?.file_path ?? block.input?.notebook_path;
+          if (typeof p === "string" && p) acc.files.add(p);
+        }
+      }
+    }
+    return;
+  }
+
+  // First real user prompt — only from the top-level transcript (subagent
+  // delegation prompts must not overwrite the human's opening message).
+  if (obj.type === "user" && !fileInfo.isSubagent) {
+    const text = extractUserPrompt(obj);
+    if (!text) return;
+    const ts = typeof obj.timestamp === "string" ? obj.timestamp : null;
+    const earlier =
+      acc.firstPrompt == null ||
+      (ts != null && (acc.firstPromptTs == null || ts < acc.firstPromptTs));
+    if (earlier) {
+      acc.firstPrompt = text;
+      acc.firstPromptTs = ts;
+    }
+  }
+}
+
+/**
+ * Extract a clean, human first-prompt string from a user transcript line, or null.
+ * Handles string content and text-block arrays; drops tool_result blocks and strips
+ * system-reminder / slash-command wrapper markup; truncates to ~500 chars.
+ * @param {any} obj
+ * @returns {string|null}
+ */
+export function extractUserPrompt(obj) {
+  const c = obj?.message?.content;
+  let text = "";
+  if (typeof c === "string") {
+    text = c;
+  } else if (Array.isArray(c)) {
+    const parts = [];
+    for (const b of c) {
+      // tool_result / image / anything non-text is machine content, not a prompt.
+      if (b && b.type === "text" && typeof b.text === "string") parts.push(b.text);
+    }
+    text = parts.join("\n");
+  }
+  if (!text) return null;
+
+  // Automated runs open with a machine wrapper like <scheduled-task name="...">;
+  // show them as a readable title instead of raw markup.
+  const sched = /<scheduled-task\s[^>]*\bname="([^"]+)"/.exec(text);
+  if (sched) return `Scheduled task: ${sched[1]}`;
+
+  text = text
+    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, " ")
+    .replace(/<command-[a-z-]+>[\s\S]*?<\/command-[a-z-]+>/g, " ")
+    .replace(/<local-command-[a-z-]+>[\s\S]*?<\/local-command-[a-z-]+>/g, " ")
+    .replace(/<task-notification>[\s\S]*?<\/task-notification>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!text || text.startsWith("Caveat:")) return null;
+
+  return text.length > 500 ? text.slice(0, 499).trimEnd() + "…" : text;
+}
+
+/**
+ * Convert an enrichment accumulator (Sets) into JSON-friendly arrays for transport
+ * to the DB layer.
+ * @param {Record<string, EnrichAcc>} meta
+ * @returns {Record<string, {toolCalls:number, files:string[], subagentIds:string[], firstPrompt:(string|null)}>}
+ */
+export function serializeMeta(meta) {
+  /** @type {Record<string, any>} */
+  const out = {};
+  for (const [sid, acc] of Object.entries(meta || {})) {
+    out[sid] = {
+      toolCalls: acc.toolCalls || 0,
+      files: [...acc.files],
+      subagentIds: [...acc.subagentIds],
+      firstPrompt: acc.firstPrompt ?? null,
+    };
+  }
+  return out;
 }
 
 /**
@@ -414,7 +554,7 @@ function num(v) {
  * (available and warning-free on Node 24.18.0, verified during development); falls back
  * to a manual readdir walk if glob throws (e.g. an older Node without it).
  */
-async function enumerateClaudeFiles(projectsDir) {
+export async function enumerateClaudeFiles(projectsDir) {
   const topPattern = path.join(projectsDir, "*", "*.jsonl");
   const subPattern = path.join(projectsDir, "*", "*", "subagents", "agent-*.jsonl");
 

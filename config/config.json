@@ -11,7 +11,7 @@
   "providers": {
     "claude": { "enabled": true, "staleAfterMin": 60 },
     "codex": { "enabled": true, "networkFallback": true, "staleAfterMin": 120 },
-    "gemini": { "enabled": true, "staleAfterMin": 120 }
+    "gemini": { "enabled": false, "staleAfterMin": 120 }
   },
   "modelWeights": {
     "comment": "Estimates of how heavily each model counts against subscription limits, relative to a baseline of 1.0. Tunable without code changes.",

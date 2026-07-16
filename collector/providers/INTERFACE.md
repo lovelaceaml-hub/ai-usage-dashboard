@@ -11,8 +11,33 @@ export async function collectLimits(ctx)
 // throws ProviderError
 
 export async function collectEvents(ctx, cursors)
-// -> { events: [UsageEvent], cursors }   // caller persists cursors
+// -> { events: [UsageEvent], cursors, sessionMeta? }   // caller persists cursors
 ```
+
+`sessionMeta` (OPTIONAL — omit or return `{}` when the source has no session-feature
+detail) carries advisor enrichment extracted from the SAME newly-read transcript lines,
+keyed by sessionId:
+
+```js
+sessionMeta = {
+  [sessionId]: {
+    toolCalls: int,        // count of tool-call blocks in the new lines (additive)
+    files: string[],       // file paths edited (Edit/Write/MultiEdit/NotebookEdit); DB dedupes
+    subagentIds: string[], // distinct subagent transcript ids seen; DB dedupes
+    firstPrompt: string|null // earliest real human prompt (top-level only), <=500 chars
+  }
+}
+```
+
+The caller (`db.applyEnrichment`) maintains `sessions.files_edited` and
+`sessions.subagent_count` as DISTINCT counts via the `session_files` / `session_subagents`
+side tables (INSERT OR IGNORE), ADDS `toolCalls` to `sessions.tool_calls`, and writes
+`first_prompt` once (earliest wins). Because `toolCalls` is additive, each transcript line
+must be read exactly once — the byte-offset cursor guarantees that. A one-time re-enrichment
+pass (`collector/advisor/enrich.js`, guarded by meta key `enrich_reenrich_v1`) zeroes those
+columns and re-scans still-existing transcripts to back-fill sessions ingested before
+enrichment existed. Claude implements `sessionMeta`; Codex omits it (its sessions keep
+default features and classify at low confidence).
 
 ## Shapes
 

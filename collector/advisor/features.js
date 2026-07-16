@@ -1,48 +1,30 @@
 // @ts-check
 /**
- * Feature extraction for the advisor engine.
+ * collector/advisor/features.js
  *
- * Reads a `sessions` table row and derives the numeric + categorical features
- * that the tier classifier (rules.js) consumes. Pure function, no side-effects,
- * no database access.
+ * Extracts a flat feature vector from a `sessions` table row so the rules
+ * engine can classify it without touching the database or config directly.
+ * Pure function, no side effects.
  */
 
 /**
- * Keywords that signal a session was likely heavy (multi-file, architectural,
- * or long-running work). Matched as whole-word prefixes against the first
- * prompt's opening tokens. Case-insensitive.
- * @type {ReadonlyArray<string>}
+ * Keywords that signal a heavy workload — the kind of task where a top-tier
+ * model (Opus, Fable, Sol) earns its weight.
  */
 const HEAVY_KEYWORDS = [
-  'plan', 'architecture', 'refactor', 'migrate', 'rewrite',
-  'redesign', 'debug', 'implement', 'build', 'create',
+  'plan', 'architecture', 'refactor', 'migrate', 'rewrite', 'redesign',
+  'debug complex', 'implement', 'build from scratch', 'create', 'design system',
+  'multi-file', 'large-scale', 'full rewrite', 'overhaul',
 ];
 
 /**
- * Keywords that signal a session was likely light (trivial edits, formatting,
- * quick lookups). Same matching rules as HEAVY_KEYWORDS.
- * @type {ReadonlyArray<string>}
+ * Keywords that signal a light workload — a cheaper model would handle it fine.
  */
 const LIGHT_KEYWORDS = [
-  'typo', 'rename', 'tweak', 'summarize', 'format',
-  'comment', 'lint', 'import', 'version',
+  'typo', 'rename', 'tweak', 'summarize', 'format', 'comment', 'lint',
+  'import', 'version', 'fix spelling', 'add a comment', 'update wording',
+  'one-liner', 'quick fix', 'simple change',
 ];
-
-/**
- * @typedef {object} SessionFeatures
- * @property {number}  turns           Number of assistant turns (non-subagent).
- * @property {number}  outputTokens    Total output tokens from the session.
- * @property {number}  toolCalls       Number of tool calls recorded.
- * @property {number}  filesEdited     Distinct files edited.
- * @property {number}  subagentCount   Number of subagent events.
- * @property {number}  durationMin     Duration in minutes (ended_at - started_at).
- * @property {number}  weightedTokens  Weighted token total across all models used.
- * @property {boolean} heavyKeywords   First prompt matches a heavy keyword.
- * @property {boolean} lightKeywords   First prompt matches a light keyword.
- * @property {number}  input           Raw input token count.
- * @property {number}  cacheCreation   Raw cache_creation token count.
- * @property {Object<string, number>}  models  Parsed models_json ({model: outputTokens}).
- */
 
 /**
  * Resolve a model's weight from config by case-insensitive substring match.
@@ -65,80 +47,58 @@ function modelWeight(config, provider, model) {
 }
 
 /**
- * Check whether any keyword from `list` appears as a whole-word prefix in the
- * first prompt text. Case-insensitive, tolerant of nullish input.
- * @param {string|null|undefined} firstPrompt
- * @param {ReadonlyArray<string>} list
- * @returns {boolean}
+ * @typedef {Object} SessionFeatures
+ * @property {number} turns
+ * @property {number} output         Total output tokens.
+ * @property {number} input          Total input tokens.
+ * @property {number} cacheCreation  Total cache creation tokens.
+ * @property {number} toolCalls
+ * @property {number} filesEdited
+ * @property {number} subagentCount
+ * @property {number} durationMin    Session duration in minutes (0 if timestamps missing).
+ * @property {number} weightedUsed   Weighted tokens at the actual model's weight.
+ * @property {string} actualModel    The model that did most of the output work.
+ * @property {number} actualWeight   Weight of the actual model.
+ * @property {boolean} heavyKeywords  First prompt matches heavy-workload keywords.
+ * @property {boolean} lightKeywords  First prompt matches light-workload keywords.
+ * @property {string|null} firstPrompt  The session's first prompt (may be null).
+ * @property {boolean} incomplete    Record is missing enrichment we would expect
+ *   (a Claude session with no captured first prompt) — classify at low confidence.
  */
-function matchesKeywords(firstPrompt, list) {
-  if (!firstPrompt) return false;
-  const lower = String(firstPrompt).toLowerCase();
-  // Tokenise on whitespace + common punctuation, check the first ~30 tokens.
-  const tokens = lower.split(/[\s,;:!?()"'`]+/).filter(Boolean).slice(0, 30);
-  for (const kw of list) {
-    const kwLower = kw.toLowerCase();
-    for (const t of tokens) {
-      if (t === kwLower || t.startsWith(kwLower)) return true;
-    }
-  }
-  return false;
-}
-
-/**
- * Parse the `models_json` column (a JSON string mapping model names to output
- * token counts) into a plain object. Tolerant of nullish / malformed input.
- * @param {string|null|undefined} modelsJson
- * @returns {Object<string, number>}
- */
-function parseModelsJson(modelsJson) {
-  if (!modelsJson) return {};
-  try {
-    const parsed = JSON.parse(modelsJson);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed;
-    }
-  } catch {
-    // malformed — return empty
-  }
-  return {};
-}
 
 /**
  * Extract features from a sessions-table row.
- * @param {Record<string, any>} session  A row from `sessions` (snake_case columns).
+ *
+ * @param {Record<string, any>} session  A row from the `sessions` table.
  * @param {any} config  Parsed config.json.
  * @returns {SessionFeatures}
  */
 export function extractFeatures(session, config) {
   const provider = session.provider || '';
-  const models = parseModelsJson(session.models_json);
 
-  // Weighted tokens: sum (input + output*4 + cache_creation) * modelWeight for
-  // each model's share. We apportion input/cache_creation proportionally by
-  // each model's output fraction (the same way the rest of the system handles
-  // multi-model sessions — output dominates, so this is a reasonable split).
-  const totalOutput = Number(session.output) || 0;
-  const totalInput = Number(session.input) || 0;
-  const totalCacheCreation = Number(session.cache_creation) || 0;
-
-  let weightedTokens = 0;
-  const modelEntries = Object.entries(models);
-  if (modelEntries.length > 0 && totalOutput > 0) {
-    for (const [model, out] of modelEntries) {
-      const modelOut = Number(out) || 0;
-      const fraction = modelOut / totalOutput;
-      const mInput = Math.round(totalInput * fraction);
-      const mCC = Math.round(totalCacheCreation * fraction);
-      const w = modelWeight(config, provider, model);
-      weightedTokens += Math.round((mInput + modelOut * 4 + mCC) * w);
-    }
-  } else if (modelEntries.length === 1) {
-    // Single model, possibly zero output — still compute weight.
-    const [model] = modelEntries[0];
-    const w = modelWeight(config, provider, model);
-    weightedTokens = Math.round((totalInput + totalOutput * 4 + totalCacheCreation) * w);
+  // Parse models_json: {model: outputTokens}
+  let models = {};
+  try {
+    models = JSON.parse(session.models_json || '{}');
+  } catch {
+    // malformed — treat as empty
   }
+
+  // The "actual model" = the one that produced the most output tokens.
+  let actualModel = '';
+  let maxOutput = -1;
+  for (const [m, out] of Object.entries(models)) {
+    const n = Number(out) || 0;
+    if (n > maxOutput) {
+      maxOutput = n;
+      actualModel = m;
+    }
+  }
+  if (!actualModel && session.model) {
+    actualModel = session.model;
+  }
+
+  const actualWeight = modelWeight(config, provider, actualModel);
 
   // Duration in minutes.
   let durationMin = 0;
@@ -146,22 +106,50 @@ export function extractFeatures(session, config) {
     const start = new Date(session.started_at).getTime();
     const end = new Date(session.ended_at).getTime();
     if (Number.isFinite(start) && Number.isFinite(end) && end > start) {
-      durationMin = (end - start) / 60000;
+      durationMin = Math.round((end - start) / 60000);
     }
   }
 
+  const input = Number(session.input) || 0;
+  const output = Number(session.output) || 0;
+  const cacheCreation = Number(session.cache_creation) || 0;
+
+  // Weighted tokens at the actual model's weight (same formula as rollups.js).
+  const weightedUsed = Math.round((input + output * 4 + cacheCreation) * actualWeight);
+
+  // Keyword scan on first prompt.
+  const firstPrompt = session.first_prompt || null;
+  const promptLower = (firstPrompt || '').toLowerCase();
+  const heavyKeywords = HEAVY_KEYWORDS.some((kw) => promptLower.includes(kw));
+  const lightKeywords = LIGHT_KEYWORDS.some((kw) => promptLower.includes(kw));
+
+  const toolCalls = Number(session.tool_calls) || 0;
+  const filesEdited = Number(session.files_edited) || 0;
+  const subagentCount = Number(session.subagent_count) || 0;
+
+  // "Incomplete" = we have NO enrichment signal for this session (no captured prompt,
+  // tools, files, or subagents), so we're judging on token/turn counts alone. This
+  // catches Claude records that predate enrichment AND Codex sessions (which carry no
+  // enrichment by design). We still classify — just at low confidence, and we say so.
+  const incomplete = !firstPrompt && toolCalls === 0 && filesEdited === 0 && subagentCount === 0;
+
   return {
     turns: Number(session.turns) || 0,
-    outputTokens: totalOutput,
-    toolCalls: Number(session.tool_calls) || 0,
-    filesEdited: Number(session.files_edited) || 0,
-    subagentCount: Number(session.subagent_count) || 0,
+    output,
+    input,
+    cacheCreation,
+    toolCalls,
+    filesEdited,
+    subagentCount,
     durationMin,
-    weightedTokens,
-    heavyKeywords: matchesKeywords(session.first_prompt, HEAVY_KEYWORDS),
-    lightKeywords: matchesKeywords(session.first_prompt, LIGHT_KEYWORDS),
-    input: totalInput,
-    cacheCreation: totalCacheCreation,
-    models,
+    weightedUsed,
+    actualModel,
+    actualWeight,
+    heavyKeywords,
+    lightKeywords,
+    firstPrompt,
+    incomplete,
   };
 }
+
+export { modelWeight };

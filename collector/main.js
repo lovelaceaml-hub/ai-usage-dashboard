@@ -17,13 +17,18 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 
-import { openDb, upsertEvents, recordSnapshots, getCursor, saveCursor } from './lib/db.js';
+import { openDb, upsertEvents, recordSnapshots, getCursor, saveCursor, applyEnrichment } from './lib/db.js';
 import { applyEvents, rebuildAll } from './lib/rollups.js';
 import { ProviderError } from './lib/provider-error.js';
 import { buildStatus, writeStatus } from './lib/status-writer.js';
 import { startServer } from './lib/http-server.js';
+import { checkAndNotify } from './lib/notify.js';
 import * as claudeProvider from './providers/claude.js';
 import * as codexProvider from './providers/codex.js';
+import * as geminiProvider from './providers/gemini.js';
+import { classifyNewSessions } from './advisor/classify.js';
+import { reenrichClaudeSessions } from './advisor/enrich.js';
+import { generateWeeklyReport, currentWeekStart, getWeeklyReport } from './advisor/weekly-report.js';
 
 // ---------------------------------------------------------------------------
 // Paths / config
@@ -125,12 +130,14 @@ const ctx = {
 };
 
 // ---------------------------------------------------------------------------
-// Provider registry (gemini.js is Phase 6 — not built yet, never imported)
+// Provider registry. gemini is registered but only polled when enabled in
+// config.json (currently disabled — no verified quota fetch / creds).
 // ---------------------------------------------------------------------------
 
 const PROVIDERS = {
   claude: claudeProvider,
   codex: codexProvider,
+  gemini: geminiProvider,
 };
 
 const enabledProviders = Object.keys(PROVIDERS).filter(
@@ -186,6 +193,7 @@ const cursorStore = {
 function limitsIntervalSec(name) {
   if (name === 'claude') return config.pollIntervals.claudeLimitsSec;
   if (name === 'codex') return config.pollIntervals.codexLimitsSec;
+  if (name === 'gemini') return config.pollIntervals.geminiLimitsSec || 180;
   return 180;
 }
 
@@ -242,6 +250,12 @@ function refreshStatus() {
     writeStatus(dataDir, statusObj);
   } catch (err) {
     log('error', `failed to write status.json: ${(err && /** @type {any} */ (err).message) || err}`);
+  }
+  // Fire Mac notifications for any new threshold crossings.
+  try {
+    checkAndNotify(db, alerts, providerStates, config, log);
+  } catch (err) {
+    log('warn', `notify check failed: ${(err && /** @type {any} */ (err).message) || err}`);
   }
   return statusObj;
 }
@@ -307,11 +321,30 @@ async function collectProviderEvents(name) {
   state.inFlightEvents = true;
   const mod = PROVIDERS[name];
   try {
-    const { events } = await mod.collectEvents(ctx, cursorStore);
+    const { events, sessionMeta } = await mod.collectEvents(ctx, cursorStore);
     if (events && events.length) {
       upsertEvents(db, events);
       applyEvents(db, events, config);
+      // Enrich session features (tool calls, files edited, subagents, first prompt)
+      // from the same batch the provider just read. Must run AFTER applyEvents so the
+      // session rows exist, and BEFORE classify so verdicts see the enriched features.
+      if (sessionMeta && Object.keys(sessionMeta).length) {
+        try {
+          applyEnrichment(db, sessionMeta);
+        } catch (err) {
+          log('warn', `advisor enrich failed: ${(err && /** @type {any} */ (err).message) || err}`);
+        }
+      }
       log('info', `${name}: ingested ${events.length} events`);
+      // Re-classify exactly the sessions this batch touched, so a session that grew
+      // gets a fresh verdict rather than being frozen at its first classification.
+      try {
+        const touched = new Set(events.map((e) => e.sessionId).filter(Boolean));
+        const { classified } = classifyNewSessions(db, config, { sessionIds: touched });
+        if (classified > 0) log('info', `advisor: classified ${classified} sessions`);
+      } catch (err) {
+        log('warn', `advisor classify failed: ${(err && /** @type {any} */ (err).message) || err}`);
+      }
     }
     state.error = null;
     refreshStatus();
@@ -390,6 +423,44 @@ async function main() {
 
   await initialRound();
 
+  // One-time back-enrichment of sessions ingested before the enrichment pathway
+  // existed (their lines sit behind the event cursor). Guarded by a meta key; runs
+  // after initialRound so the event cursors are already at EOF and future incremental
+  // rounds never re-scan the same lines.
+  let reenriched = false;
+  try {
+    const rr = await reenrichClaudeSessions(db, ctx);
+    reenriched = !!(rr && rr.ran);
+  } catch (err) {
+    log('warn', `advisor reenrich failed: ${(err && /** @type {any} */ (err).message) || err}`);
+  }
+
+  // On startup, classify sessions. If the one-time back-enrichment just ran, the
+  // features of previously-classified sessions changed, so re-classify ALL of them;
+  // otherwise just catch up on any not-yet-classified sessions.
+  try {
+    let ids;
+    if (reenriched) {
+      ids = db.prepare('SELECT session_id FROM sessions').all().map((r) => r.session_id);
+    }
+    const { classified } = classifyNewSessions(db, config, ids ? { sessionIds: ids } : {});
+    if (classified > 0) log('info', `advisor: classified ${classified} sessions on startup`);
+  } catch (err) {
+    log('warn', `advisor startup classify failed: ${(err && /** @type {any} */ (err).message) || err}`);
+  }
+
+  // Generate weekly report if we don't have one for this week yet.
+  try {
+    const weekStart = currentWeekStart();
+    const existing = getWeeklyReport(db, weekStart);
+    if (!existing) {
+      generateWeeklyReport(db, config, { weekStart });
+      log('info', `advisor: generated weekly report for week of ${weekStart}`);
+    }
+  } catch (err) {
+    log('warn', `advisor weekly report failed: ${(err && /** @type {any} */ (err).message) || err}`);
+  }
+
   if (once) {
     process.stdout.write(JSON.stringify(lastStatus, null, 2) + '\n');
     try {
@@ -444,6 +515,16 @@ async function main() {
           log('error', `codex limits tick threw: ${(err && err.message) || err}`)
         );
       }, config.pollIntervals.codexLimitsSec * 1000)
+    );
+  }
+
+  if (config.providers && config.providers.gemini && config.providers.gemini.enabled) {
+    timers.push(
+      setInterval(() => {
+        collectProviderLimits('gemini').catch((err) =>
+          log('error', `gemini limits tick threw: ${(err && err.message) || err}`)
+        );
+      }, (config.pollIntervals.geminiLimitsSec || 180) * 1000)
     );
   }
 
