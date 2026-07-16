@@ -80,6 +80,23 @@ CREATE TABLE IF NOT EXISTS hourly_rollups (
   PRIMARY KEY (day, hour, provider)
 );
 
+-- Session enrichment side tables (Phase 4). Populated by the session-meta pathway
+-- (see collector/providers/INTERFACE.md). They let files_edited and subagent_count be
+-- maintained as DISTINCT counts incrementally: providers emit the file paths / subagent
+-- transcript ids they see in newly-read transcript lines, INSERT OR IGNORE dedupes them,
+-- and sessions.files_edited / sessions.subagent_count are recomputed as COUNT(*). Tiny
+-- (a few rows per session); safe to wipe + rebuild during the one-time re-enrichment pass.
+CREATE TABLE IF NOT EXISTS session_files (
+  session_id TEXT NOT NULL,
+  file_path  TEXT NOT NULL,
+  PRIMARY KEY (session_id, file_path)
+);
+CREATE TABLE IF NOT EXISTS session_subagents (
+  session_id TEXT NOT NULL,
+  agent_id   TEXT NOT NULL,           -- distinct subagent transcript / spawned-agent id
+  PRIMARY KEY (session_id, agent_id)
+);
+
 CREATE TABLE IF NOT EXISTS advisor_sessions (
   session_id          TEXT PRIMARY KEY,
   actual_model        TEXT NOT NULL,

@@ -234,6 +234,75 @@ html, body {
   --ac-accent-text: var(--text-secondary);
 }
 
+/* ---- advisor: recent-sessions table repurposes session-row's grid with
+   project / when / turns / model / verdict columns instead of the 5-column
+   session shape (project/when/models/tokens/tier) ---- */
+.dash-advisor-row {
+  grid-template-columns: 1.6fr 1.1fr 0.6fr 1.3fr 140px;
+}
+
+/* ---- advisor: last week's report, a native <details> dressed in dash-*
+   tokens so it reads as a collapsed/secondary section rather than a raw
+   browser disclosure widget ---- */
+.dash-collapsible {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4) var(--space-5);
+}
+
+.dash-collapsible__summary {
+  cursor: pointer;
+  font-size: var(--text-base-size);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  list-style: none;
+}
+
+.dash-collapsible__summary::-webkit-details-marker { display: none; }
+
+.dash-collapsible__summary::before {
+  content: '\25B8';
+  display: inline-block;
+  width: 1em;
+  color: var(--text-muted);
+  transition: transform 0.15s ease;
+}
+
+.dash-collapsible[open] .dash-collapsible__summary::before { transform: rotate(90deg); }
+
+.dash-collapsible__body {
+  margin-top: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* ---- advisor: recent-sessions verdict chip — same pill shape as tier-tag,
+   but colored by the reserved status pair (right-sized = ok, could-have-
+   been-lighter = warning) since it's a judgment, not an ordinal position. ---- */
+.adv-verdict-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: var(--radius-full);
+  font-size: var(--text-2xs-size);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.02em;
+  border: 1px solid var(--border-strong);
+  white-space: nowrap;
+}
+
+.adv-verdict-tag[data-verdict="right-sized"] { background: var(--status-ok-bg); color: var(--status-ok-text); }
+.adv-verdict-tag[data-verdict="lighter"] { background: var(--status-warning-bg); color: var(--status-warning-text); }
+.adv-verdict-tag[data-verdict="unclassified"] { background: var(--surface-raised); color: var(--text-muted); }
+
+.adv-verdict-tag__note {
+  font-weight: var(--weight-medium);
+  opacity: 0.85;
+}
+
 @media (max-width: 720px) {
   .dash-header { flex-direction: column; }
   .dash-page { padding: var(--space-4); }

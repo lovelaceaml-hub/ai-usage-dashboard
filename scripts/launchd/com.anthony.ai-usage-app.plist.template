@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.anthony.ai-usage-app</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__APP_BINARY__</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <!-- No KeepAlive: quitting the app from its menu should keep it quit until next login. -->
+  <key>StandardOutPath</key><string>__PROJECT__/data/launchd-app.log</string>
+  <key>StandardErrorPath</key><string>__PROJECT__/data/launchd-app.log</string>
+</dict>
+</plist>
