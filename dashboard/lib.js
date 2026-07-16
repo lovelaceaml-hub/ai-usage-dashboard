@@ -1,0 +1,273 @@
+// @ts-check
+/**
+ * Shared helpers for the dashboard: fetch + tiny cache, formatting, and small
+ * HTML-builder snippets that every tab reuses so markup stays consistent with
+ * the design system (design/components/*). No framework, no build step.
+ */
+
+const ALERT_THRESHOLDS = { warning: 80, critical: 95 };
+
+/** Fetches JSON without throwing on non-2xx (the API always returns a JSON
+ * body, even for 404/501/500) — only a real network failure is "unreachable".
+ * @param {string} url
+ * @returns {Promise<{ok:boolean, status:number, data:any, networkError:boolean}>}
+ */
+export async function fetchJson(url) {
+  try {
+    const res = await fetch(url, { cache: 'no-store' });
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+    return { ok: res.ok, status: res.status, data, networkError: false };
+  } catch (err) {
+    return { ok: false, status: 0, data: null, networkError: true };
+  }
+}
+
+const cache = new Map(); // url -> { at, promise }
+
+/** Same as fetchJson but memoized for `ttlMs` so switching tabs back and
+ * forth (or the 30s status poll re-rendering the active tab) doesn't refetch
+ * slow-changing data like history/peak-hours on every render.
+ * @param {string} url
+ * @param {{ttlMs?: number}} [opts]
+ */
+export function fetchJsonCached(url, opts = {}) {
+  const ttlMs = opts.ttlMs ?? 60000;
+  const hit = cache.get(url);
+  const now = Date.now();
+  if (hit && now - hit.at < ttlMs) return hit.promise;
+  const promise = fetchJson(url);
+  cache.set(url, { at: now, promise });
+  return promise;
+}
+
+/** ok < 80, warning >= 80, critical >= 95 — matches config.json alertThresholds
+ * and the limit-gauge component's documented rule.
+ * @param {number|null|undefined} pct
+ */
+export function statusFor(pct) {
+  if (pct == null || Number.isNaN(pct)) return 'ok';
+  if (pct >= ALERT_THRESHOLDS.critical) return 'critical';
+  if (pct >= ALERT_THRESHOLDS.warning) return 'warning';
+  return 'ok';
+}
+
+export function noteForStatus(status) {
+  if (status === 'critical') return 'Almost out — consider a lighter model';
+  if (status === 'warning') return 'Nearing the limit';
+  return 'Plenty of room left';
+}
+
+/** Human-friendly reset time: "today 10:00 PM", "tomorrow 6:03 PM",
+ * "Tue 6:03 PM", or "Jul 22, 6:03 PM" for anything more than a week out.
+ * @param {string|null|undefined} iso
+ * @param {Date} [now]
+ */
+export function formatResetAbsolute(iso, now = new Date()) {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const timeStr = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const startOfThat = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const diffDays = Math.round((startOfThat.getTime() - startOfToday.getTime()) / 86400000);
+  if (diffDays === 0) return `today ${timeStr}`;
+  if (diffDays === 1) return `tomorrow ${timeStr}`;
+  if (diffDays === -1) return `yesterday ${timeStr}`;
+  if (diffDays > 1 && diffDays < 7) {
+    return `${d.toLocaleDateString(undefined, { weekday: 'short' })} ${timeStr}`;
+  }
+  return `${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${timeStr}`;
+}
+
+/** "in 2h 15m" / "in 40m" for a future ISO timestamp; null if already past or
+ * missing so callers can omit the countdown.
+ * @param {string|null|undefined} iso
+ * @param {Date} [now]
+ */
+export function formatCountdown(iso, now = new Date()) {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const diffMs = d.getTime() - now.getTime();
+  if (diffMs <= 0) return null;
+  const hours = Math.floor(diffMs / 3600000);
+  const mins = Math.floor((diffMs % 3600000) / 60000);
+  if (hours > 0) return `in ${hours}h ${mins}m`;
+  return `in ${mins}m`;
+}
+
+/** How long ago an ISO timestamp was, for "Updated 12s ago" footers.
+ * @param {string|null|undefined} iso
+ * @param {Date} [now]
+ */
+export function formatAgo(iso, now = new Date()) {
+  if (!iso) return 'never';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'never';
+  const diffMs = Math.max(0, now.getTime() - d.getTime());
+  const secs = Math.floor(diffMs / 1000);
+  if (secs < 60) return `${secs}s ago`;
+  const mins = Math.floor(secs / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ago`;
+}
+
+/** Compact token count: 349000 -> "349k", 1700000 -> "1.7M", 800 -> "800". */
+export function formatTokens(n) {
+  if (n == null || Number.isNaN(n)) return '0';
+  const abs = Math.abs(n);
+  if (abs >= 1e6) return `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M`;
+  if (abs >= 1e3) return `${(n / 1e3).toFixed(1).replace(/\.0$/, '')}k`;
+  return String(Math.round(n));
+}
+
+/** Turns a raw model identifier (e.g. "claude-opus-4-8", "gpt-5.6-sol") into
+ * a short, human label ("Opus 4.8", "Sol") without a hardcoded model list —
+ * new model names keep working automatically.
+ * @param {string} key
+ */
+export function formatModelName(key) {
+  if (!key || key === 'unknown') return 'Unknown model';
+  let s = key;
+  if (s.startsWith('claude-')) s = s.slice('claude-'.length);
+  else if (s.startsWith('codex-')) s = s.slice('codex-'.length);
+  else s = s.replace(/^gpt-[\d.]+-/, '');
+  s = s.replace(/-\d{8,}$/, ''); // drop a trailing date-stamp suffix
+  s = s.replace(/-(\d+)-(\d+)$/, ' $1.$2'); // "opus-4-8" -> "opus 4.8"
+  s = s.replace(/-(\d+)$/, ' $1'); // "fable-5" -> "fable 5"
+  return s
+    .split(/[\s-_]+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ');
+}
+
+export function formatDay(dayStr) {
+  // dayStr is YYYY-MM-DD local
+  const [y, m, d] = dayStr.split('-').map(Number);
+  const date = new Date(y, (m || 1) - 1, d || 1);
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+export function escapeHtml(str) {
+  return String(str).replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[c]));
+}
+
+export const PROVIDER_LABELS = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };
+export const PLAN_LABELS = { max: 'Max', plus: 'Plus', pro: 'Pro' };
+
+/** A provider-chip <span>, matching design/components/provider-chip. */
+export function providerChip(provider, { plan, stale, compact } = {}) {
+  const cls = compact ? 'pc-chip pc-chip--sm' : 'pc-chip';
+  const staleAttr = stale ? ' data-stale="true"' : '';
+  const planHtml = !compact && plan
+    ? `<span class="pc-plan">${escapeHtml(plan)}</span>`
+    : '';
+  const statusHtml = !compact
+    ? `<span class="pc-status" data-state="${stale ? 'stale' : 'ok'}" title="${stale ? 'No recent read' : 'Live'}"></span>`
+    : '';
+  return `<span class="${cls}" data-provider="${provider}"${staleAttr}>
+    <span class="pc-chip__dot"></span>
+    <span class="pc-chip__name">${escapeHtml(PROVIDER_LABELS[provider] || provider)}</span>
+    ${planHtml}${statusHtml}
+  </span>`;
+}
+
+/** One .lg-bar (full-width gauge) block. */
+export function limitGaugeBar({ label, pct, resetsAt, stale }) {
+  const status = statusFor(pct);
+  const pctText = pct == null ? '–%' : `${Math.round(pct)}%`;
+  const width = pct == null ? 0 : Math.max(0, Math.min(100, pct));
+  const resetAbs = formatResetAbsolute(resetsAt);
+  const countdown = formatCountdown(resetsAt);
+  const resetText = resetAbs
+    ? `${stale ? 'As of' : 'Resets'} ${resetAbs}${countdown ? ` &middot; ${countdown}` : ''}`
+    : (stale ? 'No recent read' : 'No reset time yet');
+  const note = stale ? "Couldn't reach just now" : noteForStatus(status);
+  return `<div class="lg-bar" data-status="${status}"${stale ? ' data-stale="true"' : ''}>
+    <div class="lg-bar__row">
+      <span class="lg-bar__label">${escapeHtml(label)}</span>
+      <span class="lg-bar__value">${pctText}</span>
+    </div>
+    <div class="lg-bar__track"><div class="lg-bar__fill" style="width:${width}%"></div></div>
+    <div class="lg-bar__footer">
+      <span class="lg-bar__reset">${resetText}</span>
+      <span class="lg-bar__note">${escapeHtml(note)}</span>
+    </div>
+  </div>`;
+}
+
+/** One .lg-ring-group (compact ring + meta) block for the Overview grid. */
+export function limitGaugeRing({ label, pct, resetsAt, stale }) {
+  const status = statusFor(pct);
+  const pctText = pct == null ? '–%' : `${Math.round(pct)}%`;
+  const r = 27;
+  const circumference = 2 * Math.PI * r;
+  const clamped = pct == null ? 0 : Math.max(0, Math.min(100, pct));
+  const offset = circumference * (1 - clamped / 100);
+  const resetAbs = formatResetAbsolute(resetsAt);
+  const resetText = resetAbs ? `${stale ? 'as of' : 'resets'} ${resetAbs}` : 'no data yet';
+  return `<div class="lg-ring-group">
+    <div class="lg-ring" data-status="${status}"${stale ? ' data-stale="true"' : ''}>
+      <svg viewBox="0 0 64 64">
+        <circle class="lg-ring__track" cx="32" cy="32" r="${r}"/>
+        <circle class="lg-ring__fill" cx="32" cy="32" r="${r}" stroke-dasharray="${circumference.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}"/>
+      </svg>
+      <div class="lg-ring__value">${pctText}</div>
+    </div>
+    <div class="lg-ring-meta"><span class="lg-ring-meta__label">${escapeHtml(label)}</span><span class="lg-ring-meta__reset">${escapeHtml(resetText)}</span></div>
+  </div>`;
+}
+
+/** Plain (single-hue) .mb-list of .mb-row bars, sorted desc by value. */
+export function modelBarList(rows) {
+  const sorted = [...rows].sort((a, b) => b.value - a.value);
+  const max = sorted.length ? sorted[0].value : 0;
+  return `<div class="mb-list">${sorted
+    .map((r) => {
+      const width = max > 0 ? Math.max(2, (r.value / max) * 100) : 0;
+      return `<div class="mb-row">
+        <span class="mb-row__label" title="${escapeHtml(r.label)}">${escapeHtml(r.label)}</span>
+        <div class="mb-row__track"><div class="mb-row__fill" style="width:${width}%"></div></div>
+        <span class="mb-row__value">${formatTokens(r.value)}</span>
+      </div>`;
+    })
+    .join('')}</div>`;
+}
+
+/** An alert-banner block. level: warning|critical|info */
+export function alertBanner({ level, label, message, time }) {
+  const levelWord = level === 'critical' ? 'Critical' : level === 'warning' ? 'Warning' : 'Info';
+  return `<div class="ab-banner" data-level="${level}">
+    <span class="ab-banner__dot"></span>
+    <div class="ab-banner__body">
+      <div class="ab-banner__head">
+        <span class="ab-banner__level">${levelWord}</span>
+        <span class="ab-banner__label">${escapeHtml(label)}</span>
+        ${time ? `<span class="ab-banner__time">${escapeHtml(time)}</span>` : ''}
+      </div>
+      <p class="ab-banner__message">${escapeHtml(message)}</p>
+    </div>
+  </div>`;
+}
+
+/** A wc-card "no data yet" empty body, matching window-card's no-data state. */
+export function emptyState(title, desc) {
+  return `<div class="wc-empty">
+    <span class="wc-empty__dot"></span>
+    <div>
+      <p class="wc-empty__title">${escapeHtml(title)}</p>
+      <p class="wc-empty__desc">${escapeHtml(desc)}</p>
+    </div>
+  </div>`;
+}

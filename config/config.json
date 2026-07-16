@@ -32,6 +32,9 @@
     "claude": { "T1": "haiku", "T2": "sonnet", "T3": "opus" },
     "codex": { "T1": "mini", "T2": "standard", "T3": "sol" }
   },
+  "providerPeakWindows": {
+    "comment": "Intentionally empty. Anthropic removed peak-hour quota reductions on 2026-05-06, so a token at 6 AM currently counts the same as one at midnight and there is nothing to shade. If a provider ever reintroduces time-of-day throttling, fill in e.g. {\"claude\":[{\"days\":[1,2,3,4,5],\"startHour\":5,\"endHour\":11,\"note\":\"weekday peak\"}]} (days: 0=Sun..6=Sat; hours: local 0-23) and the peak-hours heatmap will shade those windows with zero code changes."
+  },
   "menubar": {
     "refreshSec": 30,
     "providerLabels": { "claude": "C", "codex": "X", "gemini": "G" }

@@ -1,0 +1,240 @@
+/* Dashboard layout & glue only — every color, space, radius, and type value
+   below comes from design/tokens.css custom properties. No raw hex, no
+   invented component look — this file positions the design system's
+   components (window-card, limit-gauge, model-bar, session-row, tabs,
+   provider-chip, alert-banner, chart-theme, peak-hours-heatmap, advisor-card)
+   on the page and adds the handful of page-level states components don't
+   cover (loading/empty panels, the theme toggle, chart wrappers). */
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-base-size);
+  line-height: var(--text-base-lh);
+  -webkit-font-smoothing: antialiased;
+}
+
+.dash-page {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-6) var(--space-9);
+}
+
+/* ---- header ---- */
+.dash-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-6);
+}
+
+.dash-header__heading {
+  font-size: var(--text-xl-size);
+  line-height: var(--text-xl-lh);
+  font-weight: var(--weight-semibold);
+  margin: 0;
+}
+
+.dash-header__subtitle {
+  color: var(--text-secondary);
+  font-size: var(--text-sm-size);
+  margin: var(--space-1) 0 0;
+}
+
+.theme-toggle {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: var(--surface);
+  padding: 2px;
+  flex: none;
+}
+
+.theme-toggle button {
+  appearance: none;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: var(--text-xs-size);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-full);
+  cursor: pointer;
+}
+
+.theme-toggle button:hover { color: var(--text-primary); }
+.theme-toggle button[aria-pressed="true"] { background: var(--accent-soft); color: var(--text-primary); font-weight: var(--weight-semibold); }
+.theme-toggle button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+
+/* ---- nav / tabs ---- */
+.dash-nav {
+  margin-bottom: var(--space-6);
+}
+
+/* ---- panel ---- */
+.dash-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+/* ---- generic page sections & grids (layout only) ---- */
+.dash-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.dash-section__title {
+  font-size: var(--text-lg-size);
+  line-height: var(--text-lg-lh);
+  font-weight: var(--weight-semibold);
+  margin: 0;
+}
+
+.dash-section__desc {
+  font-size: var(--text-sm-size);
+  color: var(--text-secondary);
+  margin: 0;
+}
+
+.dash-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: var(--space-5);
+}
+
+.dash-grid--2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+  gap: var(--space-5);
+}
+
+.dash-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.ring-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-6);
+}
+
+/* ---- cards reused as plain containers (window-card sans provider accent) ---- */
+.dash-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5);
+  box-shadow: var(--shadow-sm);
+}
+
+/* ---- measured-locally note (hard display rule: local token sums are never
+   presented as the authoritative limit %) ---- */
+.dash-note {
+  font-size: var(--text-xs-size);
+  color: var(--text-muted);
+  font-style: italic;
+  margin: 0;
+}
+
+/* ---- alert stack ---- */
+.dash-alerts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* ---- loading / empty / error panel states shared by every tab ---- */
+.empty-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.empty-panel__title {
+  font-size: var(--text-base-size);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.empty-panel__desc {
+  font-size: var(--text-sm-size);
+  color: var(--text-secondary);
+  margin: 0;
+}
+
+/* ---- per-project table: session-row's grid repurposed with 3 columns
+   (project / models / tokens) instead of the 5-column session shape — a
+   layout-only override, all visual styling still comes from sr-* classes. ---- */
+.dash-project-row {
+  grid-template-columns: 1.8fr 1.6fr 100px;
+}
+
+/* ---- charts (History tab) ---- */
+.dash-chart-wrap {
+  width: 100%;
+  height: 220px;
+}
+
+.dash-chart-wrap .u-over,
+.dash-chart-wrap canvas {
+  cursor: crosshair;
+}
+
+/* ---- peak-hours provider picker (plain select, token-styled) ---- */
+.dash-select {
+  appearance: none;
+  font-family: var(--font-sans);
+  font-size: var(--text-sm-size);
+  color: var(--text-primary);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-1) var(--space-6) var(--space-1) var(--space-3);
+  cursor: pointer;
+}
+
+.dash-select:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.dash-controls-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+/* ---- peak-hours provider-window shading (config-driven, providerPeakWindows) ---- */
+.ph-cell--peak-window {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+/* ---- advisor placeholder: neutral accent override on the ac-card shape so
+   an informational notice doesn't read as an "ok" verdict ---- */
+.ac-card--placeholder {
+  --ac-accent: var(--text-muted);
+  --ac-accent-bg: var(--surface-raised);
+  --ac-accent-text: var(--text-secondary);
+}
+
+@media (max-width: 720px) {
+  .dash-header { flex-direction: column; }
+  .dash-page { padding: var(--space-4); }
+}

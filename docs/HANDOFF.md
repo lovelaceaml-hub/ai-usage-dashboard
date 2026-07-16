@@ -1,4 +1,4 @@
-# Handoff — resume here (written 2026-07-15, end of second session)
+# Handoff — resume here (updated 2026-07-15 night, end of third session)
 
 This document is for whoever picks the project up next (a future Claude session or a
 human). It is self-contained: read this + `PROGRESS.md`, and you can continue without
@@ -8,12 +8,14 @@ details in `DATA-SOURCES.md`; provider contracts in `collector/providers/INTERFA
 
 ## One-paragraph summary
 
-The collector daemon (Phase 1) and native menu bar widget (Phase 2) are LIVE on
-Anthony's Mac. The design system (Phase 3a) is now COMPLETE: all 11 components +
-gallery, director-reviewed in light and dark, committed, and synced to Anthony's Claude
-Design project. **The project is blocked on exactly one thing: Anthony reviewing the
-components at claude.ai/design.** Once he approves (or after his tweak requests are
-applied and re-synced), build Phase 3b — the dashboard web app.
+Phases 0-3b are DONE and live: collector daemon (1), native menu bar widget (2), design
+system built + synced to Claude Design (3a), and now the full dashboard web app (3b) —
+five tabs at http://127.0.0.1:8990/ (open it from the menu bar), including the
+peak-hours heatmap fed by the new `hourly_rollups` table and `/api/peak-hours`. All
+director-verified on real data in light and dark (53/53 tests; SQL hand-check matched
+the API). **Still pending Anthony: reviewing the design components at claude.ai/design**
+— his tweaks now flow into the live dashboard automatically because it links the design
+CSS directly (`/design/` mount). Next build work: Phase 4, the advisor engine.
 
 ## Current state of the Mac (verify before doing anything)
 
@@ -49,31 +51,33 @@ applied and re-synced), build Phase 3b — the dashboard web app.
 4. Plan copied into `docs/PLAN.md`; `README.md`, `PROGRESS.md`, and session memory
    updated; everything committed and pushed.
 
-## Pending Anthony (the only blockers)
+## Pending Anthony (no longer blocking — 3b shipped without waiting)
 
 - **Review the design system at claude.ai/design** and give plain-English feedback.
   Apply tweaks locally in `design/`, verify via the port-8094 preview, commit, re-sync
-  the changed files only, repeat until he's happy. Then start 3b.
+  the changed files only. The live dashboard picks the changes up automatically on
+  reload (it links the same CSS via the `/design/` mount).
+- **Try the dashboard**: menu bar widget -> "Open Dashboard" (http://127.0.0.1:8990/).
 
 ## Next work, in order (from the plan)
 
-1. **Phase 3b — dashboard**: buildless static web app in `dashboard/` (vanilla JS +
-   vendored uPlot), served by the collector; tabs Overview / Claude / Codex / History /
-   Advisor; consumes `design/tokens.css` + the component CSS so app and design system
-   can't drift. Includes: `hourly_rollups` table + backfill from `usage_events`,
-   `/api/peak-hours?days=` (7×24 grid + ranked top time frames, America/Los_Angeles
-   hours), History-tab heatmap + summary card, `providerPeakWindows` config hook,
-   replacing the 501 stubs in `collector/lib/http-server.js` (`/api/sessions`,
-   `/api/advisor` stay stubbed until Phase 4). Builder: Sonnet; hourly_rollups engine
-   work could go to Opus. Load the `dataviz` skill before chart code.
-2. **Phase 4 — advisor** (`collector/advisor/`, spec in PLAN.md) + Advisor tab + weekly
-   report (which should also name the top time frames).
-3. **Phase 5 — LaunchAgents (collector + menubar login item, nvm-resolving wrapper —
+1. **Phase 4 — advisor** (`collector/advisor/`, spec in PLAN.md): features/rules/classify
+   engine (Opus), replace the `/api/sessions` + `/api/advisor` 501 stubs, swap the Advisor
+   tab's placeholder (`dashboard/tabs/advisor.js`) for real data (Sonnet), Sunday weekly
+   report — which should also name the top time frames from `/api/peak-hours`.
+2. **Phase 5 — LaunchAgents (collector + menubar login item, nvm-resolving wrapper —
    see the anthony-mac-environment skill), notifications, install.sh, and the full
    plain-English docs set** (USER-MANUAL, SETUP-GUIDE, CREATION-GUIDE,
    TROUBLESHOOTING — required by Anthony's standing instructions; they don't exist yet
    because Phase 5 hasn't started).
-4. **Phase 6 (stretch)** — Gemini provider via the plugin contract.
+3. **Phase 6 (stretch)** — Gemini provider via the plugin contract.
+
+Phase 3b was completed and director-verified 2026-07-15 night — see PROGRESS.md for
+what shipped and how it was verified. Notes that matter later: the dashboard links
+design CSS via the collector's `/design/` mount (design tweaks appear on reload, no
+rebuild); `/api/peak-hours` contract is documented in `collector/lib/http-server.js`;
+uPlot 1.6.32 is vendored in `dashboard/vendor/` (see its README.md for re-vendoring);
+the hourly backfill guard is meta key `hourly_backfill_v1` (bump to force a re-run).
 
 ## Conventions and gotchas (hard-won — don't relearn)
 

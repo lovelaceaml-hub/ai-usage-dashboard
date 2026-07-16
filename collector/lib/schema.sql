@@ -64,6 +64,22 @@ CREATE TABLE IF NOT EXISTS daily_rollups (
   PRIMARY KEY (day, provider, model, project)
 );
 
+-- Powers the peak-hours (time-of-day) analysis. One tiny row per local
+-- calendar day + local hour + provider, kept forever. `tokens` is the raw
+-- total (input + output + cache_creation + cache_read, the four raw columns
+-- daily_rollups stores); `weighted` uses the SAME model-weighted formula as
+-- daily_rollups ((input + output*4 + cache_creation) * modelWeight, summed
+-- across the hour's models). Hours are bucketed in the Mac's LOCAL timezone
+-- (the conversion is done in JS, not SQL — see rollups.js).
+CREATE TABLE IF NOT EXISTS hourly_rollups (
+  day       TEXT NOT NULL,               -- YYYY-MM-DD (local time)
+  hour      INTEGER NOT NULL,            -- 0-23 (local time)
+  provider  TEXT NOT NULL,
+  tokens    INTEGER NOT NULL DEFAULT 0,
+  weighted  INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, hour, provider)
+);
+
 CREATE TABLE IF NOT EXISTS advisor_sessions (
   session_id          TEXT PRIMARY KEY,
   actual_model        TEXT NOT NULL,

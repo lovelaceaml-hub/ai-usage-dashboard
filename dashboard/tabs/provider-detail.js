@@ -1,0 +1,179 @@
+// @ts-check
+/**
+ * Shared renderer for the Claude and Codex tabs — same shape for both:
+ * limit gauges for every window, today's per-model breakdown, a "last 30
+ * days" per-model breakdown, and a per-project table. Today's numbers come
+ * straight from /api/status (today.byModel); the 30-day breakdown and the
+ * project table come from /api/history daily rollups filtered to this
+ * provider. All token counts here are local sums — the gauges above are the
+ * only authoritative percentage.
+ */
+import {
+  fetchJsonCached, providerChip, limitGaugeBar, modelBarList, emptyState,
+  formatModelName, formatTokens, formatAgo, PROVIDER_LABELS, PLAN_LABELS,
+} from '../lib.js';
+
+const HISTORY_DAYS = 30;
+
+export function renderProviderTab(panel, state, provider, tabKey) {
+  const label = PROVIDER_LABELS[provider] || provider;
+  const status = state.status;
+
+  if (!status && state.statusError) {
+    panel.innerHTML = `<div class="empty-panel">
+      <p class="empty-panel__title">Can't reach the collector</p>
+      <p class="empty-panel__desc">${state.statusError} The dashboard will keep trying every 30 seconds.</p>
+    </div>`;
+    return;
+  }
+  if (!status) {
+    panel.innerHTML = `<div class="empty-panel"><p class="empty-panel__title">Loading&hellip;</p></div>`;
+    return;
+  }
+
+  const data = (status.providers || {})[provider];
+
+  if (!data) {
+    panel.innerHTML = `<div class="empty-panel">
+      <p class="empty-panel__title">${label} isn't set up</p>
+      <p class="empty-panel__desc">No data has come in for ${label} yet.</p>
+    </div>`;
+    return;
+  }
+
+  const planLabel = data.plan ? (PLAN_LABELS[data.plan] || data.plan) : null;
+  const windows = Array.isArray(data.windows) ? data.windows : [];
+  const todayByModel = (data.today && data.today.byModel) || {};
+
+  const gaugesHtml = windows.length
+    ? windows.map((w) => limitGaugeBar({ label: w.label, pct: w.utilization, resetsAt: w.resetsAt, stale: !!data.stale })).join('')
+    : emptyState('No data yet', `Haven't seen a usage reading for ${label} yet.`);
+
+  const errorNoticeHtml = !data.ok && data.error
+    ? emptyState("Couldn't check usage", `The last request failed: ${data.error}. Numbers below are the most recent we have.`)
+    : '';
+
+  const todayRows = Object.entries(todayByModel).map(([model, m]) => ({
+    label: formatModelName(model),
+    value: (m.input || 0) + (m.output || 0),
+  })).filter((r) => r.value > 0);
+
+  const todayHtml = todayRows.length
+    ? modelBarList(todayRows)
+    : emptyState('No usage yet today', `${label} hasn't logged any tokens today.`);
+
+  panel.innerHTML = `
+    <div class="dash-section">
+      <div class="wc-card" data-provider="${provider}"${!data.ok ? ' data-state="error"' : ''}>
+        <div class="wc-card__header">
+          ${providerChip(provider, { plan: planLabel, stale: !!data.stale })}
+        </div>
+        <div class="wc-card__body dash-stack">
+          ${errorNoticeHtml}
+          ${gaugesHtml}
+        </div>
+        <div class="wc-card__footer"><span>${data.ok && !data.stale ? `Updated ${formatAgo(data.lastSuccessAt)}` : `Last successful check: ${data.lastSuccessAt ? formatAgo(data.lastSuccessAt) : 'never'}`}</span></div>
+      </div>
+    </div>
+
+    <div class="dash-grid--2">
+      <div class="dash-section">
+        <h2 class="dash-section__title">Today by model</h2>
+        <p class="dash-section__desc">Input + output tokens, measured locally.</p>
+        <div class="dash-card">${todayHtml}</div>
+      </div>
+      <div class="dash-section">
+        <h2 class="dash-section__title">Last ${HISTORY_DAYS} days by model</h2>
+        <p class="dash-section__desc">Measured locally from your session history.</p>
+        <div class="dash-card" id="dash-history-models-${provider}">${loadingRow()}</div>
+      </div>
+    </div>
+
+    <div class="dash-section">
+      <h2 class="dash-section__title">By project — last ${HISTORY_DAYS} days</h2>
+      <p class="dash-section__desc">Measured locally from your session history, not an official total.</p>
+      <div class="dash-card" id="dash-history-projects-${provider}">${loadingRow()}</div>
+    </div>
+  `;
+
+  loadHistorySections(panel, provider, tabKey);
+}
+
+function loadingRow() {
+  return `<p class="dash-note">Loading&hellip;</p>`;
+}
+
+async function loadHistorySections(panel, provider, tabKey) {
+  const url = `/api/history?days=${HISTORY_DAYS}&provider=${provider}`;
+  const result = await fetchJsonCached(url, { ttlMs: 60000 });
+  if (!isStillActive(panel, tabKey)) return;
+
+  const modelsEl = panel.querySelector(`#dash-history-models-${provider}`);
+  const projectsEl = panel.querySelector(`#dash-history-projects-${provider}`);
+  if (!modelsEl || !projectsEl) return;
+
+  if (!result.ok || !result.data || !Array.isArray(result.data.daily)) {
+    const msg = `<p class="dash-note">Couldn't load the last ${HISTORY_DAYS} days of history right now.</p>`;
+    modelsEl.innerHTML = msg;
+    projectsEl.innerHTML = msg;
+    return;
+  }
+
+  const daily = result.data.daily;
+  if (!daily.length) {
+    modelsEl.innerHTML = `<p class="dash-note">No history yet for the last ${HISTORY_DAYS} days.</p>`;
+    projectsEl.innerHTML = `<p class="dash-note">No history yet for the last ${HISTORY_DAYS} days.</p>`;
+    return;
+  }
+
+  // ---- by model ----
+  const byModel = new Map();
+  for (const row of daily) {
+    const tokens = (row.input || 0) + (row.output || 0);
+    byModel.set(row.model, (byModel.get(row.model) || 0) + tokens);
+  }
+  const modelRows = [...byModel.entries()]
+    .map(([model, value]) => ({ label: formatModelName(model), value }))
+    .filter((r) => r.value > 0);
+  modelsEl.innerHTML = modelRows.length ? modelBarList(modelRows) : `<p class="dash-note">No usage in this period.</p>`;
+
+  // ---- by project ----
+  const byProject = new Map(); // project -> {tokens, models:Set}
+  for (const row of daily) {
+    const tokens = (row.input || 0) + (row.output || 0);
+    const key = row.project || '(no project)';
+    if (!byProject.has(key)) byProject.set(key, { tokens: 0, models: new Set() });
+    const entry = byProject.get(key);
+    entry.tokens += tokens;
+    if (tokens > 0) entry.models.add(row.model);
+  }
+  const projectRows = [...byProject.entries()]
+    .map(([project, v]) => ({ project, tokens: v.tokens, models: [...v.models] }))
+    .filter((r) => r.tokens > 0)
+    .sort((a, b) => b.tokens - a.tokens);
+
+  projectsEl.innerHTML = projectRows.length ? renderProjectTable(projectRows) : `<p class="dash-note">No usage in this period.</p>`;
+}
+
+function renderProjectTable(rows) {
+  return `<div class="sr-table">
+    <div class="sr-head dash-project-row">
+      <span>Project</span><span>Models</span><span>Tokens</span>
+    </div>
+    ${rows.map((r) => `<div class="sr-row dash-project-row">
+      <span class="sr-project" title="${escapeAttr(r.project)}">${escapeAttr(r.project)}</span>
+      <span class="sr-models">${r.models.map((m) => `<span class="sr-model-tag">${escapeAttr(formatModelName(m))}</span>`).join('')}</span>
+      <span class="sr-tokens">${formatTokens(r.tokens)}</span>
+    </div>`).join('')}
+  </div>`;
+}
+
+function escapeAttr(str) {
+  return String(str).replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[c]));
+}
+
+function isStillActive(panel, tabKey) {
+  return panel.isConnected && (location.hash || '').replace(/^#/, '') === tabKey;
+}

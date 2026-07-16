@@ -306,6 +306,35 @@ export function historyDaily(db, { days, provider } = { days: 30 }) {
 }
 
 /**
+ * hourly_rollups rows for the last `days` local days (powers the peak-hours grid).
+ * Returns raw rows {day, hour, provider, tokens, weighted}; the day-of-week ×
+ * hour bucketing and top-frame ranking happen in http-server.js.
+ * @param {DatabaseSync} db
+ * @param {{days:number, provider?:string}} opts
+ * @returns {Array<Record<string, any>>}
+ */
+export function historyHourly(db, { days, provider } = { days: 90 }) {
+  const n = Math.max(1, Number(days) || 90);
+  const cutoff = localDayOf(new Date(Date.now() - (n - 1) * 86400000));
+  if (provider) {
+    return db
+      .prepare(
+        `SELECT day, hour, provider, tokens, weighted FROM hourly_rollups
+           WHERE day >= ? AND provider = ?
+           ORDER BY day ASC, hour ASC`
+      )
+      .all(cutoff, provider);
+  }
+  return db
+    .prepare(
+      `SELECT day, hour, provider, tokens, weighted FROM hourly_rollups
+         WHERE day >= ?
+         ORDER BY day ASC, hour ASC, provider ASC`
+    )
+    .all(cutoff);
+}
+
+/**
  * limit_snapshots rows for the last `days` days (powers charts).
  * @param {DatabaseSync} db
  * @param {{days:number, provider?:string}} opts

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Usage Dashboard</title>
+
+<!-- Design system — single source of truth for color/space/type. If these
+     404 (the /design/ static mount lands separately), the page still works,
+     just unstyled until that mount is live. -->
+<link rel="stylesheet" href="/design/tokens.css">
+<link rel="stylesheet" href="/design/components/limit-gauge/component.css">
+<link rel="stylesheet" href="/design/components/window-card/component.css">
+<link rel="stylesheet" href="/design/components/provider-chip/component.css">
+<link rel="stylesheet" href="/design/components/model-bar/component.css">
+<link rel="stylesheet" href="/design/components/session-row/component.css">
+<link rel="stylesheet" href="/design/components/chart-theme/component.css">
+<link rel="stylesheet" href="/design/components/peak-hours-heatmap/component.css">
+<link rel="stylesheet" href="/design/components/advisor-card/component.css">
+<link rel="stylesheet" href="/design/components/alert-banner/component.css">
+<link rel="stylesheet" href="/design/components/tabs/component.css">
+
+<link rel="stylesheet" href="/vendor/uplot.min.css">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="dash-page">
+  <header class="dash-header">
+    <div class="dash-header__title">
+      <h1 class="dash-header__heading">AI Usage Dashboard</h1>
+      <p class="dash-header__subtitle">Claude and Codex limits, usage, and history — all measured on this Mac.</p>
+    </div>
+    <div class="theme-toggle" role="group" aria-label="Theme">
+      <button type="button" data-set-theme="" aria-pressed="true">Auto</button>
+      <button type="button" data-set-theme="light" aria-pressed="false">Light</button>
+      <button type="button" data-set-theme="dark" aria-pressed="false">Dark</button>
+    </div>
+  </header>
+
+  <nav class="dash-nav">
+    <div class="tb-list" id="tab-list" role="tablist" aria-label="Dashboard sections"></div>
+  </nav>
+
+  <main id="tab-panel" class="dash-panel" role="tabpanel"></main>
+</div>
+
+<!-- uPlot: plain global script (not a module) — history.js reads window.uPlot -->
+<script src="/vendor/uplot.min.js"></script>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

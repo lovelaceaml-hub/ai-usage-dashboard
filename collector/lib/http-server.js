@@ -9,10 +9,18 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { historyDaily, historySnapshots } from './db.js';
+import { historyDaily, historySnapshots, historyHourly } from './db.js';
+import { backfillHourlyRollups } from './rollups.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DASHBOARD_DIR = path.resolve(__dirname, '..', '..', 'dashboard');
+// The dashboard consumes design/tokens.css + design/components/*/component.css
+// directly, so the app and the design system can never drift. Served read-only
+// with the same traversal guard + extension whitelist as the dashboard.
+const DESIGN_DIR = path.resolve(__dirname, '..', '..', 'design');
+
+const TIMEZONE =
+  (Intl.DateTimeFormat().resolvedOptions().timeZone) || 'America/Los_Angeles';
 
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -37,26 +45,16 @@ function sendJson(res, status, obj) {
 }
 
 /**
- * Serves a file from dashboard/, resolving "/" to index.html. Rejects any
- * path that would resolve outside DASHBOARD_DIR (no path traversal) and any
- * extension not in CONTENT_TYPES.
- * @param {import('node:http').IncomingMessage} req
+ * Serves a file from `baseDir`. Rejects any path that would resolve outside
+ * baseDir (no path traversal) and any extension not in CONTENT_TYPES.
  * @param {import('node:http').ServerResponse} res
- * @param {string} pathname
+ * @param {string} baseDir Absolute directory the file must live under.
+ * @param {string} rel     Relative path within baseDir (already decoded).
  */
-function serveStatic(req, res, pathname) {
-  let rel;
-  try {
-    rel = pathname === '/' ? 'index.html' : decodeURIComponent(pathname.slice(1));
-  } catch {
-    res.writeHead(400);
-    res.end('Bad request');
-    return;
-  }
-
-  const resolved = path.resolve(DASHBOARD_DIR, rel);
-  const prefix = DASHBOARD_DIR + path.sep;
-  if (resolved !== DASHBOARD_DIR && !resolved.startsWith(prefix)) {
+function serveFromDir(res, baseDir, rel) {
+  const resolved = path.resolve(baseDir, rel);
+  const prefix = baseDir + path.sep;
+  if (resolved !== baseDir && !resolved.startsWith(prefix)) {
     res.writeHead(404);
     res.end('Not found');
     return;
@@ -79,6 +77,237 @@ function serveStatic(req, res, pathname) {
     res.writeHead(200, { 'Content-Type': contentType });
     res.end(data);
   });
+}
+
+/**
+ * Serves a file from dashboard/ (resolving "/" to index.html) or, for any
+ * `/design/...` request, read-only from the repo's design/ directory.
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {string} pathname
+ */
+function serveStatic(req, res, pathname) {
+  // /design/... maps to the design system directory (tokens + component CSS).
+  if (pathname === '/design' || pathname.startsWith('/design/')) {
+    let rel;
+    try {
+      rel = decodeURIComponent(pathname.slice('/design/'.length)) || 'index.html';
+    } catch {
+      res.writeHead(400);
+      res.end('Bad request');
+      return;
+    }
+    serveFromDir(res, DESIGN_DIR, rel);
+    return;
+  }
+
+  let rel;
+  try {
+    rel = pathname === '/' ? 'index.html' : decodeURIComponent(pathname.slice(1));
+  } catch {
+    res.writeHead(400);
+    res.end('Bad request');
+    return;
+  }
+  serveFromDir(res, DASHBOARD_DIR, rel);
+}
+
+const DOW_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+/**
+ * Day-of-week (0=Sun..6=Sat) for a local YYYY-MM-DD string. Parsed from its parts
+ * as a LOCAL date so the weekday matches the wall-clock day the row was bucketed
+ * under (never via Date(string), which would parse as UTC midnight).
+ * @param {string} dayStr
+ * @returns {number} 0-6, or -1 if unparseable.
+ */
+function dowOfLocalDay(dayStr) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dayStr || ''));
+  if (!m) return -1;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return d.getDay();
+}
+
+/**
+ * 12-hour clock number for an hour 0-24 (24 => 12, wrapping midnight).
+ * @param {number} hour
+ * @returns {number} 1-12
+ */
+function hour12(hour) {
+  const h = ((hour % 24) + 24) % 24 % 12;
+  return h === 0 ? 12 : h;
+}
+
+/**
+ * "AM" / "PM" for an hour 0-24.
+ * @param {number} hour
+ * @returns {string}
+ */
+function meridiem(hour) {
+  return (((hour % 24) + 24) % 24) < 12 ? 'AM' : 'PM';
+}
+
+/**
+ * Human label for a contiguous heavy block on one day-of-week row.
+ * A multi-hour block [start,end] inclusive reads start..end ("Sun 8-11 PM" for
+ * hours 20-23); a single-hour block reads start..start+1 ("Tue 4-5 PM" for hour
+ * 16) so it names a span rather than "4-4 PM". The meridiem collapses to one
+ * suffix when both ends share it.
+ * @param {number} dow 0-6
+ * @param {number} startHour 0-23
+ * @param {number} endHour 0-23 (inclusive)
+ * @returns {string}
+ */
+function frameLabel(dow, startHour, endHour) {
+  const dispEnd = endHour === startHour ? startHour + 1 : endHour;
+  const sM = meridiem(startHour);
+  const eM = meridiem(dispEnd);
+  const day = DOW_LABELS[dow] || '?';
+  if (sM === eM) {
+    return `${day} ${hour12(startHour)}-${hour12(dispEnd)} ${eM}`;
+  }
+  return `${day} ${hour12(startHour)} ${sM}-${hour12(dispEnd)} ${eM}`;
+}
+
+/**
+ * Build one provider's peak-hours block from its hourly_rollups rows.
+ *   - `tokens` / `weighted`: 7x24 grids (row = day-of-week 0=Sun, col = hour 0-23)
+ *   - `topFrames`: up to 5 contiguous heavy blocks, ranked by total weighted.
+ *     Heavy = a cell's weighted >= 1.5x the provider's mean NONZERO weighted cell
+ *     (a simple, documented heuristic: it surfaces genuine spikes and stays empty
+ *     when usage is flat). Blocks are merged within a day-of-week row only (they
+ *     never wrap 23->0). shareOfWeek = block weighted / totalWeighted.
+ * @param {Array<Record<string, any>>} rows hourly_rollups rows for one provider.
+ * @returns {{tokens:number[][], weighted:number[][], totalTokens:number,
+ *   totalWeighted:number, topFrames:Array<object>}}
+ */
+function buildProviderPeakHours(rows) {
+  const tokens = Array.from({ length: 7 }, () => new Array(24).fill(0));
+  const weighted = Array.from({ length: 7 }, () => new Array(24).fill(0));
+  let totalTokens = 0;
+  let totalWeighted = 0;
+
+  for (const r of rows) {
+    const dow = dowOfLocalDay(r.day);
+    const hour = Number(r.hour);
+    if (dow < 0 || !(hour >= 0 && hour <= 23)) continue;
+    const tk = Number(r.tokens) || 0;
+    const wt = Number(r.weighted) || 0;
+    tokens[dow][hour] += tk;
+    weighted[dow][hour] += wt;
+    totalTokens += tk;
+    totalWeighted += wt;
+  }
+
+  // Threshold = 1.5x the mean of nonzero weighted cells.
+  let nonzeroSum = 0;
+  let nonzeroCount = 0;
+  for (let d = 0; d < 7; d++) {
+    for (let h = 0; h < 24; h++) {
+      if (weighted[d][h] > 0) {
+        nonzeroSum += weighted[d][h];
+        nonzeroCount++;
+      }
+    }
+  }
+  const threshold = nonzeroCount > 0 ? 1.5 * (nonzeroSum / nonzeroCount) : Infinity;
+
+  /** @type {Array<{dow:number, startHour:number, endHour:number, label:string, weighted:number, shareOfWeek:number}>} */
+  const blocks = [];
+  for (let d = 0; d < 7; d++) {
+    let start = -1;
+    let sum = 0;
+    for (let h = 0; h < 24; h++) {
+      const heavy = weighted[d][h] >= threshold;
+      if (heavy) {
+        if (start < 0) {
+          start = h;
+          sum = 0;
+        }
+        sum += weighted[d][h];
+      }
+      const atEnd = h === 23;
+      if ((!heavy || atEnd) && start >= 0) {
+        const end = heavy && atEnd ? h : h - 1;
+        blocks.push({
+          dow: d,
+          startHour: start,
+          endHour: end,
+          label: frameLabel(d, start, end),
+          weighted: sum,
+          shareOfWeek: totalWeighted > 0 ? sum / totalWeighted : 0,
+        });
+        start = -1;
+        sum = 0;
+      }
+    }
+  }
+
+  blocks.sort(
+    (a, b) => b.weighted - a.weighted || a.dow - b.dow || a.startHour - b.startHour
+  );
+
+  return {
+    tokens,
+    weighted,
+    totalTokens,
+    totalWeighted,
+    topFrames: blocks.slice(0, 5),
+  };
+}
+
+/**
+ * Build the full /api/peak-hours response for the last `days` local days.
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {any} config Parsed config.json.
+ * @param {number} days Already-clamped positive integer.
+ * @returns {object}
+ */
+function buildPeakHours(db, config, days) {
+  const enabled = Object.keys((config && config.providers) || {}).filter(
+    (p) => config.providers[p] && config.providers[p].enabled
+  );
+  const rows = historyHourly(db, { days });
+
+  /** @type {Record<string, Array<Record<string, any>>>} */
+  const byProvider = {};
+  for (const name of enabled) byProvider[name] = [];
+  for (const r of rows) {
+    if (byProvider[r.provider]) byProvider[r.provider].push(r);
+  }
+
+  /** @type {Record<string, object>} */
+  const providers = {};
+  for (const name of enabled) {
+    providers[name] = buildProviderPeakHours(byProvider[name]);
+  }
+
+  return {
+    days,
+    timezone: TIMEZONE,
+    generatedAt: new Date().toISOString(),
+    providers,
+    providerPeakWindows: peakWindowsFromConfig(config),
+  };
+}
+
+/**
+ * The configured provider peak windows, echoed to the API. Drops the "comment"
+ * documentation key (the config convention used elsewhere, e.g. modelWeights) so
+ * the dashboard sees only real {provider: [windows]} entries — currently `{}`
+ * because Anthropic removed peak-hour throttling on 2026-05-06.
+ * @param {any} config
+ * @returns {Record<string, any>}
+ */
+function peakWindowsFromConfig(config) {
+  const src = (config && config.providerPeakWindows) || {};
+  /** @type {Record<string, any>} */
+  const out = {};
+  for (const key of Object.keys(src)) {
+    if (key === 'comment') continue;
+    out[key] = src[key];
+  }
+  return out;
 }
 
 /**
@@ -107,6 +336,17 @@ function handleRequest(req, res, { config, db, getStatus, hooks }) {
         const daily = historyDaily(db, { days, provider });
         const snapshots = historySnapshots(db, { days, provider });
         return sendJson(res, 200, { daily, snapshots });
+      } catch (err) {
+        return sendJson(res, 500, { error: String((err && err.message) || err) });
+      }
+    }
+
+    if (pathname === '/api/peak-hours' && req.method === 'GET') {
+      const raw = Number(url.searchParams.get('days'));
+      // default 90 when absent/invalid; clamp any provided value to >= 1.
+      const days = Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 90;
+      try {
+        return sendJson(res, 200, buildPeakHours(db, config, days));
       } catch (err) {
         return sendJson(res, 500, { error: String((err && err.message) || err) });
       }
@@ -153,6 +393,16 @@ function handleRequest(req, res, { config, db, getStatus, hooks }) {
  * @returns {Promise<import('node:http').Server>} resolves once listening; rejects on listen error (e.g. EADDRINUSE)
  */
 export function startServer({ config, db, getStatus, hooks = {} }) {
+  // One-time hourly_rollups backfill from the pre-existing usage_events history
+  // (guarded by a meta key, so this is a no-op on every start after the first).
+  // Runs before we accept connections so /api/peak-hours has data immediately.
+  // Wrapped defensively: a backfill hiccup must never stop the server starting.
+  try {
+    backfillHourlyRollups(db, config);
+  } catch {
+    // best effort — ongoing rollups still keep hourly_rollups current
+  }
+
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
       try {

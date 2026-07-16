@@ -205,8 +205,11 @@ test('status-writer.buildStatus includes today totals from db', (t) => {
   try {
     const db = openDb(join(tmpDir, 'test.db'));
 
-    // Manually insert a daily_rollup for today
-    const day = new Date().toISOString().split('T')[0];
+    // Manually insert a daily_rollup for today. Must be the LOCAL day, matching
+    // how rollups bucket days — toISOString() would give the UTC day, which is
+    // already tomorrow during Pacific evenings and made this test flaky.
+    const now = new Date();
+    const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     db.prepare(`
       INSERT INTO daily_rollups (day, provider, model, project, input, output, cache_read, cache_creation, weighted)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
