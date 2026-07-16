@@ -1,0 +1,498 @@
+<!-- @dsCard group="Charts" -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Peak hours heatmap — AI Usage Dashboard Design</title>
+<link rel="stylesheet" href="../../tokens.css">
+<link rel="stylesheet" href="./component.css">
+<style>
+  .preview-page { max-width: 1100px; margin: 0 auto; padding: var(--space-7) var(--space-6) var(--space-9); }
+  .preview-header { margin-bottom: var(--space-7); }
+  .preview-title { font-size: var(--text-xl-size); line-height: var(--text-xl-lh); font-weight: var(--weight-semibold); margin: 0; }
+  .preview-subtitle { color: var(--text-secondary); font-size: var(--text-sm-size); margin: var(--space-1) 0 0; max-width: 680px; }
+  .theme-panel { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-6); margin-bottom: var(--space-6); }
+  .theme-panel-label { font-size: var(--text-xs-size); text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); font-weight: var(--weight-semibold); margin: 0 0 var(--space-5); }
+  .ds-section { margin-bottom: var(--space-7); }
+  .ds-section-title { font-size: var(--text-lg-size); line-height: var(--text-lg-lh); font-weight: var(--weight-semibold); margin: 0 0 var(--space-1); }
+  .ds-section-desc { font-size: var(--text-sm-size); color: var(--text-secondary); margin: 0 0 var(--space-4); }
+  .heatmap-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-5); max-width: 820px; }
+</style>
+</head>
+<body>
+<div class="preview-page">
+  <div class="preview-header">
+    <h1 class="preview-title">Peak hours heatmap</h1>
+    <p class="preview-subtitle">When during the week the tokens actually get spent: a 7&times;24 day-of-week by hour-of-day grid where cell intensity encodes weighted tokens used in that hour. One hue ramping light to dark (the sequential rule), driven by an inline <code>--intensity</code> custom property per cell &mdash; no JavaScript. Sample data shows a typical evening-heavy weekday pattern.</p>
+  </div>
+
+  <!-- ============================= LIGHT ============================= -->
+  <section class="theme-panel" data-theme="light">
+    <p class="theme-panel-label">Light</p>
+    <div class="ds-section">
+      <h2 class="ds-section-title">Weekly usage by hour</h2>
+      <p class="ds-section-desc">Darker cells mean more weighted tokens used in that hour. Hover a cell for its exact value.</p>
+      <div class="heatmap-card">
+        <div class="ph-heatmap">
+          <div class="ph-heatmap__grid">
+          <div class="ph-heatmap__corner"></div>
+          <div class="ph-hour-label">12 AM</div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label">6 AM</div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label">12 PM</div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label">6 PM</div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-day-label">Sun</div>
+          <div class="ph-cell" style="--intensity:0.02" title="Sun 12 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Sun 1 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Sun 2 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Sun 3 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Sun 4 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.03" title="Sun 5 AM — intensity 0.03"></div>
+          <div class="ph-cell" style="--intensity:0.05" title="Sun 6 AM — intensity 0.05"></div>
+          <div class="ph-cell" style="--intensity:0.07" title="Sun 7 AM — intensity 0.07"></div>
+          <div class="ph-cell" style="--intensity:0.09" title="Sun 8 AM — intensity 0.09"></div>
+          <div class="ph-cell" style="--intensity:0.11" title="Sun 9 AM — intensity 0.11"></div>
+          <div class="ph-cell" style="--intensity:0.18" title="Sun 10 AM — intensity 0.18"></div>
+          <div class="ph-cell" style="--intensity:0.23" title="Sun 11 AM — intensity 0.23"></div>
+          <div class="ph-cell" style="--intensity:0.28" title="Sun 12 PM — intensity 0.28"></div>
+          <div class="ph-cell" style="--intensity:0.33" title="Sun 1 PM — intensity 0.33"></div>
+          <div class="ph-cell" style="--intensity:0.3" title="Sun 2 PM — intensity 0.3"></div>
+          <div class="ph-cell" style="--intensity:0.34" title="Sun 3 PM — intensity 0.34"></div>
+          <div class="ph-cell" style="--intensity:0.38" title="Sun 4 PM — intensity 0.38"></div>
+          <div class="ph-cell" style="--intensity:0.42" title="Sun 5 PM — intensity 0.42"></div>
+          <div class="ph-cell" style="--intensity:0.45" title="Sun 6 PM — intensity 0.45"></div>
+          <div class="ph-cell" style="--intensity:0.55" title="Sun 7 PM — intensity 0.55"></div>
+          <div class="ph-cell" style="--intensity:0.7" title="Sun 8 PM — intensity 0.7"></div>
+          <div class="ph-cell" style="--intensity:0.82" title="Sun 9 PM — intensity 0.82"></div>
+          <div class="ph-cell" style="--intensity:0.78" title="Sun 10 PM — intensity 0.78"></div>
+          <div class="ph-cell" style="--intensity:0.55" title="Sun 11 PM — intensity 0.55"></div>
+          <div class="ph-day-label">Mon</div>
+          <div class="ph-cell" style="--intensity:0.02" title="Mon 12 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Mon 1 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Mon 2 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Mon 3 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Mon 4 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.03" title="Mon 5 AM — intensity 0.03"></div>
+          <div class="ph-cell" style="--intensity:0.08" title="Mon 6 AM — intensity 0.08"></div>
+          <div class="ph-cell" style="--intensity:0.11" title="Mon 7 AM — intensity 0.11"></div>
+          <div class="ph-cell" style="--intensity:0.14" title="Mon 8 AM — intensity 0.14"></div>
+          <div class="ph-cell" style="--intensity:0.3" title="Mon 9 AM — intensity 0.3"></div>
+          <div class="ph-cell" style="--intensity:0.36" title="Mon 10 AM — intensity 0.36"></div>
+          <div class="ph-cell" style="--intensity:0.42" title="Mon 11 AM — intensity 0.42"></div>
+          <div class="ph-cell" style="--intensity:0.22" title="Mon 12 PM — intensity 0.22"></div>
+          <div class="ph-cell" style="--intensity:0.28" title="Mon 1 PM — intensity 0.28"></div>
+          <div class="ph-cell" style="--intensity:0.32" title="Mon 2 PM — intensity 0.32"></div>
+          <div class="ph-cell" style="--intensity:0.36" title="Mon 3 PM — intensity 0.36"></div>
+          <div class="ph-cell" style="--intensity:0.4" title="Mon 4 PM — intensity 0.4"></div>
+          <div class="ph-cell" style="--intensity:0.38" title="Mon 5 PM — intensity 0.38"></div>
+          <div class="ph-cell" style="--intensity:0.55" title="Mon 6 PM — intensity 0.55"></div>
+          <div class="ph-cell" style="--intensity:0.7" title="Mon 7 PM — intensity 0.7"></div>
+          <div class="ph-cell" style="--intensity:0.88" title="Mon 8 PM — intensity 0.88"></div>
+          <div class="ph-cell" style="--intensity:1.0" title="Mon 9 PM — intensity 1.0"></div>
+          <div class="ph-cell" style="--intensity:0.9" title="Mon 10 PM — intensity 0.9"></div>
+          <div class="ph-cell" style="--intensity:0.42" title="Mon 11 PM — intensity 0.42"></div>
+          <div class="ph-day-label">Tue</div>
+          <div class="ph-cell" style="--intensity:0.02" title="Tue 12 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Tue 1 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Tue 2 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Tue 3 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Tue 4 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.03" title="Tue 5 AM — intensity 0.03"></div>
+          <div class="ph-cell" style="--intensity:0.08" title="Tue 6 AM — intensity 0.08"></div>
+          <div class="ph-cell" style="--intensity:0.11" title="Tue 7 AM — intensity 0.11"></div>
+          <div class="ph-cell" style="--intensity:0.14" title="Tue 8 AM — intensity 0.14"></div>
+          <div class="ph-cell" style="--intensity:0.3" title="Tue 9 AM — intensity 0.3"></div>
+          <div class="ph-cell" style="--intensity:0.36" title="Tue 10 AM — intensity 0.36"></div>
+          <div class="ph-cell" style="--intensity:0.42" title="Tue 11 AM — intensity 0.42"></div>
+          <div class="ph-cell" style="--intensity:0.22" title="Tue 12 PM — intensity 0.22"></div>
+          <div class="ph-cell" style="--intensity:0.28" title="Tue 1 PM — intensity 0.28"></div>
+          <div class="ph-cell" style="--intensity:0.32" title="Tue 2 PM — intensity 0.32"></div>
+          <div class="ph-cell" style="--intensity:0.36" title="Tue 3 PM — intensity 0.36"></div>
+          <div class="ph-cell" style="--intensity:0.4" title="Tue 4 PM — intensity 0.4"></div>
+          <div class="ph-cell" style="--intensity:0.38" title="Tue 5 PM — intensity 0.38"></div>
+          <div class="ph-cell" style="--intensity:0.58" title="Tue 6 PM — intensity 0.58"></div>
+          <div class="ph-cell" style="--intensity:0.74" title="Tue 7 PM — intensity 0.74"></div>
+          <div class="ph-cell" style="--intensity:0.92" title="Tue 8 PM — intensity 0.92"></div>
+          <div class="ph-cell" style="--intensity:1.0" title="Tue 9 PM — intensity 1.0"></div>
+          <div class="ph-cell" style="--intensity:0.95" title="Tue 10 PM — intensity 0.95"></div>
+          <div class="ph-cell" style="--intensity:0.44" title="Tue 11 PM — intensity 0.44"></div>
+          <div class="ph-day-label">Wed</div>
+          <div class="ph-cell" style="--intensity:0.02" title="Wed 12 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Wed 1 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Wed 2 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Wed 3 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Wed 4 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.03" title="Wed 5 AM — intensity 0.03"></div>
+          <div class="ph-cell" style="--intensity:0.08" title="Wed 6 AM — intensity 0.08"></div>
+          <div class="ph-cell" style="--intensity:0.11" title="Wed 7 AM — intensity 0.11"></div>
+          <div class="ph-cell" style="--intensity:0.14" title="Wed 8 AM — intensity 0.14"></div>
+          <div class="ph-cell" style="--intensity:0.3" title="Wed 9 AM — intensity 0.3"></div>
+          <div class="ph-cell" style="--intensity:0.36" title="Wed 10 AM — intensity 0.36"></div>
+          <div class="ph-cell" style="--intensity:0.42" title="Wed 11 AM — intensity 0.42"></div>
+          <div class="ph-cell" style="--intensity:0.22" title="Wed 12 PM — intensity 0.22"></div>
+          <div class="ph-cell" style="--intensity:0.28" title="Wed 1 PM — intensity 0.28"></div>
+          <div class="ph-cell" style="--intensity:0.32" title="Wed 2 PM — intensity 0.32"></div>
+          <div class="ph-cell" style="--intensity:0.36" title="Wed 3 PM — intensity 0.36"></div>
+          <div class="ph-cell" style="--intensity:0.4" title="Wed 4 PM — intensity 0.4"></div>
+          <div class="ph-cell" style="--intensity:0.38" title="Wed 5 PM — intensity 0.38"></div>
+          <div class="ph-cell" style="--intensity:0.62" title="Wed 6 PM — intensity 0.62"></div>
+          <div class="ph-cell" style="--intensity:0.78" title="Wed 7 PM — intensity 0.78"></div>
+          <div class="ph-cell" style="--intensity:0.99" title="Wed 8 PM — intensity 0.99"></div>
+          <div class="ph-cell" style="--intensity:1.0" title="Wed 9 PM — intensity 1.0"></div>
+          <div class="ph-cell" style="--intensity:1.0" title="Wed 10 PM — intensity 1.0"></div>
+          <div class="ph-cell" style="--intensity:0.47" title="Wed 11 PM — intensity 0.47"></div>
+          <div class="ph-day-label">Thu</div>
+          <div class="ph-cell" style="--intensity:0.02" title="Thu 12 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Thu 1 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Thu 2 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Thu 3 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Thu 4 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.03" title="Thu 5 AM — intensity 0.03"></div>
+          <div class="ph-cell" style="--intensity:0.08" title="Thu 6 AM — intensity 0.08"></div>
+          <div class="ph-cell" style="--intensity:0.11" title="Thu 7 AM — intensity 0.11"></div>
+          <div class="ph-cell" style="--intensity:0.14" title="Thu 8 AM — intensity 0.14"></div>
+          <div class="ph-cell" style="--intensity:0.3" title="Thu 9 AM — intensity 0.3"></div>
+          <div class="ph-cell" style="--intensity:0.36" title="Thu 10 AM — intensity 0.36"></div>
+          <div class="ph-cell" style="--intensity:0.42" title="Thu 11 AM — intensity 0.42"></div>
+          <div class="ph-cell" style="--intensity:0.22" title="Thu 12 PM — intensity 0.22"></div>
+          <div class="ph-cell" style="--intensity:0.28" title="Thu 1 PM — intensity 0.28"></div>
+          <div class="ph-cell" style="--intensity:0.32" title="Thu 2 PM — intensity 0.32"></div>
+          <div class="ph-cell" style="--intensity:0.36" title="Thu 3 PM — intensity 0.36"></div>
+          <div class="ph-cell" style="--intensity:0.4" title="Thu 4 PM — intensity 0.4"></div>
+          <div class="ph-cell" style="--intensity:0.38" title="Thu 5 PM — intensity 0.38"></div>
+          <div class="ph-cell" style="--intensity:0.56" title="Thu 6 PM — intensity 0.56"></div>
+          <div class="ph-cell" style="--intensity:0.71" title="Thu 7 PM — intensity 0.71"></div>
+          <div class="ph-cell" style="--intensity:0.9" title="Thu 8 PM — intensity 0.9"></div>
+          <div class="ph-cell" style="--intensity:1.0" title="Thu 9 PM — intensity 1.0"></div>
+          <div class="ph-cell" style="--intensity:0.92" title="Thu 10 PM — intensity 0.92"></div>
+          <div class="ph-cell" style="--intensity:0.43" title="Thu 11 PM — intensity 0.43"></div>
+          <div class="ph-day-label">Fri</div>
+          <div class="ph-cell" style="--intensity:0.02" title="Fri 12 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Fri 1 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Fri 2 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Fri 3 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Fri 4 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.03" title="Fri 5 AM — intensity 0.03"></div>
+          <div class="ph-cell" style="--intensity:0.08" title="Fri 6 AM — intensity 0.08"></div>
+          <div class="ph-cell" style="--intensity:0.11" title="Fri 7 AM — intensity 0.11"></div>
+          <div class="ph-cell" style="--intensity:0.14" title="Fri 8 AM — intensity 0.14"></div>
+          <div class="ph-cell" style="--intensity:0.3" title="Fri 9 AM — intensity 0.3"></div>
+          <div class="ph-cell" style="--intensity:0.36" title="Fri 10 AM — intensity 0.36"></div>
+          <div class="ph-cell" style="--intensity:0.42" title="Fri 11 AM — intensity 0.42"></div>
+          <div class="ph-cell" style="--intensity:0.22" title="Fri 12 PM — intensity 0.22"></div>
+          <div class="ph-cell" style="--intensity:0.28" title="Fri 1 PM — intensity 0.28"></div>
+          <div class="ph-cell" style="--intensity:0.32" title="Fri 2 PM — intensity 0.32"></div>
+          <div class="ph-cell" style="--intensity:0.36" title="Fri 3 PM — intensity 0.36"></div>
+          <div class="ph-cell" style="--intensity:0.4" title="Fri 4 PM — intensity 0.4"></div>
+          <div class="ph-cell" style="--intensity:0.38" title="Fri 5 PM — intensity 0.38"></div>
+          <div class="ph-cell" style="--intensity:0.47" title="Fri 6 PM — intensity 0.47"></div>
+          <div class="ph-cell" style="--intensity:0.6" title="Fri 7 PM — intensity 0.6"></div>
+          <div class="ph-cell" style="--intensity:0.76" title="Fri 8 PM — intensity 0.76"></div>
+          <div class="ph-cell" style="--intensity:0.86" title="Fri 9 PM — intensity 0.86"></div>
+          <div class="ph-cell" style="--intensity:0.77" title="Fri 10 PM — intensity 0.77"></div>
+          <div class="ph-cell" style="--intensity:0.36" title="Fri 11 PM — intensity 0.36"></div>
+          <div class="ph-day-label">Sat</div>
+          <div class="ph-cell" style="--intensity:0.02" title="Sat 12 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Sat 1 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Sat 2 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Sat 3 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Sat 4 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.03" title="Sat 5 AM — intensity 0.03"></div>
+          <div class="ph-cell" style="--intensity:0.05" title="Sat 6 AM — intensity 0.05"></div>
+          <div class="ph-cell" style="--intensity:0.07" title="Sat 7 AM — intensity 0.07"></div>
+          <div class="ph-cell" style="--intensity:0.09" title="Sat 8 AM — intensity 0.09"></div>
+          <div class="ph-cell" style="--intensity:0.11" title="Sat 9 AM — intensity 0.11"></div>
+          <div class="ph-cell" style="--intensity:0.18" title="Sat 10 AM — intensity 0.18"></div>
+          <div class="ph-cell" style="--intensity:0.23" title="Sat 11 AM — intensity 0.23"></div>
+          <div class="ph-cell" style="--intensity:0.28" title="Sat 12 PM — intensity 0.28"></div>
+          <div class="ph-cell" style="--intensity:0.33" title="Sat 1 PM — intensity 0.33"></div>
+          <div class="ph-cell" style="--intensity:0.3" title="Sat 2 PM — intensity 0.3"></div>
+          <div class="ph-cell" style="--intensity:0.34" title="Sat 3 PM — intensity 0.34"></div>
+          <div class="ph-cell" style="--intensity:0.38" title="Sat 4 PM — intensity 0.38"></div>
+          <div class="ph-cell" style="--intensity:0.42" title="Sat 5 PM — intensity 0.42"></div>
+          <div class="ph-cell" style="--intensity:0.45" title="Sat 6 PM — intensity 0.45"></div>
+          <div class="ph-cell" style="--intensity:0.55" title="Sat 7 PM — intensity 0.55"></div>
+          <div class="ph-cell" style="--intensity:0.7" title="Sat 8 PM — intensity 0.7"></div>
+          <div class="ph-cell" style="--intensity:0.82" title="Sat 9 PM — intensity 0.82"></div>
+          <div class="ph-cell" style="--intensity:0.78" title="Sat 10 PM — intensity 0.78"></div>
+          <div class="ph-cell" style="--intensity:0.55" title="Sat 11 PM — intensity 0.55"></div>
+          </div>
+          <div class="ph-legend">
+            <span>less</span>
+            <span class="ph-legend__ramp">
+              <span class="ph-legend__swatch" style="--intensity:0"></span>
+              <span class="ph-legend__swatch" style="--intensity:0.25"></span>
+              <span class="ph-legend__swatch" style="--intensity:0.5"></span>
+              <span class="ph-legend__swatch" style="--intensity:0.75"></span>
+              <span class="ph-legend__swatch" style="--intensity:1"></span>
+            </span>
+            <span>more</span>
+          </div>
+          <div class="ph-stats">
+            <p class="ph-stats__title">Top time frames</p>
+            <div class="ph-stat-row"><span class="ph-stat-row__label">Mon&ndash;Fri 8&ndash;11 PM</span><span class="ph-stat-row__value">26% of weekly usage</span></div>
+            <div class="ph-stat-row"><span class="ph-stat-row__label">Mon&ndash;Fri 9 AM&ndash;12 PM</span><span class="ph-stat-row__value">10% of weekly usage</span></div>
+            <div class="ph-stat-row"><span class="ph-stat-row__label">Sat 8&ndash;11 PM</span><span class="ph-stat-row__value">4% of weekly usage</span></div>
+            <div class="ph-stat-row"><span class="ph-stat-row__label">Sun 8&ndash;11 PM</span><span class="ph-stat-row__value">4% of weekly usage</span></div>
+          </div>
+          <p class="ph-footnote">Measured locally from your own session history &mdash; nothing leaves this Mac. Claude has no busy-hour penalty as of May 2026 &mdash; usage counts the same at any hour.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================= DARK ============================= -->
+  <section class="theme-panel" data-theme="dark">
+    <p class="theme-panel-label">Dark</p>
+    <div class="ds-section">
+      <h2 class="ds-section-title">Weekly usage by hour</h2>
+      <div class="heatmap-card">
+        <div class="ph-heatmap">
+          <div class="ph-heatmap__grid">
+          <div class="ph-heatmap__corner"></div>
+          <div class="ph-hour-label">12 AM</div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label">6 AM</div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label">12 PM</div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label">6 PM</div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-hour-label"></div>
+          <div class="ph-day-label">Sun</div>
+          <div class="ph-cell" style="--intensity:0.02" title="Sun 12 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Sun 1 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Sun 2 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Sun 3 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Sun 4 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.03" title="Sun 5 AM — intensity 0.03"></div>
+          <div class="ph-cell" style="--intensity:0.05" title="Sun 6 AM — intensity 0.05"></div>
+          <div class="ph-cell" style="--intensity:0.07" title="Sun 7 AM — intensity 0.07"></div>
+          <div class="ph-cell" style="--intensity:0.09" title="Sun 8 AM — intensity 0.09"></div>
+          <div class="ph-cell" style="--intensity:0.11" title="Sun 9 AM — intensity 0.11"></div>
+          <div class="ph-cell" style="--intensity:0.18" title="Sun 10 AM — intensity 0.18"></div>
+          <div class="ph-cell" style="--intensity:0.23" title="Sun 11 AM — intensity 0.23"></div>
+          <div class="ph-cell" style="--intensity:0.28" title="Sun 12 PM — intensity 0.28"></div>
+          <div class="ph-cell" style="--intensity:0.33" title="Sun 1 PM — intensity 0.33"></div>
+          <div class="ph-cell" style="--intensity:0.3" title="Sun 2 PM — intensity 0.3"></div>
+          <div class="ph-cell" style="--intensity:0.34" title="Sun 3 PM — intensity 0.34"></div>
+          <div class="ph-cell" style="--intensity:0.38" title="Sun 4 PM — intensity 0.38"></div>
+          <div class="ph-cell" style="--intensity:0.42" title="Sun 5 PM — intensity 0.42"></div>
+          <div class="ph-cell" style="--intensity:0.45" title="Sun 6 PM — intensity 0.45"></div>
+          <div class="ph-cell" style="--intensity:0.55" title="Sun 7 PM — intensity 0.55"></div>
+          <div class="ph-cell" style="--intensity:0.7" title="Sun 8 PM — intensity 0.7"></div>
+          <div class="ph-cell" style="--intensity:0.82" title="Sun 9 PM — intensity 0.82"></div>
+          <div class="ph-cell" style="--intensity:0.78" title="Sun 10 PM — intensity 0.78"></div>
+          <div class="ph-cell" style="--intensity:0.55" title="Sun 11 PM — intensity 0.55"></div>
+          <div class="ph-day-label">Mon</div>
+          <div class="ph-cell" style="--intensity:0.02" title="Mon 12 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Mon 1 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Mon 2 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Mon 3 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Mon 4 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.03" title="Mon 5 AM — intensity 0.03"></div>
+          <div class="ph-cell" style="--intensity:0.08" title="Mon 6 AM — intensity 0.08"></div>
+          <div class="ph-cell" style="--intensity:0.11" title="Mon 7 AM — intensity 0.11"></div>
+          <div class="ph-cell" style="--intensity:0.14" title="Mon 8 AM — intensity 0.14"></div>
+          <div class="ph-cell" style="--intensity:0.3" title="Mon 9 AM — intensity 0.3"></div>
+          <div class="ph-cell" style="--intensity:0.36" title="Mon 10 AM — intensity 0.36"></div>
+          <div class="ph-cell" style="--intensity:0.42" title="Mon 11 AM — intensity 0.42"></div>
+          <div class="ph-cell" style="--intensity:0.22" title="Mon 12 PM — intensity 0.22"></div>
+          <div class="ph-cell" style="--intensity:0.28" title="Mon 1 PM — intensity 0.28"></div>
+          <div class="ph-cell" style="--intensity:0.32" title="Mon 2 PM — intensity 0.32"></div>
+          <div class="ph-cell" style="--intensity:0.36" title="Mon 3 PM — intensity 0.36"></div>
+          <div class="ph-cell" style="--intensity:0.4" title="Mon 4 PM — intensity 0.4"></div>
+          <div class="ph-cell" style="--intensity:0.38" title="Mon 5 PM — intensity 0.38"></div>
+          <div class="ph-cell" style="--intensity:0.55" title="Mon 6 PM — intensity 0.55"></div>
+          <div class="ph-cell" style="--intensity:0.7" title="Mon 7 PM — intensity 0.7"></div>
+          <div class="ph-cell" style="--intensity:0.88" title="Mon 8 PM — intensity 0.88"></div>
+          <div class="ph-cell" style="--intensity:1.0" title="Mon 9 PM — intensity 1.0"></div>
+          <div class="ph-cell" style="--intensity:0.9" title="Mon 10 PM — intensity 0.9"></div>
+          <div class="ph-cell" style="--intensity:0.42" title="Mon 11 PM — intensity 0.42"></div>
+          <div class="ph-day-label">Tue</div>
+          <div class="ph-cell" style="--intensity:0.02" title="Tue 12 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Tue 1 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Tue 2 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Tue 3 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Tue 4 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.03" title="Tue 5 AM — intensity 0.03"></div>
+          <div class="ph-cell" style="--intensity:0.08" title="Tue 6 AM — intensity 0.08"></div>
+          <div class="ph-cell" style="--intensity:0.11" title="Tue 7 AM — intensity 0.11"></div>
+          <div class="ph-cell" style="--intensity:0.14" title="Tue 8 AM — intensity 0.14"></div>
+          <div class="ph-cell" style="--intensity:0.3" title="Tue 9 AM — intensity 0.3"></div>
+          <div class="ph-cell" style="--intensity:0.36" title="Tue 10 AM — intensity 0.36"></div>
+          <div class="ph-cell" style="--intensity:0.42" title="Tue 11 AM — intensity 0.42"></div>
+          <div class="ph-cell" style="--intensity:0.22" title="Tue 12 PM — intensity 0.22"></div>
+          <div class="ph-cell" style="--intensity:0.28" title="Tue 1 PM — intensity 0.28"></div>
+          <div class="ph-cell" style="--intensity:0.32" title="Tue 2 PM — intensity 0.32"></div>
+          <div class="ph-cell" style="--intensity:0.36" title="Tue 3 PM — intensity 0.36"></div>
+          <div class="ph-cell" style="--intensity:0.4" title="Tue 4 PM — intensity 0.4"></div>
+          <div class="ph-cell" style="--intensity:0.38" title="Tue 5 PM — intensity 0.38"></div>
+          <div class="ph-cell" style="--intensity:0.58" title="Tue 6 PM — intensity 0.58"></div>
+          <div class="ph-cell" style="--intensity:0.74" title="Tue 7 PM — intensity 0.74"></div>
+          <div class="ph-cell" style="--intensity:0.92" title="Tue 8 PM — intensity 0.92"></div>
+          <div class="ph-cell" style="--intensity:1.0" title="Tue 9 PM — intensity 1.0"></div>
+          <div class="ph-cell" style="--intensity:0.95" title="Tue 10 PM — intensity 0.95"></div>
+          <div class="ph-cell" style="--intensity:0.44" title="Tue 11 PM — intensity 0.44"></div>
+          <div class="ph-day-label">Wed</div>
+          <div class="ph-cell" style="--intensity:0.02" title="Wed 12 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Wed 1 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Wed 2 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Wed 3 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Wed 4 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.03" title="Wed 5 AM — intensity 0.03"></div>
+          <div class="ph-cell" style="--intensity:0.08" title="Wed 6 AM — intensity 0.08"></div>
+          <div class="ph-cell" style="--intensity:0.11" title="Wed 7 AM — intensity 0.11"></div>
+          <div class="ph-cell" style="--intensity:0.14" title="Wed 8 AM — intensity 0.14"></div>
+          <div class="ph-cell" style="--intensity:0.3" title="Wed 9 AM — intensity 0.3"></div>
+          <div class="ph-cell" style="--intensity:0.36" title="Wed 10 AM — intensity 0.36"></div>
+          <div class="ph-cell" style="--intensity:0.42" title="Wed 11 AM — intensity 0.42"></div>
+          <div class="ph-cell" style="--intensity:0.22" title="Wed 12 PM — intensity 0.22"></div>
+          <div class="ph-cell" style="--intensity:0.28" title="Wed 1 PM — intensity 0.28"></div>
+          <div class="ph-cell" style="--intensity:0.32" title="Wed 2 PM — intensity 0.32"></div>
+          <div class="ph-cell" style="--intensity:0.36" title="Wed 3 PM — intensity 0.36"></div>
+          <div class="ph-cell" style="--intensity:0.4" title="Wed 4 PM — intensity 0.4"></div>
+          <div class="ph-cell" style="--intensity:0.38" title="Wed 5 PM — intensity 0.38"></div>
+          <div class="ph-cell" style="--intensity:0.62" title="Wed 6 PM — intensity 0.62"></div>
+          <div class="ph-cell" style="--intensity:0.78" title="Wed 7 PM — intensity 0.78"></div>
+          <div class="ph-cell" style="--intensity:0.99" title="Wed 8 PM — intensity 0.99"></div>
+          <div class="ph-cell" style="--intensity:1.0" title="Wed 9 PM — intensity 1.0"></div>
+          <div class="ph-cell" style="--intensity:1.0" title="Wed 10 PM — intensity 1.0"></div>
+          <div class="ph-cell" style="--intensity:0.47" title="Wed 11 PM — intensity 0.47"></div>
+          <div class="ph-day-label">Thu</div>
+          <div class="ph-cell" style="--intensity:0.02" title="Thu 12 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Thu 1 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Thu 2 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Thu 3 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Thu 4 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.03" title="Thu 5 AM — intensity 0.03"></div>
+          <div class="ph-cell" style="--intensity:0.08" title="Thu 6 AM — intensity 0.08"></div>
+          <div class="ph-cell" style="--intensity:0.11" title="Thu 7 AM — intensity 0.11"></div>
+          <div class="ph-cell" style="--intensity:0.14" title="Thu 8 AM — intensity 0.14"></div>
+          <div class="ph-cell" style="--intensity:0.3" title="Thu 9 AM — intensity 0.3"></div>
+          <div class="ph-cell" style="--intensity:0.36" title="Thu 10 AM — intensity 0.36"></div>
+          <div class="ph-cell" style="--intensity:0.42" title="Thu 11 AM — intensity 0.42"></div>
+          <div class="ph-cell" style="--intensity:0.22" title="Thu 12 PM — intensity 0.22"></div>
+          <div class="ph-cell" style="--intensity:0.28" title="Thu 1 PM — intensity 0.28"></div>
+          <div class="ph-cell" style="--intensity:0.32" title="Thu 2 PM — intensity 0.32"></div>
+          <div class="ph-cell" style="--intensity:0.36" title="Thu 3 PM — intensity 0.36"></div>
+          <div class="ph-cell" style="--intensity:0.4" title="Thu 4 PM — intensity 0.4"></div>
+          <div class="ph-cell" style="--intensity:0.38" title="Thu 5 PM — intensity 0.38"></div>
+          <div class="ph-cell" style="--intensity:0.56" title="Thu 6 PM — intensity 0.56"></div>
+          <div class="ph-cell" style="--intensity:0.71" title="Thu 7 PM — intensity 0.71"></div>
+          <div class="ph-cell" style="--intensity:0.9" title="Thu 8 PM — intensity 0.9"></div>
+          <div class="ph-cell" style="--intensity:1.0" title="Thu 9 PM — intensity 1.0"></div>
+          <div class="ph-cell" style="--intensity:0.92" title="Thu 10 PM — intensity 0.92"></div>
+          <div class="ph-cell" style="--intensity:0.43" title="Thu 11 PM — intensity 0.43"></div>
+          <div class="ph-day-label">Fri</div>
+          <div class="ph-cell" style="--intensity:0.02" title="Fri 12 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Fri 1 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Fri 2 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Fri 3 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Fri 4 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.03" title="Fri 5 AM — intensity 0.03"></div>
+          <div class="ph-cell" style="--intensity:0.08" title="Fri 6 AM — intensity 0.08"></div>
+          <div class="ph-cell" style="--intensity:0.11" title="Fri 7 AM — intensity 0.11"></div>
+          <div class="ph-cell" style="--intensity:0.14" title="Fri 8 AM — intensity 0.14"></div>
+          <div class="ph-cell" style="--intensity:0.3" title="Fri 9 AM — intensity 0.3"></div>
+          <div class="ph-cell" style="--intensity:0.36" title="Fri 10 AM — intensity 0.36"></div>
+          <div class="ph-cell" style="--intensity:0.42" title="Fri 11 AM — intensity 0.42"></div>
+          <div class="ph-cell" style="--intensity:0.22" title="Fri 12 PM — intensity 0.22"></div>
+          <div class="ph-cell" style="--intensity:0.28" title="Fri 1 PM — intensity 0.28"></div>
+          <div class="ph-cell" style="--intensity:0.32" title="Fri 2 PM — intensity 0.32"></div>
+          <div class="ph-cell" style="--intensity:0.36" title="Fri 3 PM — intensity 0.36"></div>
+          <div class="ph-cell" style="--intensity:0.4" title="Fri 4 PM — intensity 0.4"></div>
+          <div class="ph-cell" style="--intensity:0.38" title="Fri 5 PM — intensity 0.38"></div>
+          <div class="ph-cell" style="--intensity:0.47" title="Fri 6 PM — intensity 0.47"></div>
+          <div class="ph-cell" style="--intensity:0.6" title="Fri 7 PM — intensity 0.6"></div>
+          <div class="ph-cell" style="--intensity:0.76" title="Fri 8 PM — intensity 0.76"></div>
+          <div class="ph-cell" style="--intensity:0.86" title="Fri 9 PM — intensity 0.86"></div>
+          <div class="ph-cell" style="--intensity:0.77" title="Fri 10 PM — intensity 0.77"></div>
+          <div class="ph-cell" style="--intensity:0.36" title="Fri 11 PM — intensity 0.36"></div>
+          <div class="ph-day-label">Sat</div>
+          <div class="ph-cell" style="--intensity:0.02" title="Sat 12 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Sat 1 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Sat 2 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Sat 3 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.02" title="Sat 4 AM — intensity 0.02"></div>
+          <div class="ph-cell" style="--intensity:0.03" title="Sat 5 AM — intensity 0.03"></div>
+          <div class="ph-cell" style="--intensity:0.05" title="Sat 6 AM — intensity 0.05"></div>
+          <div class="ph-cell" style="--intensity:0.07" title="Sat 7 AM — intensity 0.07"></div>
+          <div class="ph-cell" style="--intensity:0.09" title="Sat 8 AM — intensity 0.09"></div>
+          <div class="ph-cell" style="--intensity:0.11" title="Sat 9 AM — intensity 0.11"></div>
+          <div class="ph-cell" style="--intensity:0.18" title="Sat 10 AM — intensity 0.18"></div>
+          <div class="ph-cell" style="--intensity:0.23" title="Sat 11 AM — intensity 0.23"></div>
+          <div class="ph-cell" style="--intensity:0.28" title="Sat 12 PM — intensity 0.28"></div>
+          <div class="ph-cell" style="--intensity:0.33" title="Sat 1 PM — intensity 0.33"></div>
+          <div class="ph-cell" style="--intensity:0.3" title="Sat 2 PM — intensity 0.3"></div>
+          <div class="ph-cell" style="--intensity:0.34" title="Sat 3 PM — intensity 0.34"></div>
+          <div class="ph-cell" style="--intensity:0.38" title="Sat 4 PM — intensity 0.38"></div>
+          <div class="ph-cell" style="--intensity:0.42" title="Sat 5 PM — intensity 0.42"></div>
+          <div class="ph-cell" style="--intensity:0.45" title="Sat 6 PM — intensity 0.45"></div>
+          <div class="ph-cell" style="--intensity:0.55" title="Sat 7 PM — intensity 0.55"></div>
+          <div class="ph-cell" style="--intensity:0.7" title="Sat 8 PM — intensity 0.7"></div>
+          <div class="ph-cell" style="--intensity:0.82" title="Sat 9 PM — intensity 0.82"></div>
+          <div class="ph-cell" style="--intensity:0.78" title="Sat 10 PM — intensity 0.78"></div>
+          <div class="ph-cell" style="--intensity:0.55" title="Sat 11 PM — intensity 0.55"></div>
+          </div>
+          <div class="ph-legend">
+            <span>less</span>
+            <span class="ph-legend__ramp">
+              <span class="ph-legend__swatch" style="--intensity:0"></span>
+              <span class="ph-legend__swatch" style="--intensity:0.25"></span>
+              <span class="ph-legend__swatch" style="--intensity:0.5"></span>
+              <span class="ph-legend__swatch" style="--intensity:0.75"></span>
+              <span class="ph-legend__swatch" style="--intensity:1"></span>
+            </span>
+            <span>more</span>
+          </div>
+          <div class="ph-stats">
+            <p class="ph-stats__title">Top time frames</p>
+            <div class="ph-stat-row"><span class="ph-stat-row__label">Mon&ndash;Fri 8&ndash;11 PM</span><span class="ph-stat-row__value">26% of weekly usage</span></div>
+            <div class="ph-stat-row"><span class="ph-stat-row__label">Mon&ndash;Fri 9 AM&ndash;12 PM</span><span class="ph-stat-row__value">10% of weekly usage</span></div>
+            <div class="ph-stat-row"><span class="ph-stat-row__label">Sat 8&ndash;11 PM</span><span class="ph-stat-row__value">4% of weekly usage</span></div>
+            <div class="ph-stat-row"><span class="ph-stat-row__label">Sun 8&ndash;11 PM</span><span class="ph-stat-row__value">4% of weekly usage</span></div>
+          </div>
+          <p class="ph-footnote">Measured locally from your own session history &mdash; nothing leaves this Mac. Claude has no busy-hour penalty as of May 2026 &mdash; usage counts the same at any hour.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+</body>
+</html>

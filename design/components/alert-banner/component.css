@@ -1,0 +1,129 @@
+/* Alert banner — threshold notifications (80% warning, 95% critical) plus an
+   informational variant for non-threshold notices. Status is carried by BOTH
+   the accent color and an explicit level word (dataviz skill status rule) —
+   never by color alone. Dismiss affordance is CSS-only decoration; there is
+   no JavaScript in this design system, so it does not actually dismiss. */
+
+.ab-banner {
+  --ab-accent: var(--accent);
+  --ab-accent-bg: var(--accent-soft);
+  --ab-accent-text: var(--text-primary);
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  background: var(--ab-accent-bg);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--ab-accent);
+  border-radius: var(--radius-md);
+  padding: var(--space-4) var(--space-8) var(--space-4) var(--space-4);
+  font-family: var(--font-sans);
+}
+
+.ab-banner[data-level="warning"] {
+  --ab-accent: var(--status-warning);
+  --ab-accent-bg: var(--status-warning-bg);
+  --ab-accent-text: var(--status-warning-text);
+}
+
+.ab-banner[data-level="critical"] {
+  --ab-accent: var(--status-critical);
+  --ab-accent-bg: var(--status-critical-bg);
+  --ab-accent-text: var(--status-critical-text);
+}
+
+.ab-banner[data-level="info"] {
+  --ab-accent: var(--accent);
+  --ab-accent-bg: var(--accent-soft);
+  --ab-accent-text: var(--text-primary);
+}
+
+.ab-banner__dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  margin-top: 6px;
+  background: var(--ab-accent);
+}
+
+.ab-banner__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ab-banner__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.ab-banner__level {
+  font-size: var(--text-2xs-size);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-weight: var(--weight-semibold);
+  color: var(--ab-accent-text);
+}
+
+.ab-banner__label {
+  font-size: var(--text-base-size);
+  line-height: var(--text-base-lh);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.ab-banner__time {
+  margin-left: auto;
+  flex: none;
+  font-size: var(--text-xs-size);
+  color: var(--text-muted);
+  font-variant-numeric: var(--figures-tabular);
+}
+
+.ab-banner__message {
+  font-size: var(--text-sm-size);
+  line-height: var(--text-sm-lh);
+  color: var(--text-secondary);
+  margin: 0;
+}
+
+/* ---- dismiss affordance (visual only, no JS behind it) --------------- */
+.ab-banner__dismiss {
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-3);
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-sm);
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--text-md-size);
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-family: var(--font-sans);
+}
+
+.ab-banner__dismiss:hover {
+  background: var(--surface-raised);
+  color: var(--text-primary);
+}
+
+.ab-banner__dismiss:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+/* ---- stack of banners -------------------------------------------------- */
+.ab-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}

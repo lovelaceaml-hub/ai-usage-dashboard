@@ -1,0 +1,135 @@
+/* Peak hours heatmap — a 7x24 day-of-week x hour-of-day grid where cell
+   color intensity encodes weighted tokens used in that hour. This is a
+   magnitude encoding on ONE hue (dataviz skill sequential rule: single hue,
+   light to dark, never a rainbow), driven purely by an inline --intensity
+   custom property in [0, 1] set per cell in markup — no JavaScript.
+
+   The ramp anchors on --chart-seq-700, the same sequential token used
+   everywhere else magnitude needs a single-hue scale, mixed toward the
+   chart surface. Because --chart-seq-700 is tokens.css's own hand-tuned
+   "most prominent" step in BOTH themes (dark navy on the light surface,
+   pale blue on the dark surface — see tokens.css's dark override), the mix
+   reads correctly in both without any dark-mode-specific overrides here. */
+
+.ph-heatmap {
+  --ph-cell-size: 20px;
+  font-family: var(--font-sans);
+}
+
+.ph-heatmap__grid {
+  display: grid;
+  grid-template-columns: 34px repeat(24, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.ph-heatmap__corner {
+  /* empty top-left cell above the day labels */
+}
+
+.ph-hour-label {
+  font-size: var(--text-2xs-size);
+  color: var(--chart-label);
+  text-align: left;
+  align-self: end;
+  padding-bottom: 2px;
+  white-space: nowrap;
+  font-variant-numeric: var(--figures-tabular);
+}
+
+.ph-day-label {
+  font-size: var(--text-xs-size);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  padding-right: var(--space-2);
+}
+
+.ph-cell {
+  height: var(--ph-cell-size);
+  border-radius: 3px;
+  background-color: var(--chart-seq-400); /* fallback for engines without color-mix() */
+  background-color: color-mix(
+    in srgb,
+    var(--chart-seq-700) calc(var(--intensity, 0) * 100%),
+    var(--chart-surface)
+  );
+  border: 1px solid var(--border);
+}
+
+/* ---- intensity legend ("less -> more") -------------------------------- */
+.ph-legend {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  font-size: var(--text-2xs-size);
+  color: var(--text-muted);
+}
+
+.ph-legend__ramp {
+  display: flex;
+  gap: 2px;
+}
+
+.ph-legend__swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background-color: color-mix(
+    in srgb,
+    var(--chart-seq-700) calc(var(--intensity, 0) * 100%),
+    var(--chart-surface)
+  );
+}
+
+/* ---- companion "top time frames" list ---------------------------------
+   Small stat rows, same visual language as window-card's footer stats. */
+.ph-stats {
+  margin-top: var(--space-5);
+  display: flex;
+  flex-direction: column;
+}
+
+.ph-stats__title {
+  font-size: var(--text-2xs-size);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  font-weight: var(--weight-semibold);
+  margin: 0 0 var(--space-2);
+}
+
+.ph-stat-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-sm-size);
+}
+
+.ph-stat-row:last-child {
+  border-bottom: none;
+}
+
+.ph-stat-row__label {
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+
+.ph-stat-row__value {
+  color: var(--text-secondary);
+  font-variant-numeric: var(--figures-tabular);
+  white-space: nowrap;
+}
+
+/* ---- fine print --------------------------------------------------------- */
+.ph-footnote {
+  margin-top: var(--space-3);
+  font-size: var(--text-2xs-size);
+  color: var(--text-muted);
+  font-style: italic;
+}

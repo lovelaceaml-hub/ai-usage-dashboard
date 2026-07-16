@@ -1,0 +1,139 @@
+<!-- @dsCard group="Alerts & Notifications" -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Alert banner — AI Usage Dashboard Design</title>
+<link rel="stylesheet" href="../../tokens.css">
+<link rel="stylesheet" href="../provider-chip/component.css">
+<link rel="stylesheet" href="./component.css">
+<style>
+  .preview-page { max-width: 1100px; margin: 0 auto; padding: var(--space-7) var(--space-6) var(--space-9); }
+  .preview-header { margin-bottom: var(--space-7); }
+  .preview-title { font-size: var(--text-xl-size); line-height: var(--text-xl-lh); font-weight: var(--weight-semibold); margin: 0; }
+  .preview-subtitle { color: var(--text-secondary); font-size: var(--text-sm-size); margin: var(--space-1) 0 0; max-width: 640px; }
+  .theme-panel { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-6); margin-bottom: var(--space-6); }
+  .theme-panel-label { font-size: var(--text-xs-size); text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); font-weight: var(--weight-semibold); margin: 0 0 var(--space-5); }
+  .ds-section { margin-bottom: var(--space-7); }
+  .ds-section-title { font-size: var(--text-lg-size); line-height: var(--text-lg-lh); font-weight: var(--weight-semibold); margin: 0 0 var(--space-1); }
+  .ds-section-desc { font-size: var(--text-sm-size); color: var(--text-secondary); margin: 0 0 var(--space-4); }
+  .preview-stack { max-width: 640px; }
+</style>
+</head>
+<body>
+<div class="preview-page">
+  <div class="preview-header">
+    <h1 class="preview-title">Alert banner</h1>
+    <p class="preview-subtitle">Threshold warnings for a limit window — warning at 80%, critical at 95% — plus an informational variant for non-threshold notices. Level is always spelled out in words next to the tint, never carried by color alone.</p>
+  </div>
+
+  <!-- ============================= LIGHT ============================= -->
+  <section class="theme-panel" data-theme="light">
+    <p class="theme-panel-label">Light</p>
+    <div class="ds-section">
+      <h2 class="ds-section-title">Warning, critical, info</h2>
+      <p class="ds-section-desc">Stacked as they'd appear above the Overview grid — newest first.</p>
+      <div class="ab-stack preview-stack">
+
+        <div class="ab-banner" data-level="critical">
+          <span class="ab-banner__dot"></span>
+          <div class="ab-banner__body">
+            <div class="ab-banner__head">
+              <span class="pc-chip pc-chip--sm" data-provider="claude"><span class="pc-chip__dot"></span><span class="pc-chip__name">Claude</span></span>
+              <span class="ab-banner__level">Critical</span>
+              <span class="ab-banner__time">2:41 PM</span>
+            </div>
+            <p class="ab-banner__label">Weekly Opus limit at 97%</p>
+            <p class="ab-banner__message">You're almost out for the week. Switch to Sonnet or Haiku to keep working without interruption.</p>
+          </div>
+          <button type="button" class="ab-banner__dismiss" aria-label="Dismiss">&times;</button>
+        </div>
+
+        <div class="ab-banner" data-level="warning">
+          <span class="ab-banner__dot"></span>
+          <div class="ab-banner__body">
+            <div class="ab-banner__head">
+              <span class="pc-chip pc-chip--sm" data-provider="codex"><span class="pc-chip__dot"></span><span class="pc-chip__name">Codex</span></span>
+              <span class="ab-banner__level">Warning</span>
+              <span class="ab-banner__time">11:05 AM</span>
+            </div>
+            <p class="ab-banner__label">Weekly limit at 82%</p>
+            <p class="ab-banner__message">You're nearing your weekly limit. Resets Tue 6:03 PM.</p>
+          </div>
+          <button type="button" class="ab-banner__dismiss" aria-label="Dismiss">&times;</button>
+        </div>
+
+        <div class="ab-banner" data-level="info">
+          <span class="ab-banner__dot"></span>
+          <div class="ab-banner__body">
+            <div class="ab-banner__head">
+              <span class="pc-chip pc-chip--sm" data-provider="claude"><span class="pc-chip__dot"></span><span class="pc-chip__name">Claude</span></span>
+              <span class="ab-banner__level">Info</span>
+              <span class="ab-banner__time">9:00 AM</span>
+            </div>
+            <p class="ab-banner__label">Weekly limit reset</p>
+            <p class="ab-banner__message">Your weekly limit rolled over. Fresh capacity is available until Sat 1:00 AM.</p>
+          </div>
+          <button type="button" class="ab-banner__dismiss" aria-label="Dismiss">&times;</button>
+        </div>
+
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================= DARK ============================= -->
+  <section class="theme-panel" data-theme="dark">
+    <p class="theme-panel-label">Dark</p>
+    <div class="ds-section">
+      <h2 class="ds-section-title">Warning, critical, info</h2>
+      <div class="ab-stack preview-stack">
+
+        <div class="ab-banner" data-level="critical">
+          <span class="ab-banner__dot"></span>
+          <div class="ab-banner__body">
+            <div class="ab-banner__head">
+              <span class="pc-chip pc-chip--sm" data-provider="claude"><span class="pc-chip__dot"></span><span class="pc-chip__name">Claude</span></span>
+              <span class="ab-banner__level">Critical</span>
+              <span class="ab-banner__time">2:41 PM</span>
+            </div>
+            <p class="ab-banner__label">Weekly Opus limit at 97%</p>
+            <p class="ab-banner__message">You're almost out for the week. Switch to Sonnet or Haiku to keep working without interruption.</p>
+          </div>
+          <button type="button" class="ab-banner__dismiss" aria-label="Dismiss">&times;</button>
+        </div>
+
+        <div class="ab-banner" data-level="warning">
+          <span class="ab-banner__dot"></span>
+          <div class="ab-banner__body">
+            <div class="ab-banner__head">
+              <span class="pc-chip pc-chip--sm" data-provider="codex"><span class="pc-chip__dot"></span><span class="pc-chip__name">Codex</span></span>
+              <span class="ab-banner__level">Warning</span>
+              <span class="ab-banner__time">11:05 AM</span>
+            </div>
+            <p class="ab-banner__label">Weekly limit at 82%</p>
+            <p class="ab-banner__message">You're nearing your weekly limit. Resets Tue 6:03 PM.</p>
+          </div>
+          <button type="button" class="ab-banner__dismiss" aria-label="Dismiss">&times;</button>
+        </div>
+
+        <div class="ab-banner" data-level="info">
+          <span class="ab-banner__dot"></span>
+          <div class="ab-banner__body">
+            <div class="ab-banner__head">
+              <span class="pc-chip pc-chip--sm" data-provider="claude"><span class="pc-chip__dot"></span><span class="pc-chip__name">Claude</span></span>
+              <span class="ab-banner__level">Info</span>
+              <span class="ab-banner__time">9:00 AM</span>
+            </div>
+            <p class="ab-banner__label">Weekly limit reset</p>
+            <p class="ab-banner__message">Your weekly limit rolled over. Fresh capacity is available until Sat 1:00 AM.</p>
+          </div>
+          <button type="button" class="ab-banner__dismiss" aria-label="Dismiss">&times;</button>
+        </div>
+
+      </div>
+    </div>
+  </section>
+</div>
+</body>
+</html>

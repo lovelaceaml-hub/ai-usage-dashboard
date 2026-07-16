@@ -1,0 +1,96 @@
+<!-- @dsCard group="Navigation & Chrome" -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tabs — AI Usage Dashboard Design</title>
+<link rel="stylesheet" href="../../tokens.css">
+<link rel="stylesheet" href="./component.css">
+<style>
+  .preview-page { max-width: 1100px; margin: 0 auto; padding: var(--space-7) var(--space-6) var(--space-9); }
+  .preview-header { margin-bottom: var(--space-7); }
+  .preview-title { font-size: var(--text-xl-size); line-height: var(--text-xl-lh); font-weight: var(--weight-semibold); margin: 0; }
+  .preview-subtitle { color: var(--text-secondary); font-size: var(--text-sm-size); margin: var(--space-1) 0 0; max-width: 640px; }
+  .theme-panel { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-6); margin-bottom: var(--space-6); }
+  .theme-panel-label { font-size: var(--text-xs-size); text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); font-weight: var(--weight-semibold); margin: 0 0 var(--space-5); }
+  .ds-section { margin-bottom: var(--space-7); }
+  .ds-section-title { font-size: var(--text-lg-size); line-height: var(--text-lg-lh); font-weight: var(--weight-semibold); margin: 0 0 var(--space-1); }
+  .ds-section-desc { font-size: var(--text-sm-size); color: var(--text-secondary); margin: 0 0 var(--space-4); }
+  .tab-demo { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-5); }
+  .tab-demo + .tab-demo { margin-top: var(--space-4); }
+</style>
+</head>
+<body>
+<div class="preview-page">
+  <div class="preview-header">
+    <h1 class="preview-title">Tabs</h1>
+    <p class="preview-subtitle">The dashboard's top-level navigation: Overview / Claude / Codex / History / Advisor. Real interactive markup — hover the tabs or Tab-key through them to see the hover and focus-visible states live.</p>
+  </div>
+
+  <!-- ============================= LIGHT ============================= -->
+  <section class="theme-panel" data-theme="light">
+    <p class="theme-panel-label">Light</p>
+
+    <div class="ds-section">
+      <h2 class="ds-section-title">Overview selected</h2>
+      <p class="ds-section-desc">Default landing tab.</p>
+      <div class="tab-demo">
+        <div class="tb-list" role="tablist" aria-label="Dashboard sections">
+          <button type="button" class="tb-item" role="tab" aria-selected="true" id="tab-overview-a" aria-controls="panel-overview-a" tabindex="0">Overview</button>
+          <button type="button" class="tb-item" role="tab" aria-selected="false" id="tab-claude-a" aria-controls="panel-claude-a" tabindex="-1" data-provider="claude"><span class="tb-item__dot"></span>Claude</button>
+          <button type="button" class="tb-item" role="tab" aria-selected="false" id="tab-codex-a" aria-controls="panel-codex-a" tabindex="-1" data-provider="codex"><span class="tb-item__dot"></span>Codex</button>
+          <button type="button" class="tb-item" role="tab" aria-selected="false" id="tab-history-a" aria-controls="panel-history-a" tabindex="-1">History</button>
+          <button type="button" class="tb-item" role="tab" aria-selected="false" id="tab-advisor-a" aria-controls="panel-advisor-a" tabindex="-1">Advisor</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="ds-section">
+      <h2 class="ds-section-title">Claude selected</h2>
+      <p class="ds-section-desc">Provider tabs carry a small identity dot in addition to the label.</p>
+      <div class="tab-demo">
+        <div class="tb-list" role="tablist" aria-label="Dashboard sections">
+          <button type="button" class="tb-item" role="tab" aria-selected="false" id="tab-overview-b" aria-controls="panel-overview-b" tabindex="-1">Overview</button>
+          <button type="button" class="tb-item" role="tab" aria-selected="true" id="tab-claude-b" aria-controls="panel-claude-b" tabindex="0" data-provider="claude"><span class="tb-item__dot"></span>Claude</button>
+          <button type="button" class="tb-item" role="tab" aria-selected="false" id="tab-codex-b" aria-controls="panel-codex-b" tabindex="-1" data-provider="codex"><span class="tb-item__dot"></span>Codex</button>
+          <button type="button" class="tb-item" role="tab" aria-selected="false" id="tab-history-b" aria-controls="panel-history-b" tabindex="-1">History</button>
+          <button type="button" class="tb-item" role="tab" aria-selected="false" id="tab-advisor-b" aria-controls="panel-advisor-b" tabindex="-1">Advisor</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================= DARK ============================= -->
+  <section class="theme-panel" data-theme="dark">
+    <p class="theme-panel-label">Dark</p>
+
+    <div class="ds-section">
+      <h2 class="ds-section-title">Overview selected</h2>
+      <div class="tab-demo">
+        <div class="tb-list" role="tablist" aria-label="Dashboard sections">
+          <button type="button" class="tb-item" role="tab" aria-selected="true" id="tab-overview-c" aria-controls="panel-overview-c" tabindex="0">Overview</button>
+          <button type="button" class="tb-item" role="tab" aria-selected="false" id="tab-claude-c" aria-controls="panel-claude-c" tabindex="-1" data-provider="claude"><span class="tb-item__dot"></span>Claude</button>
+          <button type="button" class="tb-item" role="tab" aria-selected="false" id="tab-codex-c" aria-controls="panel-codex-c" tabindex="-1" data-provider="codex"><span class="tb-item__dot"></span>Codex</button>
+          <button type="button" class="tb-item" role="tab" aria-selected="false" id="tab-history-c" aria-controls="panel-history-c" tabindex="-1">History</button>
+          <button type="button" class="tb-item" role="tab" aria-selected="false" id="tab-advisor-c" aria-controls="panel-advisor-c" tabindex="-1">Advisor</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="ds-section">
+      <h2 class="ds-section-title">Advisor selected</h2>
+      <div class="tab-demo">
+        <div class="tb-list" role="tablist" aria-label="Dashboard sections">
+          <button type="button" class="tb-item" role="tab" aria-selected="false" id="tab-overview-d" aria-controls="panel-overview-d" tabindex="-1">Overview</button>
+          <button type="button" class="tb-item" role="tab" aria-selected="false" id="tab-claude-d" aria-controls="panel-claude-d" tabindex="-1" data-provider="claude"><span class="tb-item__dot"></span>Claude</button>
+          <button type="button" class="tb-item" role="tab" aria-selected="false" id="tab-codex-d" aria-controls="panel-codex-d" tabindex="-1" data-provider="codex"><span class="tb-item__dot"></span>Codex</button>
+          <button type="button" class="tb-item" role="tab" aria-selected="false" id="tab-history-d" aria-controls="panel-history-d" tabindex="-1">History</button>
+          <button type="button" class="tb-item" role="tab" aria-selected="true" id="tab-advisor-d" aria-controls="panel-advisor-d" tabindex="0">Advisor</button>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+</body>
+</html>

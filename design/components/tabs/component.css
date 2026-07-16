@@ -1,0 +1,66 @@
+/* Tabs — the dashboard's top-level navigation: Overview / Claude / Codex /
+   History / Advisor. Markup follows the standard ARIA tabs pattern
+   (role="tablist" / role="tab" / aria-selected) so keyboard and
+   screen-reader users get the same affordance sighted users do. The active
+   tab is carried by an underline AND a weight/color change — never the
+   underline alone — and every state (hover, active, focus-visible) works
+   identically in light and dark since all colors are tokens. */
+
+.tb-list {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  border-bottom: 1px solid var(--border);
+  font-family: var(--font-sans);
+}
+
+.tb-item {
+  appearance: none;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  padding: var(--space-3) var(--space-4);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-family: inherit;
+  font-size: var(--text-sm-size);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.tb-item:hover {
+  color: var(--text-primary);
+}
+
+.tb-item[aria-selected="true"] {
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+  border-bottom-color: var(--accent);
+}
+
+.tb-item:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
+}
+
+/* Optional provider identity dot for the per-provider tabs (Claude / Codex),
+   sharing the fixed categorical accent from tokens.css — never a bespoke
+   color, and never the only way to tell the tabs apart (label text is
+   always present). */
+.tb-item__dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--text-muted);
+}
+
+.tb-item[data-provider="claude"] .tb-item__dot { background: var(--provider-claude); }
+.tb-item[data-provider="codex"] .tb-item__dot { background: var(--provider-codex); }
+.tb-item[data-provider="gemini"] .tb-item__dot { background: var(--provider-gemini); }

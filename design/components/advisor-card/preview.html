@@ -1,0 +1,156 @@
+<!-- @dsCard group="Advisor" -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Advisor card — AI Usage Dashboard Design</title>
+<link rel="stylesheet" href="../../tokens.css">
+<link rel="stylesheet" href="./component.css">
+<style>
+  .preview-page { max-width: 1100px; margin: 0 auto; padding: var(--space-7) var(--space-6) var(--space-9); }
+  .preview-header { margin-bottom: var(--space-7); }
+  .preview-title { font-size: var(--text-xl-size); line-height: var(--text-xl-lh); font-weight: var(--weight-semibold); margin: 0; }
+  .preview-subtitle { color: var(--text-secondary); font-size: var(--text-sm-size); margin: var(--space-1) 0 0; max-width: 640px; }
+  .theme-panel { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-6); margin-bottom: var(--space-6); }
+  .theme-panel-label { font-size: var(--text-xs-size); text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); font-weight: var(--weight-semibold); margin: 0 0 var(--space-5); }
+  .ds-section { margin-bottom: var(--space-7); }
+  .ds-section-title { font-size: var(--text-lg-size); line-height: var(--text-lg-lh); font-weight: var(--weight-semibold); margin: 0 0 var(--space-1); }
+  .ds-section-desc { font-size: var(--text-sm-size); color: var(--text-secondary); margin: 0 0 var(--space-4); }
+  .card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--space-5); }
+</style>
+</head>
+<body>
+<div class="preview-page">
+  <div class="preview-header">
+    <h1 class="preview-title">Advisor card</h1>
+    <p class="preview-subtitle">One session's model-advisor verdict: what the session was about, whether the model chosen was overkill, why, and what a right-sized choice would have saved. The badge always carries the verdict in words, never color alone.</p>
+  </div>
+
+  <!-- ============================= LIGHT ============================= -->
+  <section class="theme-panel" data-theme="light">
+    <p class="theme-panel-label">Light</p>
+    <div class="ds-section">
+      <h2 class="ds-section-title">Over-provisioned vs. justified</h2>
+      <p class="ds-section-desc">Three sessions: two where a cheaper model would have done the job, one where the heavy model earned its keep.</p>
+      <div class="card-grid">
+
+        <div class="ac-card" data-verdict="over-provisioned">
+          <div class="ac-card__header">
+            <span class="ac-card__model-tag">Used Opus</span>
+            <span class="ac-card__meta">Today, 9:14 AM</span>
+          </div>
+          <span class="ac-badge"><span class="ac-badge__dot"></span>Haiku would have handled this</span>
+          <div>
+            <p class="ac-card__prompt-label">First prompt</p>
+            <p class="ac-card__prompt-text">&ldquo;Rename this variable across the file and fix the typo in the comment above it.&rdquo;</p>
+          </div>
+          <p class="ac-card__reason">A single-file text edit with no multi-step reasoning — Haiku handles renames and typo fixes just as reliably, at a fraction of the cost.</p>
+          <div class="ac-card__savings">
+            <span class="ac-card__savings-value">&asymp;4% of your weekly limit</span>
+            <span class="ac-card__savings-label">estimated savings</span>
+          </div>
+        </div>
+
+        <div class="ac-card" data-verdict="over-provisioned">
+          <div class="ac-card__header">
+            <span class="ac-card__model-tag">Used Sonnet</span>
+            <span class="ac-card__meta">Yesterday, 4:52 PM</span>
+          </div>
+          <span class="ac-badge"><span class="ac-badge__dot"></span>Haiku would have handled this</span>
+          <div>
+            <p class="ac-card__prompt-label">First prompt</p>
+            <p class="ac-card__prompt-text">&ldquo;List the files in this folder and tell me which ones were changed this week.&rdquo;</p>
+          </div>
+          <p class="ac-card__reason">A lookup-and-summarize task with no design or debugging judgment involved — well inside Haiku's range.</p>
+          <div class="ac-card__savings">
+            <span class="ac-card__savings-value">&asymp;1% of your weekly limit</span>
+            <span class="ac-card__savings-label">estimated savings</span>
+          </div>
+        </div>
+
+        <div class="ac-card" data-verdict="justified">
+          <div class="ac-card__header">
+            <span class="ac-card__model-tag">Used Opus</span>
+            <span class="ac-card__meta">Today, 11:30 AM</span>
+          </div>
+          <span class="ac-badge"><span class="ac-badge__dot"></span>Opus justified</span>
+          <div>
+            <p class="ac-card__prompt-label">First prompt</p>
+            <p class="ac-card__prompt-text">&ldquo;Trace why the collector drops Codex events after a token refresh and propose a fix across the daemon and the schema.&rdquo;</p>
+          </div>
+          <p class="ac-card__reason">Multi-file root-cause debugging with cross-cutting schema changes — the kind of open-ended reasoning Opus is worth paying for.</p>
+          <div class="ac-card__savings">
+            <span class="ac-card__savings-value">&asymp;0% of your weekly limit</span>
+            <span class="ac-card__savings-label">already right-sized</span>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================= DARK ============================= -->
+  <section class="theme-panel" data-theme="dark">
+    <p class="theme-panel-label">Dark</p>
+    <div class="ds-section">
+      <h2 class="ds-section-title">Over-provisioned vs. justified</h2>
+      <div class="card-grid">
+
+        <div class="ac-card" data-verdict="over-provisioned">
+          <div class="ac-card__header">
+            <span class="ac-card__model-tag">Used Opus</span>
+            <span class="ac-card__meta">Today, 9:14 AM</span>
+          </div>
+          <span class="ac-badge"><span class="ac-badge__dot"></span>Haiku would have handled this</span>
+          <div>
+            <p class="ac-card__prompt-label">First prompt</p>
+            <p class="ac-card__prompt-text">&ldquo;Rename this variable across the file and fix the typo in the comment above it.&rdquo;</p>
+          </div>
+          <p class="ac-card__reason">A single-file text edit with no multi-step reasoning — Haiku handles renames and typo fixes just as reliably, at a fraction of the cost.</p>
+          <div class="ac-card__savings">
+            <span class="ac-card__savings-value">&asymp;4% of your weekly limit</span>
+            <span class="ac-card__savings-label">estimated savings</span>
+          </div>
+        </div>
+
+        <div class="ac-card" data-verdict="over-provisioned">
+          <div class="ac-card__header">
+            <span class="ac-card__model-tag">Used Sonnet</span>
+            <span class="ac-card__meta">Yesterday, 4:52 PM</span>
+          </div>
+          <span class="ac-badge"><span class="ac-badge__dot"></span>Haiku would have handled this</span>
+          <div>
+            <p class="ac-card__prompt-label">First prompt</p>
+            <p class="ac-card__prompt-text">&ldquo;List the files in this folder and tell me which ones were changed this week.&rdquo;</p>
+          </div>
+          <p class="ac-card__reason">A lookup-and-summarize task with no design or debugging judgment involved — well inside Haiku's range.</p>
+          <div class="ac-card__savings">
+            <span class="ac-card__savings-value">&asymp;1% of your weekly limit</span>
+            <span class="ac-card__savings-label">estimated savings</span>
+          </div>
+        </div>
+
+        <div class="ac-card" data-verdict="justified">
+          <div class="ac-card__header">
+            <span class="ac-card__model-tag">Used Opus</span>
+            <span class="ac-card__meta">Today, 11:30 AM</span>
+          </div>
+          <span class="ac-badge"><span class="ac-badge__dot"></span>Opus justified</span>
+          <div>
+            <p class="ac-card__prompt-label">First prompt</p>
+            <p class="ac-card__prompt-text">&ldquo;Trace why the collector drops Codex events after a token refresh and propose a fix across the daemon and the schema.&rdquo;</p>
+          </div>
+          <p class="ac-card__reason">Multi-file root-cause debugging with cross-cutting schema changes — the kind of open-ended reasoning Opus is worth paying for.</p>
+          <div class="ac-card__savings">
+            <span class="ac-card__savings-value">&asymp;0% of your weekly limit</span>
+            <span class="ac-card__savings-label">already right-sized</span>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </section>
+</div>
+</body>
+</html>

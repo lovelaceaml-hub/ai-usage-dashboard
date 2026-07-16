@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Usage Dashboard — Design System</title>
+<link rel="stylesheet" href="./tokens.css">
+<style>
+  /* Gallery chrome only — every color/space/type value comes from tokens.css.
+     This page is a directory, not a component: each card links to the
+     component's own preview.html (which renders standalone, no JS). The
+     theme toggle stamps data-theme on <html>, the exact mechanism tokens.css
+     documents for the viewer's manual toggle; "Auto" clears the stamp and
+     lets prefers-color-scheme decide. Cards are grouped by the @dsCard
+     group marker on the first line of each preview.html. */
+  .gallery-page { max-width: 1100px; margin: 0 auto; padding: var(--space-7) var(--space-6) var(--space-9); }
+  .gallery-header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); margin-bottom: var(--space-7); }
+  .gallery-title { font-size: var(--text-xl-size); line-height: var(--text-xl-lh); font-weight: var(--weight-semibold); margin: 0; }
+  .gallery-subtitle { color: var(--text-secondary); font-size: var(--text-sm-size); margin: var(--space-1) 0 0; max-width: 640px; }
+  .theme-toggle { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-full); background: var(--surface); padding: 2px; flex: none; }
+  .theme-toggle button { appearance: none; border: none; background: transparent; font-family: inherit; font-size: var(--text-xs-size); font-weight: var(--weight-medium); color: var(--text-secondary); padding: var(--space-1) var(--space-3); border-radius: var(--radius-full); cursor: pointer; }
+  .theme-toggle button:hover { color: var(--text-primary); }
+  .theme-toggle button[aria-pressed="true"] { background: var(--accent-soft); color: var(--text-primary); font-weight: var(--weight-semibold); }
+  .theme-toggle button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+  .ds-group { margin-bottom: var(--space-8); }
+  .ds-group-title { font-size: var(--text-lg-size); line-height: var(--text-lg-lh); font-weight: var(--weight-semibold); margin: 0 0 var(--space-1); }
+  .ds-group-desc { font-size: var(--text-sm-size); color: var(--text-secondary); margin: 0 0 var(--space-4); max-width: 640px; }
+  .card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--space-4); }
+  .ds-card { display: block; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-5); box-shadow: var(--shadow-sm); text-decoration: none; color: inherit; transition: border-color var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard); }
+  .ds-card:hover { border-color: var(--border-strong); box-shadow: var(--shadow-md); }
+  .ds-card:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+  .ds-card__name { font-size: var(--text-md-size); line-height: var(--text-md-lh); font-weight: var(--weight-semibold); color: var(--text-primary); margin: 0 0 var(--space-1); }
+  .ds-card__desc { font-size: var(--text-sm-size); line-height: var(--text-sm-lh); color: var(--text-secondary); margin: 0 0 var(--space-3); }
+  .ds-card__meta { font-size: var(--text-2xs-size); text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); font-weight: var(--weight-semibold); }
+  .gallery-footnote { font-size: var(--text-xs-size); color: var(--text-muted); border-top: 1px solid var(--border); padding-top: var(--space-4); }
+</style>
+</head>
+<body>
+<div class="gallery-page">
+  <div class="gallery-header">
+    <div>
+      <h1 class="gallery-title">AI Usage Dashboard — Design System</h1>
+      <p class="gallery-subtitle">Every component in the system, grouped by area. Each card opens that component's standalone preview, which shows light and dark side by side. All colors, spacing, and type come from <code>tokens.css</code>.</p>
+    </div>
+    <div class="theme-toggle" role="group" aria-label="Gallery theme">
+      <button type="button" data-set-theme="" aria-pressed="true">Auto</button>
+      <button type="button" data-set-theme="light" aria-pressed="false">Light</button>
+      <button type="button" data-set-theme="dark" aria-pressed="false">Dark</button>
+    </div>
+  </div>
+
+  <section class="ds-group">
+    <h2 class="ds-group-title">Foundations</h2>
+    <p class="ds-group-desc">The raw material: color tokens, type scale, spacing, radii, and shadows — a living reference for what every token resolves to.</p>
+    <div class="card-grid">
+      <a class="ds-card" href="./components/foundations/preview.html">
+        <h3 class="ds-card__name">Foundations</h3>
+        <p class="ds-card__desc">Color swatches, the type scale, the 4px spacing scale, radii, and shadow levels, in both themes.</p>
+        <span class="ds-card__meta">Foundations</span>
+      </a>
+    </div>
+  </section>
+
+  <section class="ds-group">
+    <h2 class="ds-group-title">Gauges &amp; Windows</h2>
+    <p class="ds-group-desc">The hero elements: how full each limit window is, and the cards that frame them per provider.</p>
+    <div class="card-grid">
+      <a class="ds-card" href="./components/limit-gauge/preview.html">
+        <h3 class="ds-card__name">Limit gauge</h3>
+        <p class="ds-card__desc">Full-width capacity bar and compact ring, with ok / warning / critical / stale states carried by number and color.</p>
+        <span class="ds-card__meta">Gauges &amp; Windows</span>
+      </a>
+      <a class="ds-card" href="./components/window-card/preview.html">
+        <h3 class="ds-card__name">Window card</h3>
+        <p class="ds-card__desc">Frames one limit gauge per window with a provider accent edge, plus error and no-data states in plain English.</p>
+        <span class="ds-card__meta">Gauges &amp; Windows</span>
+      </a>
+    </div>
+  </section>
+
+  <section class="ds-group">
+    <h2 class="ds-group-title">Breakdowns</h2>
+    <p class="ds-group-desc">Where the tokens went: per-model comparisons and the session list.</p>
+    <div class="card-grid">
+      <a class="ds-card" href="./components/model-bar/preview.html">
+        <h3 class="ds-card__name">Model bar</h3>
+        <p class="ds-card__desc">Horizontal bars comparing token usage across models, plain and stacked (input / output / cache-write) variants.</p>
+        <span class="ds-card__meta">Breakdowns</span>
+      </a>
+      <a class="ds-card" href="./components/session-row/preview.html">
+        <h3 class="ds-card__name">Session row</h3>
+        <p class="ds-card__desc">One row per session: project, time, models used, tokens, and the advisor's tier verdict tag.</p>
+        <span class="ds-card__meta">Breakdowns</span>
+      </a>
+    </div>
+  </section>
+
+  <section class="ds-group">
+    <h2 class="ds-group-title">Charts</h2>
+    <p class="ds-group-desc">History and patterns over time: the shared uPlot theme and the peak-hours heatmap.</p>
+    <div class="card-grid">
+      <a class="ds-card" href="./components/chart-theme/preview.html">
+        <h3 class="ds-card__name">Chart theme</h3>
+        <p class="ds-card__desc">Shared uPlot styling: container, grid and axis chrome, the fixed categorical series order, legend, and tooltip.</p>
+        <span class="ds-card__meta">Charts</span>
+      </a>
+      <a class="ds-card" href="./components/peak-hours-heatmap/preview.html">
+        <h3 class="ds-card__name">Peak hours heatmap</h3>
+        <p class="ds-card__desc">7&times;24 day-by-hour grid where cell intensity encodes weighted tokens used, with a top-time-frames summary.</p>
+        <span class="ds-card__meta">Charts</span>
+      </a>
+    </div>
+  </section>
+
+  <section class="ds-group">
+    <h2 class="ds-group-title">Advisor</h2>
+    <p class="ds-group-desc">The model advisor's output: was the model used the right size for the job?</p>
+    <div class="card-grid">
+      <a class="ds-card" href="./components/advisor-card/preview.html">
+        <h3 class="ds-card__name">Advisor card</h3>
+        <p class="ds-card__desc">One session's verdict: first prompt, an over-provisioned or justified badge, the reasoning, and estimated savings.</p>
+        <span class="ds-card__meta">Advisor</span>
+      </a>
+    </div>
+  </section>
+
+  <section class="ds-group">
+    <h2 class="ds-group-title">Alerts &amp; Notifications</h2>
+    <p class="ds-group-desc">Threshold warnings and notices, level always spelled out in words.</p>
+    <div class="card-grid">
+      <a class="ds-card" href="./components/alert-banner/preview.html">
+        <h3 class="ds-card__name">Alert banner</h3>
+        <p class="ds-card__desc">Warning (80%), critical (95%), and informational banners with provider chip, message, timestamp, and dismiss affordance.</p>
+        <span class="ds-card__meta">Alerts &amp; Notifications</span>
+      </a>
+    </div>
+  </section>
+
+  <section class="ds-group">
+    <h2 class="ds-group-title">Navigation &amp; Chrome</h2>
+    <p class="ds-group-desc">How you move around the dashboard and identify providers at a glance.</p>
+    <div class="card-grid">
+      <a class="ds-card" href="./components/tabs/preview.html">
+        <h3 class="ds-card__name">Tabs</h3>
+        <p class="ds-card__desc">Top-level navigation (Overview / Claude / Codex / History / Advisor) with hover, active, and focus-visible states.</p>
+        <span class="ds-card__meta">Navigation &amp; Chrome</span>
+      </a>
+      <a class="ds-card" href="./components/provider-chip/preview.html">
+        <h3 class="ds-card__name">Provider chip</h3>
+        <p class="ds-card__desc">Small identity marker for Claude / Codex with plan badge, freshness dot, and a compact size for table rows.</p>
+        <span class="ds-card__meta">Navigation &amp; Chrome</span>
+      </a>
+    </div>
+  </section>
+
+  <p class="gallery-footnote">Components are pure CSS (component.css + preview.html per component, no JavaScript). The theme toggle above stamps <code>data-theme</code> on this page only; individual previews always show light and dark side by side.</p>
+</div>
+
+<script>
+  // Gallery-only theme toggle. Stamps data-theme on <html> — the manual
+  // override mechanism tokens.css documents; "Auto" removes the stamp so
+  // prefers-color-scheme decides. Components themselves contain no JS.
+  document.querySelectorAll(".theme-toggle button").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var theme = btn.getAttribute("data-set-theme");
+      if (theme) {
+        document.documentElement.setAttribute("data-theme", theme);
+      } else {
+        document.documentElement.removeAttribute("data-theme");
+      }
+      document.querySelectorAll(".theme-toggle button").forEach(function (b) {
+        b.setAttribute("aria-pressed", String(b === btn));
+      });
+    });
+  });
+</script>
+</body>
+</html>

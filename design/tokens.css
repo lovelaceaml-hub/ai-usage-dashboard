@@ -376,6 +376,18 @@
   --tier-2-text: #cde2fb;
   --tier-3-bg: #0d366b;
   --tier-3-text: #ffffff;
+
+  /* chart-local chrome aliases re-declared here so they re-resolve INSIDE a
+     [data-theme] container. A var()-containing custom property computes on
+     the element that declares it — the :root declarations resolve against
+     :root's (light) base tokens, so without these lines a dark demo panel
+     would keep a light chart surface. */
+  --chart-surface: var(--surface);
+  --chart-grid: var(--grid);
+  --chart-axis: var(--axis);
+  --chart-label: var(--text-muted);
+  --chart-tooltip-bg: var(--surface-raised);
+  --chart-tooltip-border: var(--border-strong);
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.30);
   --shadow-md: 0 2px 10px rgba(0, 0, 0, 0.36);
   --shadow-lg: 0 10px 28px rgba(0, 0, 0, 0.46);
@@ -465,6 +477,16 @@
   --tier-2-text: #0d366b;
   --tier-3-bg: #184f95;
   --tier-3-text: #ffffff;
+
+  /* chart-local chrome aliases — re-declared for the same re-resolution
+     reason as in the dark block above (a light panel nested under a dark
+     ancestor must reset these too). */
+  --chart-surface: var(--surface);
+  --chart-grid: var(--grid);
+  --chart-axis: var(--axis);
+  --chart-label: var(--text-muted);
+  --chart-tooltip-bg: var(--surface-raised);
+  --chart-tooltip-border: var(--border-strong);
   --shadow-sm: 0 1px 2px rgba(11, 11, 11, 0.06);
   --shadow-md: 0 2px 8px rgba(11, 11, 11, 0.08);
   --shadow-lg: 0 8px 24px rgba(11, 11, 11, 0.12);
@@ -475,6 +497,14 @@
 ========================================================================== */
 * {
   box-sizing: border-box;
+}
+
+/* An explicitly themed subtree must re-resolve its inherited ink: `color`
+   set on body computes once against body's own tokens, so a dark demo
+   panel on a light page would otherwise inherit light-theme text. */
+[data-theme="light"],
+[data-theme="dark"] {
+  color: var(--text-primary);
 }
 
 body {

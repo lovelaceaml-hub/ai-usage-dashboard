@@ -1,0 +1,143 @@
+/* Advisor card — one session's model-advisor verdict: the first prompt
+   (what the session was actually about), a plain-English badge saying
+   whether the model chosen was overkill or earned its keep, the reasoning
+   behind that call, and the weekly-limit savings on offer.
+
+   Verdict is a judgment call about efficiency, not a status *state*, but it
+   maps cleanly onto the reserved status pair: over-provisioned reads as
+   "warning" (wasteful, worth fixing), justified reads as "ok" (appropriate
+   use). Never color alone — the badge always carries the verdict in words. */
+
+.ac-card {
+  --ac-accent: var(--status-ok);
+  --ac-accent-bg: var(--status-ok-bg);
+  --ac-accent-text: var(--status-ok-text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--ac-accent);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5) var(--space-5) var(--space-5) calc(var(--space-5) - 2px);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  font-family: var(--font-sans);
+}
+
+.ac-card[data-verdict="over-provisioned"] {
+  --ac-accent: var(--status-warning);
+  --ac-accent-bg: var(--status-warning-bg);
+  --ac-accent-text: var(--status-warning-text);
+}
+
+.ac-card[data-verdict="justified"] {
+  --ac-accent: var(--status-ok);
+  --ac-accent-bg: var(--status-ok-bg);
+  --ac-accent-text: var(--status-ok-text);
+}
+
+.ac-card__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.ac-card__model-tag {
+  font-size: var(--text-2xs-size);
+  font-weight: var(--weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-secondary);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 2px 7px;
+}
+
+.ac-card__meta {
+  font-size: var(--text-xs-size);
+  color: var(--text-muted);
+}
+
+/* ---- verdict badge -------------------------------------------------- */
+.ac-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 4px var(--space-3);
+  border-radius: var(--radius-full);
+  background: var(--ac-accent-bg);
+  color: var(--ac-accent-text);
+  font-size: var(--text-sm-size);
+  font-weight: var(--weight-semibold);
+  border: 1px solid var(--border);
+}
+
+.ac-badge__dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background: var(--ac-accent);
+}
+
+/* ---- first prompt ----------------------------------------------------
+   Quoted, truncated to two lines. Text stays in primary/secondary ink —
+   never the accent color — so the accent stays reserved for the verdict. */
+.ac-card__prompt-label {
+  font-size: var(--text-2xs-size);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  font-weight: var(--weight-semibold);
+  margin: 0 0 var(--space-1);
+}
+
+.ac-card__prompt-text {
+  font-size: var(--text-base-size);
+  line-height: var(--text-base-lh);
+  color: var(--text-primary);
+  margin: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* ---- reason ----------------------------------------------------------- */
+.ac-card__reason {
+  font-size: var(--text-sm-size);
+  line-height: var(--text-sm-lh);
+  color: var(--text-secondary);
+  margin: 0;
+}
+
+/* ---- savings row -------------------------------------------------------
+   A compact stat row, same footer pattern as window-card. */
+.ac-card__savings {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.ac-card__savings-value {
+  font-size: var(--text-md-size);
+  line-height: var(--text-md-lh);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: var(--figures-tabular);
+  color: var(--text-primary);
+}
+
+.ac-card__savings-label {
+  font-size: var(--text-xs-size);
+  color: var(--text-muted);
+}
+
+.ac-card[data-verdict="justified"] .ac-card__savings-value {
+  color: var(--text-secondary);
+}

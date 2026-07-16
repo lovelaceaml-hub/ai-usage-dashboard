@@ -1,0 +1,230 @@
+/* Chart theme — shared styling for every uPlot chart on the dashboard
+   (token history, per-model trends). Global chart chrome (surface, grid,
+   axis, tooltip colors) already lives in tokens.css as --chart-*; this file
+   supplies the CLASSES that consume those tokens, both for:
+
+     1. the hand-authored preview pieces below (container, legend, tooltip,
+        axis labels — plain HTML/SVG, no chart library involved), and
+     2. a `.ct-uplot` wrapper meant to scope uPlot's own generated class
+        names (u-title, u-legend, u-series, u-marker, u-value, u-label,
+        u-inline) once a real chart is mounted, so uPlot's default inline
+        styles get overridden without touching uPlot's source.
+
+   Series color: ONE fixed categorical order (--chart-series-1..8), assigned
+   by identity and never re-cycled — a filtered-down set of series keeps its
+   original colors, it does not repaint. Sequential magnitude (single-series
+   heat/intensity) lives in peak-hours-heatmap, not here. */
+
+.ct-container {
+  --ct-stroke-width: 2px;
+  --ct-point-size: 8px;
+  background: var(--chart-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5);
+  font-family: var(--font-sans);
+}
+
+.ct-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.ct-title {
+  font-size: var(--text-md-size);
+  line-height: var(--text-md-lh);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.ct-subtitle {
+  font-size: var(--text-xs-size);
+  color: var(--text-muted);
+}
+
+/* ---- plot area ---------------------------------------------------------
+   Grid lines are hairlines in --chart-grid; the baseline/axis rule is the
+   slightly stronger --chart-axis. Both recessive relative to the marks. */
+.ct-plot {
+  width: 100%;
+  display: block;
+}
+
+.ct-grid-line {
+  stroke: var(--chart-grid);
+  stroke-width: 1;
+}
+
+.ct-axis-line {
+  stroke: var(--chart-axis);
+  stroke-width: 1;
+}
+
+.ct-axis-label {
+  fill: var(--chart-label);
+  font-family: var(--font-sans);
+  font-size: var(--text-2xs-size);
+  font-variant-numeric: var(--figures-tabular);
+}
+
+/* ---- series -------------------------------------------------------------
+   Fixed slot order. Never assign a series a hue outside this list, never
+   reuse a status color for a series. */
+.ct-series-1 { --ct-series-color: var(--chart-series-1); }
+.ct-series-2 { --ct-series-color: var(--chart-series-2); }
+.ct-series-3 { --ct-series-color: var(--chart-series-3); }
+.ct-series-4 { --ct-series-color: var(--chart-series-4); }
+.ct-series-5 { --ct-series-color: var(--chart-series-5); }
+.ct-series-6 { --ct-series-color: var(--chart-series-6); }
+.ct-series-7 { --ct-series-color: var(--chart-series-7); }
+.ct-series-8 { --ct-series-color: var(--chart-series-8); }
+.ct-series-other { --ct-series-color: var(--chart-series-other); }
+
+.ct-line {
+  fill: none;
+  stroke: var(--ct-series-color);
+  stroke-width: var(--ct-stroke-width);
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.ct-area {
+  fill: var(--ct-series-color);
+  opacity: 0.14;
+  stroke: none;
+}
+
+.ct-point {
+  fill: var(--chart-surface);
+  stroke: var(--ct-series-color);
+  stroke-width: var(--ct-stroke-width);
+}
+
+.ct-bar {
+  fill: var(--ct-series-color);
+}
+
+/* ---- legend ---------------------------------------------------------
+   Always present for 2+ series; identity is never color-alone, so the
+   label text sits right next to the swatch. */
+.ct-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.ct-legend__item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs-size);
+  color: var(--text-secondary);
+}
+
+.ct-legend__swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  flex: none;
+  background: var(--ct-series-color);
+}
+
+.ct-legend__item--muted {
+  color: var(--text-muted);
+}
+
+/* ---- tooltip -----------------------------------------------------------
+   Positioned by the caller (uPlot handles this at runtime); this file only
+   supplies the visual surface. */
+.ct-tooltip {
+  background: var(--chart-tooltip-bg);
+  border: 1px solid var(--chart-tooltip-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  padding: var(--space-2) var(--space-3);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs-size);
+  min-width: 140px;
+}
+
+.ct-tooltip__time {
+  color: var(--text-muted);
+  font-size: var(--text-2xs-size);
+  margin-bottom: var(--space-1);
+  font-variant-numeric: var(--figures-tabular);
+}
+
+.ct-tooltip__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 0;
+}
+
+.ct-tooltip__swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex: none;
+  background: var(--ct-series-color);
+}
+
+.ct-tooltip__label {
+  color: var(--text-secondary);
+  flex: 1;
+  white-space: nowrap;
+}
+
+.ct-tooltip__value {
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: var(--figures-tabular);
+  margin-left: var(--space-3);
+}
+
+/* ---------------------------------------------------------------------
+   uPlot integration hook — scope overrides for uPlot's generated DOM
+   under a wrapper class so a real chart picks up the same theme with no
+   inline-style overrides needed on the JS side.
+--------------------------------------------------------------------- */
+.ct-uplot .u-title {
+  font-size: var(--text-md-size);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.ct-uplot .u-legend {
+  font-family: var(--font-sans);
+  font-size: var(--text-xs-size);
+  color: var(--text-secondary);
+}
+
+.ct-uplot .u-legend .u-marker {
+  border-radius: 2px;
+}
+
+.ct-uplot .u-legend .u-value {
+  font-variant-numeric: var(--figures-tabular);
+  color: var(--text-primary);
+}
+
+.ct-uplot .u-tooltip {
+  background: var(--chart-tooltip-bg);
+  border: 1px solid var(--chart-tooltip-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs-size);
+}
+
+.ct-uplot .u-axis {
+  color: var(--chart-label);
+}

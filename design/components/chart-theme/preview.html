@@ -1,0 +1,146 @@
+<!-- @dsCard group="Charts" -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chart theme — AI Usage Dashboard Design</title>
+<link rel="stylesheet" href="../../tokens.css">
+<link rel="stylesheet" href="./component.css">
+<style>
+  .preview-page { max-width: 1100px; margin: 0 auto; padding: var(--space-7) var(--space-6) var(--space-9); }
+  .preview-header { margin-bottom: var(--space-7); }
+  .preview-title { font-size: var(--text-xl-size); line-height: var(--text-xl-lh); font-weight: var(--weight-semibold); margin: 0; }
+  .preview-subtitle { color: var(--text-secondary); font-size: var(--text-sm-size); margin: var(--space-1) 0 0; max-width: 680px; }
+  .theme-panel { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-6); margin-bottom: var(--space-6); }
+  .theme-panel-label { font-size: var(--text-xs-size); text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); font-weight: var(--weight-semibold); margin: 0 0 var(--space-5); }
+  .ds-section { margin-bottom: var(--space-7); }
+  .ds-section-title { font-size: var(--text-lg-size); line-height: var(--text-lg-lh); font-weight: var(--weight-semibold); margin: 0 0 var(--space-1); }
+  .ds-section-desc { font-size: var(--text-sm-size); color: var(--text-secondary); margin: 0 0 var(--space-4); }
+  .chart-demo { max-width: 680px; }
+  .tooltip-demo { position: relative; }
+  .tooltip-demo .ct-tooltip { position: absolute; top: 30px; left: 430px; pointer-events: none; }
+</style>
+</head>
+<body>
+<div class="preview-page">
+  <div class="preview-header">
+    <h1 class="preview-title">Chart theme</h1>
+    <p class="preview-subtitle">Shared uPlot styling: container, grid/axis chrome, the fixed categorical series order, legend, and tooltip. This preview is a hand-drawn static mock (no chart library) demonstrating the same classes and tokens a mounted uPlot chart would use via the <code>.ct-uplot</code> wrapper.</p>
+  </div>
+
+  <!-- ============================= LIGHT ============================= -->
+  <section class="theme-panel" data-theme="light">
+    <p class="theme-panel-label">Light</p>
+    <div class="ds-section">
+      <h2 class="ds-section-title">Weekly tokens by model</h2>
+      <p class="ds-section-desc">Three fixed series (slots 1–3), a recessive grid, and a tooltip anchored to one point.</p>
+      <div class="ct-container chart-demo tooltip-demo">
+        <div class="ct-header">
+          <h3 class="ct-title">Weekly tokens by model</h3>
+          <span class="ct-subtitle">Last 7 days</span>
+        </div>
+        <svg class="ct-plot" viewBox="0 0 640 200" xmlns="http://www.w3.org/2000/svg">
+          <line class="ct-grid-line" x1="40" x2="600" y1="20" y2="20"/>
+          <line class="ct-grid-line" x1="40" x2="600" y1="57.5" y2="57.5"/>
+          <line class="ct-grid-line" x1="40" x2="600" y1="95" y2="95"/>
+          <line class="ct-grid-line" x1="40" x2="600" y1="132.5" y2="132.5"/>
+          <line class="ct-axis-line" x1="40" x2="600" y1="170" y2="170"/>
+
+          <text class="ct-axis-label" x="32" y="24" text-anchor="end">100K</text>
+          <text class="ct-axis-label" x="32" y="61.5" text-anchor="end">75K</text>
+          <text class="ct-axis-label" x="32" y="99" text-anchor="end">50K</text>
+          <text class="ct-axis-label" x="32" y="136.5" text-anchor="end">25K</text>
+          <text class="ct-axis-label" x="32" y="174" text-anchor="end">0</text>
+
+          <text class="ct-axis-label" x="40" y="190" text-anchor="middle">Mon</text>
+          <text class="ct-axis-label" x="130" y="190" text-anchor="middle">Tue</text>
+          <text class="ct-axis-label" x="220" y="190" text-anchor="middle">Wed</text>
+          <text class="ct-axis-label" x="310" y="190" text-anchor="middle">Thu</text>
+          <text class="ct-axis-label" x="400" y="190" text-anchor="middle">Fri</text>
+          <text class="ct-axis-label" x="490" y="190" text-anchor="middle">Sat</text>
+          <text class="ct-axis-label" x="580" y="190" text-anchor="middle">Sun</text>
+
+          <polygon class="ct-area ct-series-1" points="40,125 130,102.5 220,110 310,80 400,87.5 490,65 580,95 580,170 40,170"/>
+
+          <polyline class="ct-line ct-series-1" points="40,125 130,102.5 220,110 310,80 400,87.5 490,65 580,95"/>
+          <polyline class="ct-line ct-series-2" points="40,155 130,147.5 220,152 310,140 400,143 490,132.5 580,147.5"/>
+          <polyline class="ct-line ct-series-3" points="40,95 130,87.5 220,80 310,83 400,72.5 490,80 580,65"/>
+
+          <circle class="ct-point ct-series-1" cx="400" cy="87.5" r="4"/>
+          <circle class="ct-point ct-series-2" cx="400" cy="143" r="4"/>
+          <circle class="ct-point ct-series-3" cx="400" cy="72.5" r="4"/>
+        </svg>
+        <div class="ct-legend">
+          <span class="ct-legend__item ct-series-1"><span class="ct-legend__swatch"></span>Sonnet</span>
+          <span class="ct-legend__item ct-series-2"><span class="ct-legend__swatch"></span>Opus</span>
+          <span class="ct-legend__item ct-series-3"><span class="ct-legend__swatch"></span>Haiku</span>
+        </div>
+        <div class="ct-tooltip">
+          <div class="ct-tooltip__time">Fri, Jul 10</div>
+          <div class="ct-tooltip__row ct-series-1"><span class="ct-tooltip__swatch"></span><span class="ct-tooltip__label">Sonnet</span><span class="ct-tooltip__value">55.0K</span></div>
+          <div class="ct-tooltip__row ct-series-2"><span class="ct-tooltip__swatch"></span><span class="ct-tooltip__label">Opus</span><span class="ct-tooltip__value">18.0K</span></div>
+          <div class="ct-tooltip__row ct-series-3"><span class="ct-tooltip__swatch"></span><span class="ct-tooltip__label">Haiku</span><span class="ct-tooltip__value">65.0K</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================= DARK ============================= -->
+  <section class="theme-panel" data-theme="dark">
+    <p class="theme-panel-label">Dark</p>
+    <div class="ds-section">
+      <h2 class="ds-section-title">Weekly tokens by model</h2>
+      <div class="ct-container chart-demo tooltip-demo">
+        <div class="ct-header">
+          <h3 class="ct-title">Weekly tokens by model</h3>
+          <span class="ct-subtitle">Last 7 days</span>
+        </div>
+        <svg class="ct-plot" viewBox="0 0 640 200" xmlns="http://www.w3.org/2000/svg">
+          <line class="ct-grid-line" x1="40" x2="600" y1="20" y2="20"/>
+          <line class="ct-grid-line" x1="40" x2="600" y1="57.5" y2="57.5"/>
+          <line class="ct-grid-line" x1="40" x2="600" y1="95" y2="95"/>
+          <line class="ct-grid-line" x1="40" x2="600" y1="132.5" y2="132.5"/>
+          <line class="ct-axis-line" x1="40" x2="600" y1="170" y2="170"/>
+
+          <text class="ct-axis-label" x="32" y="24" text-anchor="end">100K</text>
+          <text class="ct-axis-label" x="32" y="61.5" text-anchor="end">75K</text>
+          <text class="ct-axis-label" x="32" y="99" text-anchor="end">50K</text>
+          <text class="ct-axis-label" x="32" y="136.5" text-anchor="end">25K</text>
+          <text class="ct-axis-label" x="32" y="174" text-anchor="end">0</text>
+
+          <text class="ct-axis-label" x="40" y="190" text-anchor="middle">Mon</text>
+          <text class="ct-axis-label" x="130" y="190" text-anchor="middle">Tue</text>
+          <text class="ct-axis-label" x="220" y="190" text-anchor="middle">Wed</text>
+          <text class="ct-axis-label" x="310" y="190" text-anchor="middle">Thu</text>
+          <text class="ct-axis-label" x="400" y="190" text-anchor="middle">Fri</text>
+          <text class="ct-axis-label" x="490" y="190" text-anchor="middle">Sat</text>
+          <text class="ct-axis-label" x="580" y="190" text-anchor="middle">Sun</text>
+
+          <polygon class="ct-area ct-series-1" points="40,125 130,102.5 220,110 310,80 400,87.5 490,65 580,95 580,170 40,170"/>
+
+          <polyline class="ct-line ct-series-1" points="40,125 130,102.5 220,110 310,80 400,87.5 490,65 580,95"/>
+          <polyline class="ct-line ct-series-2" points="40,155 130,147.5 220,152 310,140 400,143 490,132.5 580,147.5"/>
+          <polyline class="ct-line ct-series-3" points="40,95 130,87.5 220,80 310,83 400,72.5 490,80 580,65"/>
+
+          <circle class="ct-point ct-series-1" cx="400" cy="87.5" r="4"/>
+          <circle class="ct-point ct-series-2" cx="400" cy="143" r="4"/>
+          <circle class="ct-point ct-series-3" cx="400" cy="72.5" r="4"/>
+        </svg>
+        <div class="ct-legend">
+          <span class="ct-legend__item ct-series-1"><span class="ct-legend__swatch"></span>Sonnet</span>
+          <span class="ct-legend__item ct-series-2"><span class="ct-legend__swatch"></span>Opus</span>
+          <span class="ct-legend__item ct-series-3"><span class="ct-legend__swatch"></span>Haiku</span>
+        </div>
+        <div class="ct-tooltip">
+          <div class="ct-tooltip__time">Fri, Jul 10</div>
+          <div class="ct-tooltip__row ct-series-1"><span class="ct-tooltip__swatch"></span><span class="ct-tooltip__label">Sonnet</span><span class="ct-tooltip__value">55.0K</span></div>
+          <div class="ct-tooltip__row ct-series-2"><span class="ct-tooltip__swatch"></span><span class="ct-tooltip__label">Opus</span><span class="ct-tooltip__value">18.0K</span></div>
+          <div class="ct-tooltip__row ct-series-3"><span class="ct-tooltip__swatch"></span><span class="ct-tooltip__label">Haiku</span><span class="ct-tooltip__value">65.0K</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+</body>
+</html>
