@@ -25,8 +25,8 @@ put on this Mac, or (for Claude) to call Anthropic's own official usage endpoint
    - fires a Mac notification when usage crosses a warning threshold.
 2. **A menu bar app** (`menubar/`) — a tiny native Mac app (written in Swift, Apple's
    programming language) that lives in the top-right menu bar. It doesn't calculate
-   anything itself — it just reads `data/status.json` every 30 seconds and shows a short
-   summary like `C 42% · X 61% · A 23%`.
+   anything itself — it just reads `data/status.json` every 30 seconds and shows three
+   separate items (Claude, Codex, Antigravity), each with a small ring gauge.
 3. **A web dashboard** (`dashboard/`) — a full-page view with tabs for each provider,
    history charts, and advice, opened by clicking the menu bar icon (or by visiting
    `http://127.0.0.1:8990` directly). It's served by the same collector program.
@@ -157,14 +157,34 @@ tool, so Anthony can review and request visual tweaks there without touching cod
 ### `menubar/` — the Swift menu bar app
 
 A small native app (`menubar/Sources/AIUsageMenuBar/`: `main.swift`,
-`StatusModel.swift`, `MenuBuilder.swift`) built with Swift Package Manager. It re-reads
-`data/status.json` every 30 seconds and rebuilds the menu bar text and dropdown from
+`StatusModel.swift`, `MenuBuilder.swift`, `MenuRowViews.swift`) built with Swift Package
+Manager. It re-reads `data/status.json` every 30 seconds and rebuilds its display from
 whatever it finds — including showing "–%" for suspect windows and the plain-English
 `hint` text, matching the dashboard's honesty logic. If the file is missing, stale, or
-malformed, it degrades to showing "AI –" rather than guessing. As of 2026-07-17, the
-cycling title also appends a compact reset countdown per provider (e.g. `C 89% ↻2h48m`,
-reading the new `resetsCountdown` field), and the dropdown lists each window's reset on
-its own line.
+malformed, it degrades to showing "AI –" rather than guessing.
+
+**Menu-bar redesign (commit `8ea58e2`, 2026-07-17): one `NSStatusItem` per provider.**
+Instead of a single combined status item, `MenuBuilder.swift` now creates and manages
+three independent `NSStatusItem`s — one each for Claude, Codex, and Antigravity — so
+they can be reordered independently (macOS lets a user ⌘-drag separate status items;
+it can't reorder pieces of one combined item). Each item's button shows the provider's
+short label plus a ring-gauge `NSImage` drawn by a new `RingGauge` enum, which renders a
+clockwise-filling circular arc and colors it green (under 70%), amber (70–90%), or red
+(90%+) based on that provider's busiest window (Antigravity uses the Gemini bucket,
+matching the rest of the app).
+
+Click routing is handled per-button by inspecting `NSApp.currentEvent`: a left-click
+opens that provider's own app by bundle identifier (`com.anthropic.claudefordesktop` for
+Claude, `com.openai.codex` for Codex — the ChatGPT desktop app, which is where Codex
+lives — and `com.google.antigravity` for Antigravity), using
+`NSWorkspace.shared.open(...)`. A right-click (or Control-click) instead shows that
+provider's detail menu, built by `MenuRowViews.swift`'s `ProviderCardView` — the same
+colored usage bars + reset-countdown pills per window used in the previous session's
+card design — followed by the three shared actions: Open Dashboard (⌘D), Refresh now,
+and Quit AI Usage (⌘Q), which tears down all three status items together since they
+belong to one process. Since the compact combined title (e.g. `C 89% ↻2h48m`) no longer
+exists, each item's own short label plus its ring conveys the same "how full, how
+urgent" information at a glance.
 
 ### `data/` — everything the app collects, all local
 

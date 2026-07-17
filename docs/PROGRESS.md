@@ -1,4 +1,16 @@
-# Project status — updated 2026-07-17 (eighth session): Claude auto-refresh, Gemini-first Antigravity, prominent resets
+# Project status — updated 2026-07-17 (ninth session): menu-bar redesign with per-provider ring gauges
+
+## Ninth session (2026-07-17): Menu-bar redesign
+
+Menu-bar redesign — three ring-gauge items, click-to-open apps, right-click details. The
+single combined menu bar item (`C 96% ↻1h15m · X 15% ↻7d · A 7% ↻4h5m`) is gone,
+replaced by three separate items (Claude, Codex, Antigravity), each showing the
+provider's name plus a small ring gauge that fills clockwise and turns green (under
+70%) → amber (70–90%) → red (90%+). Left-click a name to open that provider's own app
+(Claude.app, the ChatGPT desktop app for Codex, Antigravity.app); right-click (or
+Control-click) for the detailed dropdown (usage bars + reset pills, then Open
+Dashboard/Refresh now/Quit). Items can be reordered with ⌘-drag. Commit `8ea58e2`. Tests
+remain 172/172 (Swift isn't covered by `npm test`).
 
 ## Eighth session (2026-07-17): Claude self-heals in real time, Antigravity leads with Gemini, resets are now prominent
 

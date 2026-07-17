@@ -1,4 +1,4 @@
-# Handoff — read this first (updated 2026-07-17, end of eighth session)
+# Handoff — read this first (updated 2026-07-17, end of ninth session)
 
 > **Fastest correct picture:** this file for the briefing → `docs/PROGRESS.md` for the
 > full session-by-session history and gotchas → `docs/DATA-SOURCES.md` for exactly where
@@ -11,9 +11,11 @@
 A Mac menu bar widget + local web dashboard showing Anthony's AI subscription usage for
 **three providers: Claude ("C"), Codex ("X"), and Antigravity ("A")** — limit percentages,
 reset times, per-model detail, history, alerts, and a model advisor. Collector daemon
-(Node, zero deps) → `data/status.json` + `data/usage.db` → Swift menu bar app + dashboard
-at http://127.0.0.1:8990 (six tabs: Overview, Claude, Codex, Antigravity, History,
-Advisor). **172 tests** (`npm test`). Private GitHub: `lovelaceaml-hub/ai-usage-dashboard`.
+(Node, zero deps) → `data/status.json` + `data/usage.db` → Swift menu bar app (three
+separate menu-bar items, one per provider, each with a ring gauge) + dashboard at
+http://127.0.0.1:8990 (six tabs: Overview, Claude, Codex, Antigravity, History,
+Advisor). **172 tests** (`npm test`, Swift not covered). Private GitHub:
+`lovelaceaml-hub/ai-usage-dashboard`.
 
 ## Current state (all live and verified on this Mac)
 
@@ -53,10 +55,33 @@ Advisor). **172 tests** (`npm test`). Private GitHub: `lovelaceaml-hub/ai-usage-
   `providers.claude.autoRefresh` `{enabled, intervalHours: 4, cooldownMin: 60}` (eighth
   session, kill-switch for Claude's real-time auto-refresh — see below);
   `providers.codex.scanHorizonHours` 48; `menubar.providerLabels.antigravity` "A".
-- **Swift app rebuilt + reinstalled** (suspect "–%" + hint line in the dropdown, plus
-  eighth session's countdown chips in the title and dropdown).
+- **Menu bar redesigned (ninth session, commit `8ea58e2`)**: no longer one combined
+  status item — now three separate `NSStatusItem`s (Claude, Codex, Antigravity), each
+  showing the provider name plus a ring gauge (green under 70%, amber 70–90%, red 90%+,
+  Antigravity ring uses the Gemini pool). Left-click opens that provider's own app
+  (Claude.app / ChatGPT desktop app for Codex / Antigravity.app, by bundle id);
+  right-click (or Control-click) opens the detail dropdown (usage bars + reset pills,
+  Open Dashboard/Refresh now/Quit). Items reorder via ⌘-drag. New
+  `menubar/Sources/AIUsageMenuBar/MenuRowViews.swift` holds `ProviderCardView` (the
+  right-click detail) and the `RingGauge` drawing code; `MenuBuilder.swift` now manages
+  the three status items and routes clicks via `NSApp.currentEvent`.
+- **Swift app rebuilt + reinstalled** (suspect "–%" + hint line in the dropdown, the
+  eighth session's countdown chips, and the ninth session's per-provider ring-gauge
+  redesign above).
 - **Docs complete**: USER-MANUAL, SETUP-GUIDE, CREATION-GUIDE, TROUBLESHOOTING,
   DATA-SOURCES, STATUS-CONTRACT all current as of 2026-07-17 for a non-technical reader.
+
+## Ninth session (2026-07-17): Menu-bar redesign — three ring-gauge items
+
+The menu bar no longer shows one combined text item. It now shows three separate items
+— Claude, Codex, Antigravity — each with the provider's name and a small ring gauge that
+fills clockwise and colors green/amber/red as that provider nears its limit (green under
+70%, amber 70–90%, red 90%+; Antigravity's ring tracks the Gemini pool). Left-click a
+name to open that provider's own app; right-click (or Control-click) for the detailed
+dropdown (bars + reset pills, Open Dashboard/Refresh now/Quit). ⌘-drag to reorder. See
+`docs/USER-MANUAL.md` for the full plain-English description and `docs/CREATION-GUIDE.md`
+for the Swift architecture (`MenuBuilder.swift` + new `MenuRowViews.swift`). Commit
+`8ea58e2`. Tests remain 172/172 (Swift isn't covered by `npm test`).
 
 ## Eighth session (2026-07-17): Claude self-heals in real time; Antigravity leads with Gemini
 

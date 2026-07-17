@@ -22,34 +22,36 @@ anywhere else.
 
 ## The menu bar at a glance
 
-Look at the top-right of your screen and you'll see something like:
+Instead of one combined item, you'll see **three separate items** at the top-right of
+your screen — one each for Claude, Codex, and Antigravity. Each one shows the provider's
+name next to a small circular **ring gauge** that fills clockwise as that service's
+busiest active limit gets used up. If a service has several limits running at once (say,
+a 5-hour limit and a weekly limit), the ring reflects whichever one is closest to being
+full — that's the one that matters most. For Antigravity, the ring specifically tracks
+the Gemini pool, matching the rest of the app.
 
-```
-C 42% · X 100% · A 41%
-```
+- **The ring's color tells you how urgent things are:** green means you're comfortably
+  under 70% used, amber means you're in the 70–90% range, and red means you're at 90% or
+  higher and close to running out.
+- Antigravity's ring uses the Gemini quota pool (not whichever pool happens to be
+  busiest), matching how the Antigravity tab and Overview card show it.
 
-- **C** = Claude, **X** = Codex, **A** = Antigravity.
-- The number next to each letter is how full your busiest active limit is for that
-  service right now, shown as a percentage. If you have several limits running at once
-  (say, a 5-hour limit and a weekly limit), the widget shows whichever one is closest to
-  being full — that's the one that matters most.
-- **The color changes when you're close to a limit.** Normally the text is plain
-  (matches your menu bar). When any limit reaches 80% or higher, the whole line turns
-  **orange** so it catches your eye without you having to read the numbers.
-- **A dash ("–") instead of a percentage** means the tool doesn't have a trustworthy
-  number to show right now — never a guess dressed up as real data. See "Understanding
-  the honesty marks" below for exactly when and why this happens.
+**Left-click a provider's name to jump straight to its app:**
 
-**The title now also shows when each limit resets**, right next to the percentage, as a
-compact countdown — for example `C 89% ↻2h48m` means Claude's busiest limit resets in 2
-hours and 48 minutes. Longer waits show as days (`↻4d 11h`) instead of an unwieldy hour
-count.
+- **Claude** opens the Claude desktop app.
+- **Codex** opens the ChatGPT desktop app — that's where Codex lives.
+- **Antigravity** opens the Antigravity app.
 
-**Click the menu bar item** to open a dropdown showing every limit window for every
-service (not just the busiest one), each on its own line with its own reset time spelled
-out, along with a plain-English note under each — like a hint telling you what to do if
-something looks off. There's also an **"Open Dashboard"** button that opens the full
-dashboard in your web browser, a **"Refresh now"** button, and a **"Quit"** button.
+**Right-click (or Control-click) a provider's name** to see the details instead: every
+limit window for that service, shown as colored usage bars with a reset-countdown pill
+under each (for example, "Resets in 2h 48m"), plus three buttons at the bottom —
+**Open Dashboard** (⌘D) opens the full dashboard in your browser, **Refresh now** forces
+an immediate check, and **Quit AI Usage** (⌘Q) closes the whole tool (all three menu bar
+items disappear together, since they're one app under the hood).
+
+**Want them in a different order?** Hold the ⌘ (Command) key and drag one of the three
+items left or right in your menu bar, just like rearranging any other menu bar icon on
+a Mac.
 
 ## The dashboard, tab by tab
 
