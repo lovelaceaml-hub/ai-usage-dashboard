@@ -8,7 +8,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { todayTotals, lastUtilizationChangeAt, eventCountSince } from './db.js';
+import { todayTotals, lastUtilizationChangeAt, eventCountSince, weeklyModelTotals } from './db.js';
 
 /**
  * @typedef {Object} LimitWindow
@@ -359,6 +359,108 @@ function buildMenubar(config, providerStates, generatedAt, suspectSets = {}) {
   };
 }
 
+/**
+ * Turns a raw model identifier (e.g. "claude-opus-4-8", "gpt-5.6-sol") into a
+ * short, human label ("Opus 4.8", "Sol") without a hardcoded model list — new
+ * model names keep working automatically. Ported verbatim from
+ * dashboard/lib.js's formatModelName so the menu bar shows the same names the
+ * dashboard does; do not let the two drift.
+ * @param {string} key
+ */
+function formatModelName(key) {
+  if (!key || key === 'unknown') return 'Unknown model';
+  let s = key;
+  if (s.startsWith('claude-')) s = s.slice('claude-'.length);
+  else if (s.startsWith('codex-')) s = s.slice('codex-'.length);
+  else s = s.replace(/^gpt-[\d.]+-/, '');
+  s = s.replace(/-\d{8,}$/, ''); // drop a trailing date-stamp suffix
+  s = s.replace(/-(\d+)-(\d+)$/, ' $1.$2'); // "opus-4-8" -> "opus 4.8"
+  s = s.replace(/-(\d+)$/, ' $1'); // "fable-5" -> "fable 5"
+  return s
+    .split(/[\s-_]+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ');
+}
+
+// The four Codex model slugs the menu-bar card always lists, in this
+// preferred order (before the usage-desc/zero-last sort is applied), plus
+// the "Other" bucket every other codex model (codex-auto-review, unknown,
+// future slugs, ...) gets folded into.
+const CODEX_NAMED_MODELS = ['gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.6-mini'];
+
+/**
+ * Finds this provider's weekly limit window (the one whose reset date anchors
+ * the "past week" period) and returns the local calendar day the window
+ * started — i.e. resetsAt minus 7 days. Falls back to a rolling 7-days-ago
+ * (from `now`) when no live weekly window with a resetsAt exists, e.g.
+ * Claude's statusline fallback source which reports windows with a null
+ * resetsAt.
+ * @param {string} providerName
+ * @param {ProviderState} state
+ * @param {Date} now
+ * @returns {string} local YYYY-MM-DD cutoff day
+ */
+function weeklyWindowCutoffDay(providerName, state, now) {
+  const weeklyKey = providerName === 'claude' ? 'seven_day' : providerName === 'codex' ? 'secondary' : null;
+  const w = (state.windows || []).find(
+    (win) => win && ((weeklyKey && win.key === weeklyKey) || win.label === 'Weekly')
+  );
+  if (w && w.resetsAt) {
+    const resetMs = new Date(w.resetsAt).getTime();
+    if (Number.isFinite(resetMs)) {
+      return localDateStr(new Date(resetMs - 7 * 86400000));
+    }
+  }
+  return localDateStr(new Date(now.getTime() - 7 * 86400000));
+}
+
+/**
+ * Builds providers.<name>.weeklyModels: each model's (input+output) token
+ * total over the past weekly-reset-aligned window, sorted by tokens
+ * descending. Codex always lists Sol/Terra/Luna/Mini (0 tokens if unused,
+ * with any zero-token named models sorted after the non-zero ones) plus an
+ * "Other" bucket for every other codex model slug, which is always last when
+ * present. Claude lists whatever models actually have rows. Antigravity (no
+ * daily_rollups rows) and any db error both yield [] — this must never block
+ * status.json, same defensive style as the todayTotals call above.
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} name
+ * @param {ProviderState} state
+ * @param {Date} now
+ * @returns {Array<{model:string, tokens:number}>}
+ */
+function computeWeeklyModels(db, name, state, now) {
+  try {
+    const cutoff = weeklyWindowCutoffDay(name, state, now);
+    const rows = weeklyModelTotals(db, name, cutoff);
+    if (!rows.length) return [];
+
+    if (name === 'codex') {
+      const byModel = new Map(rows.map((r) => [r.model, r.tokens]));
+      const named = CODEX_NAMED_MODELS.map((key) => ({
+        model: formatModelName(key),
+        tokens: byModel.get(key) || 0,
+      }));
+      named.sort((a, b) => b.tokens - a.tokens);
+      const otherTokens = rows
+        .filter((r) => !CODEX_NAMED_MODELS.includes(r.model))
+        .reduce((sum, r) => sum + r.tokens, 0);
+      const out = named;
+      if (otherTokens > 0) out.push({ model: 'Other', tokens: otherTokens });
+      return out;
+    }
+
+    return rows
+      .filter((r) => r.tokens > 0)
+      .map((r) => ({ model: formatModelName(r.model), tokens: r.tokens }))
+      .sort((a, b) => b.tokens - a.tokens);
+  } catch {
+    // defensive: weekly per-model breakdown is a nice-to-have, never block status.json
+    return [];
+  }
+}
+
 const EMPTY_TODAY = Object.freeze({
   input: 0,
   output: 0,
@@ -435,6 +537,7 @@ export function buildStatus({ config, providerStates, db, alerts }) {
       hint: providerHint(name, state, suspectSet),
       credits: meta.credits ?? null,
       today,
+      weeklyModels: db ? computeWeeklyModels(db, name, state, now) : [],
     };
   }
 

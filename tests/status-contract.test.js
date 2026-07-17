@@ -132,6 +132,9 @@ test('status-contract: full shape with every optional field populated', () => {
     assertType(p.today.cacheRead, 'number', `${name}.today.cacheRead`);
     assertType(p.today.cacheCreation, 'number', `${name}.today.cacheCreation`);
     assertType(p.today.byModel, 'object', `${name}.today.byModel`);
+    // buildStatus is called here without a db (see below), so this must be [].
+    assertType(p.weeklyModels, 'array', `${name}.weeklyModels`);
+    assert.deepStrictEqual(p.weeklyModels, [], `${name}.weeklyModels should be [] when db is absent`);
 
     // ---- per-window fields (Swift Window struct + dashboard reads) ----
     for (const w of p.windows) {

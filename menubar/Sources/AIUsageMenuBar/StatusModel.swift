@@ -31,6 +31,15 @@ struct Provider: Codable {
     var windows: [Window]?
     /// Plain-English action the user can take when the data source is degraded.
     var hint: String?
+    /// Per-model weekly token usage (input+output), sorted tokens descending,
+    /// "Other" last. Empty/nil when the provider has no per-model breakdown
+    /// (e.g. Antigravity) — callers must render no section in that case.
+    var weeklyModels: [WeeklyModel]?
+}
+
+struct WeeklyModel: Codable {
+    var model: String?
+    var tokens: Int?
 }
 
 struct Window: Codable {
@@ -132,5 +141,21 @@ enum StatusHelpers {
             wkFmt.dateFormat = "EEE"
             return "\(wkFmt.string(from: d)) \(timeStr)"
         }
+    }
+
+    /// Compact token count, mirroring dashboard/lib.js formatTokens:
+    /// >=1e6 -> "42.8M", >=1e3 -> "243k" (one decimal, trailing ".0" dropped),
+    /// else the rounded integer.
+    static func formatTokens(_ n: Int) -> String {
+        let value = Double(n)
+        let abs = value.magnitude
+        func trimmed(_ v: Double) -> String {
+            var s = String(format: "%.1f", v)
+            if s.hasSuffix(".0") { s = String(s.dropLast(2)) }
+            return s
+        }
+        if abs >= 1_000_000 { return "\(trimmed(value / 1_000_000))M" }
+        if abs >= 1_000 { return "\(trimmed(value / 1_000))k" }
+        return String(Int(value.rounded()))
     }
 }

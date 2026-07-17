@@ -366,6 +366,31 @@ export function historyDaily(db, { days, provider } = { days: 30 }) {
 }
 
 /**
+ * Per-model token totals (input+output only, no cache) for one provider since
+ * a given local day (inclusive) — powers the weekly per-model breakdown in
+ * status.json's providers.<name>.weeklyModels. Mirrors the query style of
+ * historyDaily/todayTotals above. Never throws on a missing/malformed db;
+ * callers should still wrap in try/catch per the defensive style used
+ * elsewhere in this file.
+ * @param {DatabaseSync} db
+ * @param {string} provider
+ * @param {string} sinceDayYYYYMMDD Local calendar day, e.g. "2026-07-10".
+ * @returns {Array<{model:string, tokens:number}>}
+ */
+export function weeklyModelTotals(db, provider, sinceDayYYYYMMDD) {
+  const rows = db
+    .prepare(
+      `SELECT model, SUM(input) input, SUM(output) output
+         FROM daily_rollups WHERE provider = ? AND day >= ? GROUP BY model`
+    )
+    .all(provider, sinceDayYYYYMMDD);
+  return rows.map((r) => ({
+    model: r.model,
+    tokens: (Number(r.input) || 0) + (Number(r.output) || 0),
+  }));
+}
+
+/**
  * hourly_rollups rows for the last `days` local days (powers the peak-hours grid).
  * Returns raw rows {day, hour, provider, tokens, weighted}; the day-of-week ×
  * hour bucketing and top-frame ranking happen in http-server.js.

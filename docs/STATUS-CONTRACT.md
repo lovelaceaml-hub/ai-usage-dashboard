@@ -55,6 +55,7 @@ dashboard JS that reads the field, and `tests/status-contract.test.js`.
 | `extraUsage` | object\|null | Provider-specific extra usage info, passthrough. |
 | `credits` | object\|null | Antigravity-only monthly credit pools (`prompt`/`flow`, each `{available, monthly}`). |
 | `today` | object | `{input, output, cacheRead, cacheCreation, byModel}` — local token totals for today, summed from the collector's own event database. Not an official quota number. |
+| `weeklyModels` | array of `{model, tokens}` | Each model's token usage (`input+output`, cache excluded) over the past week, aligned to the provider's weekly reset (falls back to a rolling 7 days if no weekly reset is known). Sorted by `tokens` descending, except an `"Other"` item is always last. `[]` when the provider has no per-model token data (Antigravity — no `daily_rollups` rows) or when the collector's db isn't available. Codex always lists `Sol`/`Terra`/`Luna`/`Mini` (0 tokens if unused) plus an optional `"Other"` bucket for every other Codex model slug (e.g. `codex-auto-review`), included only when its tokens are > 0. Claude lists whichever models have rows, using the same friendly-name formatting as the dashboard (`formatModelName`). |
 
 ## Per-window fields (`providers.<name>.windows[]`)
 

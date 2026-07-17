@@ -14,6 +14,10 @@ enum MenuTheme {
     static let padBottom: CGFloat = 10
     static let labelColumnWidth: CGFloat = 96
     static let pctColumnWidth: CGFloat = 40
+    static let weeklySectionHeaderHeight: CGFloat = 20
+    static let weeklyModelRowHeight: CGFloat = 20
+    static let weeklyModelLabelWidth: CGFloat = 96
+    static let weeklyModelTokenColumnWidth: CGFloat = 52
 
     /// Brand accent per provider — matches the dashboard's tab dots.
     static func brandColor(_ name: String) -> NSColor {
@@ -158,8 +162,13 @@ final class ProviderCardView: NSView {
         let hasHint = !hint.isEmpty
         let rowCount = windows.isEmpty ? 1 : windows.count
         let hintHeight: CGFloat = hasHint ? 32 : 0
+        let weeklyModels = p.weeklyModels ?? []
+        let hasWeekly = !weeklyModels.isEmpty
+        let weeklyHeight: CGFloat = hasWeekly
+            ? MenuTheme.weeklySectionHeaderHeight + CGFloat(weeklyModels.count) * MenuTheme.weeklyModelRowHeight
+            : 0
         let height = MenuTheme.padTop + MenuTheme.headerHeight
-            + CGFloat(rowCount) * MenuTheme.rowHeight + hintHeight + MenuTheme.padBottom
+            + CGFloat(rowCount) * MenuTheme.rowHeight + hintHeight + weeklyHeight + MenuTheme.padBottom
         super.init(frame: NSRect(x: 0, y: 0, width: MenuTheme.width, height: height))
 
         buildHeader(name: name, provider: p)
@@ -177,7 +186,14 @@ final class ProviderCardView: NSView {
             }
         }
 
-        if hasHint { buildHint(hint, atY: y) }
+        if hasHint {
+            buildHint(hint, atY: y)
+            y += hintHeight
+        }
+
+        if hasWeekly {
+            buildWeeklyModels(name: name, models: weeklyModels, atY: y)
+        }
     }
 
     required init?(coder: NSCoder) { nil }
@@ -301,5 +317,49 @@ final class ProviderCardView: NSView {
         l.maximumNumberOfLines = 2
         l.frame = NSRect(x: MenuTheme.hPad, y: y + 2, width: MenuTheme.width - MenuTheme.hPad * 2, height: 30)
         addSubview(l)
+    }
+
+    /// "This week by model" section: a muted section header followed by one
+    /// row per model with a usage bar scaled to the max token count among the
+    /// listed models. Only called when `models` is non-empty.
+    private func buildWeeklyModels(name: String, models: [WeeklyModel], atY startY: CGFloat) {
+        var y = startY
+
+        let header = menuLabel("THIS WEEK BY MODEL", size: 11, color: .tertiaryLabelColor)
+        header.frame = NSRect(x: MenuTheme.hPad, y: y + (MenuTheme.weeklySectionHeaderHeight - 14) / 2,
+                              width: MenuTheme.width - MenuTheme.hPad * 2, height: 14)
+        addSubview(header)
+        y += MenuTheme.weeklySectionHeaderHeight
+
+        let maxTokens = models.compactMap { $0.tokens }.max() ?? 0
+        let barColor = MenuTheme.brandColor(name)
+        let rh = MenuTheme.weeklyModelRowHeight
+
+        for m in models {
+            let tokens = m.tokens ?? 0
+            let label = m.model ?? "Unknown"
+
+            let nameLabel = menuLabel(label, size: 12, color: .secondaryLabelColor)
+            nameLabel.frame = NSRect(x: MenuTheme.hPad, y: y + (rh - 16) / 2,
+                                     width: MenuTheme.weeklyModelLabelWidth, height: 16)
+            addSubview(nameLabel)
+
+            let tokenText = StatusHelpers.formatTokens(tokens)
+            let rightEdge = MenuTheme.width - MenuTheme.hPad
+            let tokenLabel = menuLabel(tokenText, size: 11, color: .secondaryLabelColor, mono: true, align: .right)
+            tokenLabel.frame = NSRect(x: rightEdge - MenuTheme.weeklyModelTokenColumnWidth, y: y + (rh - 16) / 2,
+                                      width: MenuTheme.weeklyModelTokenColumnWidth, height: 16)
+            addSubview(tokenLabel)
+
+            let barX = MenuTheme.hPad + MenuTheme.weeklyModelLabelWidth + 10
+            let barEnd = rightEdge - MenuTheme.weeklyModelTokenColumnWidth - 10
+            let barW = max(24, barEnd - barX)
+            let bar = BarView(frame: NSRect(x: barX, y: y, width: barW, height: rh))
+            bar.fraction = maxTokens > 0 ? CGFloat(tokens) / CGFloat(maxTokens) : 0
+            bar.fillColor = barColor
+            addSubview(bar)
+
+            y += rh
+        }
     }
 }
