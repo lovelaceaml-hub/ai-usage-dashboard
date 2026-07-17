@@ -1,4 +1,15 @@
-# Project status — updated 2026-07-17 (seventh session): "numbers still wrong" fixed
+# Project status — updated 2026-07-17 (seventh session): "numbers still wrong" fixed + full doc set
+
+## Seventh session, closing pass: documentation completed (commit bbff4b4)
+
+Per Anthony's request, agents audited every .md file against the current code and wrote
+the missing manuals. NEW: docs/USER-MANUAL.md, TROUBLESHOOTING.md, SETUP-GUIDE.md,
+CREATION-GUIDE.md (plain English, director-spot-checked). UPDATED: HANDOFF.md rewritten
+from scratch (was two sessions stale and self-contradictory — it is now the
+session-start briefing), PLAN.md header marked HISTORICAL/superseded, DATA-SOURCES
+freshness date, INTERFACE.md enrich guard key v1→v2, README honesty-features + credits
+mentions. Bonus fix from the audit: notify.js PROVIDER_NAMES gained antigravity (alerts
+would have shown the raw key). 144/144 tests. Next session: read docs/HANDOFF.md first.
 
 ## Seventh session (2026-07-16 night): three audited causes, all fixed (144/144 tests)
 
