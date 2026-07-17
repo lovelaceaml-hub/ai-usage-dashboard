@@ -26,6 +26,20 @@ subscription usage in one place:
   about *your* habits, and a config hook exists in the plan in case peak throttling ever
   returns.)
 
+## Quick links
+
+- **Website:** http://127.0.0.1:8990 — only works on this Mac, and only while the app is running. See the [Setup Guide](docs/SETUP-GUIDE.md).
+- **Status:** Local only
+- **Docs:**
+  - [User Manual](docs/USER-MANUAL.md) — guide to the menu bar widget and dashboard
+  - [Setup Guide](docs/SETUP-GUIDE.md) — getting this running on a Mac from scratch
+  - [Creation Guide](docs/CREATION-GUIDE.md) — how the app works under the hood
+  - [Troubleshooting](docs/TROUBLESHOOTING.md) — fixes for common problems, one line each
+  - [Handoff](docs/HANDOFF.md) — briefing for picking up the project
+  - [Data Sources](docs/DATA-SOURCES.md) — where every dashboard number comes from
+  - [Plan](docs/PLAN.md) — historical original build plan, now superseded
+  - [All documents →](docs/)
+
 ## How it fits together
 
 - `collector/` — a small always-running program (Node.js, zero dependencies) that gathers
