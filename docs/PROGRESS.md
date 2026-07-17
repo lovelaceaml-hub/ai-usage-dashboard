@@ -1,4 +1,44 @@
-# Project status — updated 2026-07-16 (sixth session): Antigravity provider LIVE
+# Project status — updated 2026-07-17 (seventh session): "numbers still wrong" fixed
+
+## Seventh session (2026-07-16 night): three audited causes, all fixed (144/144 tests)
+
+Anthony: "the numbers are still wrong." Three parallel audit agents traced each provider
+end-to-end. Verdicts + fixes (full data detail in DATA-SOURCES.md):
+
+1. **Codex flapped because of parallel sessions (our bug, fixed).** rate_limits is a
+   global account value but each session's rollout file has it only as-of that session's
+   last server call; picking one file by mtime let idle files' old values (56%) beat the
+   active file's real value (89%). codex.js now scans all files modified within
+   scanHorizonHours (48), picks the snapshot with the newest EMBEDDED line timestamp
+   (pickNewestSnapshot), skips files with no rate_limits yet (brand-new sessions used to
+   make the provider throw), caches per-file reads by mtime+size. Also: "Monthly" label
+   for 43200-min windows; new payload fields (limit_id/credits/…) tolerated. VERIFIED:
+   weekly stable at the true 100% (Anthony really did hit his weekly limit) across polls.
+2. **Claude was frozen upstream (desktop bug, now detected honestly).** five_hour sat at
+   exactly 75.0 for 28+ hours with fabricated resets_at = capturedAt+3600s (which had
+   neutralized the fifth session's expired-window fix). Now: isFabricatedReset() nulls the
+   fake reset; status-writer detectSuspectWindows() flags windows whose utilization hasn't
+   moved for frozenAfterHours (6) while local usage kept flowing → rendered "–%" +
+   excluded from menu bar/alerts; per-provider `hint` tells Anthony the healing action
+   (run `claude` in Terminal once → OAuth token refreshes → real numbers return);
+   statusline file now MERGES buckets with per-bucket capturedAt (a seven_day seen once
+   survives five_hour-only desktop payloads). VERIFIED live: five_hour suspect+"–%",
+   and a REAL weekly 42% window appeared immediately and took over the menu bar ("C 42%").
+3. **Antigravity bars were CORRECT** (remainingFraction=remaining confirmed 4 ways; the
+   429s came from the old daily-build process + a separate per-model quota surface). Added
+   the missing meter: monthly credit pools (meta.credits → status.json credits → "Monthly
+   credits" section on the tab; prompt credits 99% consumed, 500 of 50,000 left).
+   Deliberately NOT windows so the monthly pool can't pin menu bar "A" or fire permanent
+   alerts. Credits semantics still unverified for g1-pro tier — caution sentence stays in
+   the UI until a live decrement is observed (then delete the sentence in
+   provider-detail.js renderAntigravityCredits).
+
+status.json additions (all backward-compatible): per-provider `source`, `hint`,
+`credits`; per-window `suspect`. Swift app updated (suspect "–%" + hint line in dropdown)
+and reinstalled. New config keys: providers.claude.frozenAfterHours,
+providers.codex.scanHorizonHours. All subagents were told "do NOT commit" this time.
+
+# Prior status (sixth session): Antigravity provider LIVE
 
 ## Sixth session (2026-07-16 evening): Anti-Gravity added as the third provider
 

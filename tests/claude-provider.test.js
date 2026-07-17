@@ -3,7 +3,7 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseAssistantLine, getParseErrors } from '../collector/providers/claude.js';
+import { parseAssistantLine, getParseErrors, isFabricatedReset } from '../collector/providers/claude.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -190,4 +190,62 @@ test('claude.getParseErrors resets counter', (t) => {
 
   const count2 = getParseErrors();
   assert.strictEqual(count2, 0, 'counter reset after read');
+});
+
+test('claude.isFabricatedReset detects exactly capturedAt+3600s', (t) => {
+  const capturedAtIso = '2026-07-15T12:00:00Z';
+  const capturedAtMs = new Date(capturedAtIso).getTime();
+
+  // Exactly 3600 seconds later: fabricated
+  const resetsAtMs = capturedAtMs + 3_600_000;
+  const resetsAtIso = new Date(resetsAtMs).toISOString();
+  const fabricated = isFabricatedReset(resetsAtIso, capturedAtIso);
+  assert.strictEqual(fabricated, true, 'exactly +3600s is fabricated');
+
+  // 3600 seconds as epoch seconds
+  const fabricatedEpoch = isFabricatedReset(Math.floor(resetsAtMs / 1000), capturedAtIso);
+  assert.strictEqual(fabricatedEpoch, true, 'epoch seconds works too');
+});
+
+test('claude.isFabricatedReset allows epsilon tolerance (±90s)', (t) => {
+  const capturedAtIso = '2026-07-15T12:00:00Z';
+  const capturedAtMs = new Date(capturedAtIso).getTime();
+
+  // +3600s - 90s = 3510s gap: should still be fabricated (within epsilon)
+  const justInside = new Date(capturedAtMs + 3_510_000).toISOString();
+  assert.strictEqual(isFabricatedReset(justInside, capturedAtIso), true, '+3510s (within epsilon) is fabricated');
+
+  // +3600s + 90s = 3690s gap: should still be fabricated
+  const otherSide = new Date(capturedAtMs + 3_690_000).toISOString();
+  assert.strictEqual(isFabricatedReset(otherSide, capturedAtIso), true, '+3690s (within epsilon) is fabricated');
+
+  // +3600s + 91s = outside epsilon: NOT fabricated
+  const justOutside = new Date(capturedAtMs + 3_691_000).toISOString();
+  assert.strictEqual(isFabricatedReset(justOutside, capturedAtIso), false, '+3691s (outside epsilon) is NOT fabricated');
+
+  // +3600s - 91s = outside epsilon: NOT fabricated
+  const tooSmall = new Date(capturedAtMs + 3_509_000).toISOString();
+  assert.strictEqual(isFabricatedReset(tooSmall, capturedAtIso), false, '+3509s (outside epsilon) is NOT fabricated');
+});
+
+test('claude.isFabricatedReset returns false for real resets (far from 3600s)', (t) => {
+  const capturedAtIso = '2026-07-15T12:00:00Z';
+  const capturedAtMs = new Date(capturedAtIso).getTime();
+
+  // +7200s (2 hours): real reset
+  const realReset = new Date(capturedAtMs + 7_200_000).toISOString();
+  assert.strictEqual(isFabricatedReset(realReset, capturedAtIso), false, '+7200s is a real reset');
+
+  // +1800s (30 min): real reset
+  const halfHour = new Date(capturedAtMs + 1_800_000).toISOString();
+  assert.strictEqual(isFabricatedReset(halfHour, capturedAtIso), false, '+1800s is a real reset');
+});
+
+test('claude.isFabricatedReset handles missing/invalid inputs gracefully', (t) => {
+  assert.strictEqual(isFabricatedReset(null, '2026-07-15T12:00:00Z'), false, 'null resetsAt -> false');
+  assert.strictEqual(isFabricatedReset(undefined, '2026-07-15T12:00:00Z'), false, 'undefined resetsAt -> false');
+  assert.strictEqual(isFabricatedReset('garbage', '2026-07-15T12:00:00Z'), false, 'unparseable resetsAt -> false');
+  assert.strictEqual(isFabricatedReset(3600000, null), false, 'null capturedAt -> false');
+  assert.strictEqual(isFabricatedReset(3600000, 'garbage'), false, 'unparseable capturedAt -> false');
+  assert.strictEqual(isFabricatedReset(NaN, '2026-07-15T12:00:00Z'), false, 'NaN resetsAt -> false');
 });

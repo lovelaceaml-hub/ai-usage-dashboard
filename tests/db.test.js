@@ -3,7 +3,7 @@ import assert from 'node:assert';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import os from 'node:os';
-import { openDb, upsertEvents, recordSnapshots, getCursor, saveCursor, todayTotals } from '../collector/lib/db.js';
+import { openDb, upsertEvents, recordSnapshots, getCursor, saveCursor, todayTotals, lastUtilizationChangeAt, eventCountSince } from '../collector/lib/db.js';
 
 test('db.openDb creates and applies schema', (t) => {
   const tmpDir = mkdtempSync(join(os.tmpdir(), 'db-test-'));
@@ -207,6 +207,126 @@ test('db.todayTotals shape and aggregation', (t) => {
     assert.ok(totals.byModel['claude-haiku'], 'byModel has entry for model');
     assert.strictEqual(totals.byModel['claude-haiku'].input, 150, 'byModel.input correct');
     assert.strictEqual(totals.byModel['claude-haiku'].output, 300, 'byModel.output correct');
+
+    db.close();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('db.lastUtilizationChangeAt returns newest differing captured_at', (t) => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'db-test-'));
+  try {
+    const db = openDb(join(tmpDir, 'test.db'));
+
+    // Record snapshots with changing utilization
+    const time1 = '2026-07-15T10:00:00Z';
+    const time2 = '2026-07-15T11:00:00Z';
+    const time3 = '2026-07-15T12:00:00Z';
+
+    recordSnapshots(db, 'claude', [{ key: 'five_hour', utilization: 60.0, resetsAt: null }], time1);
+    recordSnapshots(db, 'claude', [{ key: 'five_hour', utilization: 65.0, resetsAt: null }], time2);
+    recordSnapshots(db, 'claude', [{ key: 'five_hour', utilization: 70.0, resetsAt: null }], time3);
+
+    const changeTime = lastUtilizationChangeAt(db, 'claude', 'five_hour');
+
+    // The newest row (70.0 at time3) differs from the previous (65.0), so the change
+    // is at time2 (the first differing row when walking backward)
+    assert.strictEqual(changeTime, time2, 'returns time of last change (65% at time2)');
+
+    db.close();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('db.lastUtilizationChangeAt returns earliest time when all identical (frozen)', (t) => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'db-test-'));
+  try {
+    const db = openDb(join(tmpDir, 'test.db'));
+
+    // Record identical utilization over time (frozen)
+    const time1 = '2026-07-15T10:00:00Z';
+    const time2 = '2026-07-15T11:00:00Z';
+    const time3 = '2026-07-15T12:00:00Z';
+
+    recordSnapshots(db, 'claude', [{ key: 'five_hour', utilization: 75.0, resetsAt: null }], time1);
+    recordSnapshots(db, 'claude', [{ key: 'five_hour', utilization: 75.0, resetsAt: null }], time2);
+    recordSnapshots(db, 'claude', [{ key: 'five_hour', utilization: 75.0, resetsAt: null }], time3);
+
+    const changeTime = lastUtilizationChangeAt(db, 'claude', 'five_hour');
+
+    // All rows identical; return earliest sighting
+    assert.strictEqual(changeTime, time1, 'returns earliest time when all identical');
+
+    db.close();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('db.lastUtilizationChangeAt returns null when no rows exist', (t) => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'db-test-'));
+  try {
+    const db = openDb(join(tmpDir, 'test.db'));
+
+    const changeTime = lastUtilizationChangeAt(db, 'claude', 'five_hour');
+
+    assert.strictEqual(changeTime, null, 'null for non-existent window');
+
+    db.close();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('db.eventCountSince counts usage_events ts >= sinceIso', (t) => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'db-test-'));
+  try {
+    const db = openDb(join(tmpDir, 'test.db'));
+
+    const baseTime = Date.now();
+    const ts1 = new Date(baseTime - 7200000).toISOString(); // 2 hours ago
+    const ts2 = new Date(baseTime - 3600000).toISOString(); // 1 hour ago
+    const ts3 = new Date(baseTime - 1800000).toISOString(); // 30 min ago
+
+    upsertEvents(db, [
+      {
+        requestId: 'req-1', provider: 'claude', sessionId: 'sess-1', project: 'test',
+        model: 'claude-haiku', ts: ts1,
+        input: 10, output: 20, cacheCreation: 0, cacheRead: 0,
+        cacheCreation1h: 0, cacheCreation5m: 0, webSearch: 0, webFetch: 0,
+        reasoningOutput: 0, isSubagent: 0
+      },
+      {
+        requestId: 'req-2', provider: 'claude', sessionId: 'sess-1', project: 'test',
+        model: 'claude-haiku', ts: ts2,
+        input: 30, output: 40, cacheCreation: 0, cacheRead: 0,
+        cacheCreation1h: 0, cacheCreation5m: 0, webSearch: 0, webFetch: 0,
+        reasoningOutput: 0, isSubagent: 0
+      },
+      {
+        requestId: 'req-3', provider: 'claude', sessionId: 'sess-1', project: 'test',
+        model: 'claude-haiku', ts: ts3,
+        input: 50, output: 60, cacheCreation: 0, cacheRead: 0,
+        cacheCreation1h: 0, cacheCreation5m: 0, webSearch: 0, webFetch: 0,
+        reasoningOutput: 0, isSubagent: 0
+      }
+    ]);
+
+    // Count events since ts2 (1 hour ago): should include ts2 and ts3
+    const count = eventCountSince(db, 'claude', ts2);
+    assert.strictEqual(count, 2, 'counts events at and after ts2');
+
+    // Count events since a time between ts2 and ts3: should include only ts3
+    const midTime = new Date(baseTime - 2400000).toISOString(); // 40 min ago
+    const count2 = eventCountSince(db, 'claude', midTime);
+    assert.strictEqual(count2, 1, 'counts only ts3 after midTime');
+
+    // Count since way in the future: should be 0
+    const futureTime = new Date(baseTime + 3600000).toISOString();
+    const count3 = eventCountSince(db, 'claude', futureTime);
+    assert.strictEqual(count3, 0, 'counts 0 events in the future');
 
     db.close();
   } finally {

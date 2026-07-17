@@ -13,6 +13,7 @@ import {
   decodeUserStatus,
   mapRpcUserStatus,
   bucketWindows,
+  extractCredits,
   _resetDiscoveryCache,
 } from '../collector/providers/antigravity.js';
 
@@ -436,3 +437,117 @@ test('antigravity: collectLimits with _resetDiscoveryCache clears cached state',
 // we would test collectLimits by providing a stub context with mocked
 // execFile and fs.stat. The current architecture (execFile is called directly)
 // makes unit-testing the live path difficult without fixtures.
+
+// ============================================================================
+// Tests: extractCredits (monthly credit pools)
+// ============================================================================
+
+test('antigravity: extractCredits on fixture with monthly fields', (t) => {
+  const credits = extractCredits(ANTIGRAVITY_FIXTURE);
+  assert.ok(credits, 'extracts credits');
+  assert.ok(credits.prompt, 'has prompt credits');
+  assert.strictEqual(credits.prompt.available, 500, 'prompt.available = 500');
+  assert.strictEqual(credits.prompt.monthly, 50000, 'prompt.monthly = 50000');
+  assert.ok(credits.flow, 'has flow credits');
+  assert.strictEqual(credits.flow.available, 100, 'flow.available = 100');
+  assert.strictEqual(credits.flow.monthly, 150000, 'flow.monthly = 150000');
+});
+
+test('antigravity: extractCredits handles string numbers (numeric coercion)', (t) => {
+  const json = {
+    userStatus: {
+      planStatus: {
+        planInfo: {
+          monthlyPromptCredits: '50000',  // string
+          monthlyFlowCredits: '150000'
+        },
+        availablePromptCredits: '500',    // string
+        availableFlowCredits: '100'
+      }
+    }
+  };
+  const credits = extractCredits(json);
+  assert.ok(credits, 'coerces numeric strings');
+  assert.strictEqual(credits.prompt.available, 500, 'prompt.available coerced');
+  assert.strictEqual(credits.prompt.monthly, 50000, 'prompt.monthly coerced');
+});
+
+test('antigravity: extractCredits treats absent available as 0 (proto3)', (t) => {
+  const json = {
+    userStatus: {
+      planStatus: {
+        planInfo: {
+          monthlyPromptCredits: 50000
+          // availablePromptCredits missing (proto3 zero-omission)
+        }
+        // availableFlowCredits missing
+      }
+    }
+  };
+  const credits = extractCredits(json);
+  assert.ok(credits, 'extracts with missing available');
+  assert.strictEqual(credits.prompt.available, 0, 'absent available = 0');
+  // flow is omitted entirely when monthlyFlowCredits is absent
+  assert.strictEqual('flow' in credits, false, 'flow omitted when no monthly');
+});
+
+test('antigravity: extractCredits returns null when planStatus missing', (t) => {
+  const json = { userStatus: {} };
+  const credits = extractCredits(json);
+  assert.strictEqual(credits, null, 'null when no planStatus');
+});
+
+test('antigravity: extractCredits omits pools when monthly missing', (t) => {
+  const json = {
+    userStatus: {
+      planStatus: {
+        planInfo: {
+          // monthlyPromptCredits missing
+          monthlyFlowCredits: 100000
+        },
+        availablePromptCredits: 500,
+        availableFlowCredits: 100
+      }
+    }
+  };
+  const credits = extractCredits(json);
+  assert.ok(credits, 'extracts some credits');
+  assert.strictEqual('prompt' in credits, false, 'prompt omitted when no monthly');
+  assert.ok(credits.flow, 'flow included');
+  assert.strictEqual(credits.flow.monthly, 100000);
+});
+
+test('antigravity: extractCredits returns null when no pools at all', (t) => {
+  const json = {
+    userStatus: {
+      planStatus: {
+        planInfo: {
+          // no monthly fields
+        },
+        // no available fields
+      }
+    }
+  };
+  const credits = extractCredits(json);
+  assert.strictEqual(credits, null, 'null when no pools');
+});
+
+test('antigravity: extractCredits handles non-finite numbers', (t) => {
+  const json = {
+    userStatus: {
+      planStatus: {
+        planInfo: {
+          monthlyPromptCredits: Infinity,  // non-finite
+          monthlyFlowCredits: 150000
+        },
+        availablePromptCredits: 500,
+        availableFlowCredits: NaN
+      }
+    }
+  };
+  const credits = extractCredits(json);
+  // Infinity/NaN should be dropped by toFiniteNumber
+  assert.strictEqual('prompt' in credits, false, 'prompt omitted when monthly non-finite');
+  assert.ok(credits.flow, 'flow included');
+  assert.strictEqual(credits.flow.available, 0, 'NaN available coerced to 0');
+});

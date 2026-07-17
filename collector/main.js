@@ -165,6 +165,7 @@ const enabledProviders = Object.keys(PROVIDERS).filter(
  * @property {string|null} lastSuccessAt
  * @property {Array<object>} windows
  * @property {object} meta
+ * @property {string|null} source
  * @property {string|null} error
  * @property {number} parseErrors
  * @property {number} backoffUntil   epoch ms; skip limits polling until this passes
@@ -182,6 +183,7 @@ for (const name of enabledProviders) {
     lastSuccessAt: null,
     windows: [],
     meta: {},
+    source: null,
     error: null,
     parseErrors: 0,
     backoffUntil: 0,
@@ -305,6 +307,7 @@ async function collectProviderLimits(name) {
     const result = await mod.collectLimits(ctx);
     state.windows = result.windows || [];
     state.meta = result.meta || {};
+    state.source = result.source ?? null;
     state.ok = true;
     // A snapshot source (e.g. Claude's statusline file) reports when IT was captured —
     // that moment, not "now", is the data's true freshness.

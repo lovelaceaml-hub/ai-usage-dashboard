@@ -15,6 +15,7 @@ import { readNewLines, makeLoopYielder } from "../lib/jsonl-cursor.js";
 
 const FIVE_HOUR_MIN = [240, 360];
 const WEEKLY_MIN = [10000, 10200];
+const MONTHLY_MIN = [43000, 44700];
 const TAIL_READ_BYTES = 512 * 1024; // 512 KB
 const LARGE_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
 
@@ -45,6 +46,7 @@ function labelForWindow(minutes) {
   if (typeof minutes !== "number") return "Usage window";
   if (minutes >= FIVE_HOUR_MIN[0] && minutes <= FIVE_HOUR_MIN[1]) return "5-hour";
   if (minutes >= WEEKLY_MIN[0] && minutes <= WEEKLY_MIN[1]) return "Weekly";
+  if (minutes >= MONTHLY_MIN[0] && minutes <= MONTHLY_MIN[1]) return "Monthly";
   return `${Math.round(minutes / 60)}-hour window`;
 }
 
@@ -60,18 +62,35 @@ export async function collectLimits(ctx) {
   const codexDir = ctx.config?.codexDir ?? path.join(os.homedir(), ".codex");
   const sessionsDir = path.join(codexDir, "sessions");
 
-  const newest = await newestRolloutFile(sessionsDir);
-  if (!newest) {
+  const horizonHours = ctx.config?.providers?.codex?.scanHorizonHours ?? 48;
+  const horizonMs = horizonHours * 60 * 60 * 1000;
+
+  const candidateFiles = await recentRolloutFiles(sessionsDir, horizonMs);
+  if (candidateFiles.length === 0) {
     throw new ProviderError("format", "no Codex rollout files found under ~/.codex/sessions");
   }
 
-  const snapshot = await readLastRateLimitSnapshot(newest.path);
-  if (!snapshot) {
+  // Rate limits are a GLOBAL account value; each parallel session's rollout file only
+  // reflects it as-of that session's last server round-trip. Read every recently-touched
+  // file's last snapshot (cached so idle files aren't re-parsed every poll) and pick the
+  // one with the newest embedded timestamp — never just the newest-mtime file, which lets
+  // an idle session's stale value beat an active session's fresh one. Files with no
+  // rate_limits yet (e.g. a brand-new session) are skipped, never fatal.
+  const candidates = [];
+  for (const f of candidateFiles) {
+    const snapshot = await readLastRateLimitSnapshotCached(f.path, { mtimeMs: f.mtimeMs, size: f.size });
+    if (!snapshot) continue;
+    candidates.push({ snapshot, mtimeMs: f.mtimeMs });
+  }
+
+  const picked = pickNewestSnapshot(candidates);
+  if (!picked) {
     throw new ProviderError(
       "format",
-      `no rate_limits snapshot found in ${path.basename(newest.path)}`
+      `no rate_limits snapshot found in any rollout file modified in the last ${horizonHours}h`
     );
   }
+  const snapshot = picked.snapshot;
 
   let windows = buildWindowsFromSnapshot(snapshot.rateLimits);
   let meta = {
@@ -116,9 +135,18 @@ function buildWindowsFromSnapshot(rateLimits) {
   return windows;
 }
 
-async function newestRolloutFile(sessionsDir) {
+/**
+ * Lists every rollout file with mtime >= now-horizonMs. If NONE fall within the horizon
+ * (e.g. Anthony hasn't touched Codex in days), falls back to the single newest file by
+ * mtime so the provider still shows something rather than going empty after idle.
+ *
+ * @param {string} sessionsDir
+ * @param {number} horizonMs
+ * @returns {Promise<Array<{path: string, mtimeMs: number, size: number}>>}
+ */
+async function recentRolloutFiles(sessionsDir, horizonMs) {
   const files = await listRolloutFiles(sessionsDir);
-  let best = null;
+  const stats = [];
   for (const f of files) {
     let st;
     try {
@@ -126,8 +154,68 @@ async function newestRolloutFile(sessionsDir) {
     } catch {
       continue;
     }
-    if (!best || st.mtimeMs > best.mtimeMs) {
-      best = { path: f, mtimeMs: st.mtimeMs, size: st.size };
+    stats.push({ path: f, mtimeMs: st.mtimeMs, size: st.size });
+  }
+
+  const now = Date.now();
+  const withinHorizon = stats.filter((s) => s.mtimeMs >= now - horizonMs);
+  if (withinHorizon.length > 0) return withinHorizon;
+  if (stats.length === 0) return [];
+
+  let best = stats[0];
+  for (const s of stats) {
+    if (s.mtimeMs > best.mtimeMs) best = s;
+  }
+  return [best];
+}
+
+// ---------------------------------------------------------------------------------------
+// Per-file last-rate_limits-snapshot cache, keyed by (mtimeMs, size) so idle files aren't
+// re-read every poll. Caches null results too (a brand-new session file with no
+// rate_limits yet stays cheap to re-check). Module-level; valid only for this process's
+// lifetime.
+// ---------------------------------------------------------------------------------------
+const limitSnapshotCache = new Map();
+
+/** Test-only: forget every cached (mtimeMs, size) -> snapshot entry. */
+export function _resetLimitSnapshotCache() {
+  limitSnapshotCache.clear();
+}
+
+/**
+ * Cached wrapper around readLastRateLimitSnapshot. `st` is `{mtimeMs, size}` (as returned
+ * by recentRolloutFiles); when unchanged from the last read, the cached result (including a
+ * cached null) is returned without touching the filesystem again.
+ */
+async function readLastRateLimitSnapshotCached(filePath, st) {
+  const cached = limitSnapshotCache.get(filePath);
+  if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+    return cached.snapshot;
+  }
+  const snapshot = await readLastRateLimitSnapshot(filePath);
+  limitSnapshotCache.set(filePath, { mtimeMs: st.mtimeMs, size: st.size, snapshot });
+  return snapshot;
+}
+
+/**
+ * Picks the candidate whose snapshot's embedded rollout-line `timestamp` is newest; falls
+ * back to the file's mtime when that snapshot has no parseable `ts`. Pure. Exported for
+ * tests.
+ *
+ * @param {Array<{snapshot: {ts?: string|null}, mtimeMs: number}>} candidates
+ * @returns {{snapshot: object, mtimeMs: number}|null}
+ */
+export function pickNewestSnapshot(candidates) {
+  if (!Array.isArray(candidates) || candidates.length === 0) return null;
+  let best = null;
+  let bestTime = -Infinity;
+  for (const c of candidates) {
+    if (!c || !c.snapshot) continue;
+    const parsedTs = c.snapshot.ts ? Date.parse(c.snapshot.ts) : NaN;
+    const effectiveTime = Number.isFinite(parsedTs) ? parsedTs : c.mtimeMs;
+    if (best === null || effectiveTime > bestTime) {
+      best = c;
+      bestTime = effectiveTime;
     }
   }
   return best;

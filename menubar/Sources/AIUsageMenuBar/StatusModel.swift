@@ -29,6 +29,8 @@ struct Provider: Codable {
     var model: String?
     var error: String?
     var windows: [Window]?
+    /// Plain-English action the user can take when the data source is degraded.
+    var hint: String?
 }
 
 struct Window: Codable {
@@ -40,6 +42,9 @@ struct Window: Codable {
     /// True when the window's reset moment has passed: its percentage belongs to a
     /// finished limit period and must not be shown as the current number.
     var expired: Bool?
+    /// True when the source value has not moved for hours despite ongoing local
+    /// usage — the official number looks stuck and must not be shown as current.
+    var suspect: Bool?
 }
 
 // MARK: - Parsing & formatting helpers

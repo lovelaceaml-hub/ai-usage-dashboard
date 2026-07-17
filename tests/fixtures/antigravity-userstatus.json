@@ -5,7 +5,9 @@
     "planStatus": {
       "planInfo": {
         "teamsTier": "TEAMS_TIER_PRO",
-        "planName": "Pro"
+        "planName": "Pro",
+        "monthlyPromptCredits": 50000,
+        "monthlyFlowCredits": 150000
       },
       "availablePromptCredits": 500,
       "availableFlowCredits": 100

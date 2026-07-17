@@ -502,6 +502,56 @@ export function bucketWindows(models) {
 }
 
 // ---------------------------------------------------------------------------------------
+// Monthly credit pools (RPC-only; not exposed by the state.vscdb cached snapshot).
+// ---------------------------------------------------------------------------------------
+
+/** Coerces numbers and numeric strings to a finite number; anything else -> null. */
+function toFiniteNumber(v) {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  if (typeof v === 'string') {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+/**
+ * Extracts the monthly prompt/flow credit pools from a GetUserStatus RPC body's
+ * `userStatus.planStatus`. Tolerant of numeric strings (Number() coercion; non-finite
+ * results are dropped). Per proto3 zero-omission semantics: a pool whose monthly total is
+ * present but whose `available*Credits` field is absent is treated as 0 available (not
+ * "unknown"). A pool is omitted entirely when its monthly total is missing. Exported (pure)
+ * for tests.
+ *
+ * @param {object} json  parsed GetUserStatus response body
+ * @returns {{prompt?: {available: number, monthly: number}, flow?: {available: number, monthly: number}}|null}
+ */
+export function extractCredits(json) {
+  const planStatus = json?.userStatus?.planStatus;
+  if (!planStatus || typeof planStatus !== 'object') return null;
+
+  const planInfo = planStatus.planInfo && typeof planStatus.planInfo === 'object' ? planStatus.planInfo : {};
+
+  /** @type {{prompt?: {available: number, monthly: number}, flow?: {available: number, monthly: number}}} */
+  const credits = {};
+
+  const promptMonthly = toFiniteNumber(planInfo.monthlyPromptCredits);
+  if (promptMonthly !== null) {
+    const promptAvailable = toFiniteNumber(planStatus.availablePromptCredits);
+    credits.prompt = { available: promptAvailable !== null ? promptAvailable : 0, monthly: promptMonthly };
+  }
+
+  const flowMonthly = toFiniteNumber(planInfo.monthlyFlowCredits);
+  if (flowMonthly !== null) {
+    const flowAvailable = toFiniteNumber(planStatus.availableFlowCredits);
+    credits.flow = { available: flowAvailable !== null ? flowAvailable : 0, monthly: flowMonthly };
+  }
+
+  if (!('prompt' in credits) && !('flow' in credits)) return null;
+  return credits;
+}
+
+// ---------------------------------------------------------------------------------------
 // Provider contract
 // ---------------------------------------------------------------------------------------
 
@@ -529,7 +579,7 @@ export async function collectLimits(ctx) {
     const plan = (userTier && (userTier.description || userTier.name)) || null;
     return {
       windows,
-      meta: { plan, capturedAt: new Date().toISOString() },
+      meta: { plan, capturedAt: new Date().toISOString(), credits: extractCredits(rpcJson) },
       source: 'local_rpc',
     };
   }

@@ -201,9 +201,13 @@ export function isExpiredWindow(resetsAt, expiredFlag) {
  * non-empty, renders a row of chips underneath naming which models share
  * this window's quota (e.g. Antigravity's pooled buckets) — omitted
  * entirely for providers that don't send it (Claude, Codex). */
-export function limitGaugeBar({ label, pct, resetsAt, stale, expired, models }) {
+export function limitGaugeBar({ label, pct, resetsAt, stale, expired, suspect, models }) {
   const isExpired = isExpiredWindow(resetsAt, expired);
-  if (isExpired) pct = null;
+  // Suspect: the collector's own utilization-frozen-while-usage-continued verdict
+  // (see status-writer.js detectSuspectWindows). Never presented as current, same as
+  // expired — but only when the window isn't already expired.
+  const isSuspect = !isExpired && !!suspect;
+  if (isExpired || isSuspect) pct = null;
   const status = statusFor(pct);
   const pctText = pct == null ? '–%' : `${Math.round(pct)}%`;
   const width = pct == null ? 0 : Math.max(0, Math.min(100, pct));
@@ -216,6 +220,8 @@ export function limitGaugeBar({ label, pct, resetsAt, stale, expired, models }) 
     : (stale ? 'No recent read' : 'No reset time yet');
   const note = isExpired
     ? 'Awaiting a fresh reading'
+    : isSuspect
+    ? 'Official number looks stuck — awaiting fresh data'
     : stale
     ? "Couldn't reach just now"
     : noteForStatus(status);
@@ -237,9 +243,12 @@ export function limitGaugeBar({ label, pct, resetsAt, stale, expired, models }) 
 }
 
 /** One .lg-ring-group (compact ring + meta) block for the Overview grid. */
-export function limitGaugeRing({ label, pct, resetsAt, stale, expired }) {
+export function limitGaugeRing({ label, pct, resetsAt, stale, expired, suspect }) {
   const isExpired = isExpiredWindow(resetsAt, expired);
-  if (isExpired) pct = null;
+  // See limitGaugeBar's isSuspect comment — same verdict, ring layout just has no
+  // separate note field so it takes over the reset-line text instead.
+  const isSuspect = !isExpired && !!suspect;
+  if (isExpired || isSuspect) pct = null;
   const status = statusFor(pct);
   const pctText = pct == null ? '–%' : `${Math.round(pct)}%`;
   const r = 27;
@@ -249,6 +258,8 @@ export function limitGaugeRing({ label, pct, resetsAt, stale, expired }) {
   const resetAbs = formatResetAbsolute(resetsAt);
   const resetText = isExpired
     ? (resetAbs ? `window reset ${resetAbs}` : 'window reset')
+    : isSuspect
+    ? 'awaiting fresh data'
     : resetAbs
     ? `${stale ? 'as of' : 'resets'} ${resetAbs}`
     : 'no data yet';

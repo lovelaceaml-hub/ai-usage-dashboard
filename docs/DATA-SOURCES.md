@@ -45,6 +45,19 @@ re-verify or repair quickly if a source changes. Last verified: 2026-07-15 on th
   (observed gaps >70 min during an active session; a terminal `claude` session refreshes it
   every ~60s). During desktop-only use the snapshot can lag an hour or more — the dashboard
   and menu bar must (and now do) say so rather than presenting the old % as current.
+- **Live finding (2026-07-17): the desktop payload can FREEZE entirely.** `five_hour
+  used_percentage` sat at exactly 75.0 for 28+ hours across 19 snapshots while heavy usage
+  continued — the desktop pipes a cached value. And because each snapshot's fabricated
+  resets_at moves an hour forward on every write, `isExpiredWindow` alone can never catch
+  it. Mitigations now in place: (1) `isFabricatedReset` (claude.js) detects the
+  capturedAt+3600s±90s signature and nulls resetsAt (no fake countdown, and expiry stops
+  being fooled); (2) freeze detection (status-writer `detectSuspectWindows`): utilization
+  unchanged for > `frozenAfterHours` (config, 6) while local usage_events kept flowing →
+  window flagged `suspect`, rendered "–%" and excluded from menu bar % and alerts;
+  (3) a plain-English `hint` tells Anthony the one healing action — run `claude` in
+  Terminal once, which refreshes the Keychain token so the real OAuth numbers (incl.
+  weekly + per-model windows) come back on their own. The statusline file now MERGES
+  buckets (per-bucket capturedAt; a seven_day seen once survives five_hour-only payloads).
 
 ## Claude — per-model / per-project token detail (measured locally)
 
@@ -61,12 +74,23 @@ re-verify or repair quickly if a source changes. Last verified: 2026-07-15 on th
 ## Codex — limit percentage + reset (authoritative, offline)
 
 - Files: `~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<uuid>.jsonl`.
+- **Live finding (2026-07-17): rate_limits is a GLOBAL account value but each parallel
+  session's file carries it only as-of that session's last server round-trip.** With 5+
+  sessions open, picking one file by mtime let idle sessions' old values (56%) beat the
+  active session's real value (89%) → the displayed weekly "flapped". Fix: scan all
+  rollout files modified within `scanHorizonHours` (48), pick the snapshot with the newest
+  EMBEDDED line timestamp; files with no rate_limits yet (brand-new sessions) are skipped,
+  never fatal.
 - Last `{"type":"event_msg","payload":{"type":"token_count", ...}}` with non-null
   `payload.rate_limits`:
   - `rate_limits.primary/secondary`: `{used_percent, window_minutes, resets_at}` —
-    `resets_at` is **epoch seconds**; `window_minutes` ≈300 → 5-hour, 10079/10080 → weekly;
-    `secondary` may be null (verified null on this Mac 2026-07-15, primary = weekly).
-  - `rate_limits.plan_type` (e.g. "plus"), `rate_limit_reached_type`.
+    `resets_at` is **epoch seconds**; `window_minutes` ≈300 → 5-hour, 10079/10080 → weekly,
+    43200 → monthly (seen transiently 2026-07-14); `secondary` may be null (verified null
+    on this Mac since 2026-07-15 — OpenAI currently supplies NO 5-hour window for this
+    Plus account; primary = weekly).
+  - `rate_limits.plan_type` (e.g. "plus"), `rate_limit_reached_type`; newer payloads also
+    carry `limit_id`, `limit_name`, `credits{has_credits,unlimited,balance}`,
+    `individual_limit` — tolerated, ignored.
   - `payload.info`: `total_token_usage` / `last_token_usage`
     (`input_tokens, cached_input_tokens, output_tokens, reasoning_output_tokens, total_tokens`),
     `model_context_window`.
@@ -125,6 +149,16 @@ dashboard can show which models share each bar. Resets are ~5-hour rolling windo
 Google AI Pro; NO weekly window exists in the payload (nothing invented). There is no
 per-request token stream, so `collectEvents` returns empty — the quota bars are the
 authoritative measure.
+
+Monthly credit pools (added 2026-07-17, audit finding): the RPC response also carries
+`planStatus.planInfo.monthlyPromptCredits` / `planStatus.availablePromptCredits` (and the
+flow-credit pair). `extractCredits` maps them to `meta.credits` → shown as a clearly
+labeled "Monthly credits" section on the Antigravity tab only — deliberately NOT windows,
+so a ~99%-consumed monthly pool can't pin the menu bar "A" percentage or fire permanent
+alerts. Reset date is not published (billing month). Semantics were UNVERIFIED for the
+g1-pro tier at ship time (may be a vestigial Windsurf-lineage field) — the UI carries a
+caution sentence until a live decrement is observed; community reference:
+skainguyen1412/antigravity-usage `used = monthly - available`.
 
 ## Gemini (stretch, not yet enabled)
 

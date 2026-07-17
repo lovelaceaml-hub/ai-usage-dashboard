@@ -3,7 +3,7 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { windowFromRateLimit, createRolloutParser } from '../collector/providers/codex.js';
+import { windowFromRateLimit, createRolloutParser, pickNewestSnapshot, _resetLimitSnapshotCache } from '../collector/providers/codex.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -301,4 +301,112 @@ test('codex.createRolloutParser stream with fixture file', (t) => {
 
   assert.ok(eventCount > 0, `processed ${eventCount} events from fixture`);
   console.log(`  processed ${eventCount} events: input ${totalInputDelta}, output ${totalOutputDelta}, reasoning ${totalReasoningDelta}`);
+});
+
+test('codex.windowFromRateLimit Monthly label for 43200 window_minutes', (t) => {
+  const monthly = windowFromRateLimit('monthly', {
+    used_percent: 75.5,
+    window_minutes: 43200,  // 43200 is in [43000, 44700] range
+    resets_at: 1753958400
+  });
+  assert.strictEqual(monthly.label, 'Monthly', '43200 minutes -> Monthly');
+  assert.strictEqual(monthly.utilization, 75.5, 'uses used_percent');
+
+  // Edge case: lower bound
+  const lowerBound = windowFromRateLimit('monthly', {
+    used_percent: 50,
+    window_minutes: 43000,
+    resets_at: 1753958400
+  });
+  assert.strictEqual(lowerBound.label, 'Monthly', '43000 minutes (lower bound) -> Monthly');
+
+  // Edge case: upper bound
+  const upperBound = windowFromRateLimit('monthly', {
+    used_percent: 50,
+    window_minutes: 44700,
+    resets_at: 1753958400
+  });
+  assert.strictEqual(upperBound.label, 'Monthly', '44700 minutes (upper bound) -> Monthly');
+
+  // Just outside upper bound
+  const tooLarge = windowFromRateLimit('monthly', {
+    used_percent: 50,
+    window_minutes: 44701,
+    resets_at: 1753958400
+  });
+  assert.strictEqual(tooLarge.label, '745-hour window', '44701 is outside range');
+});
+
+test('codex.pickNewestSnapshot prefers newer embedded timestamp over newer mtime', (t) => {
+  const now = Date.now();
+  // Scenario: idle session (newer mtime, old ts) vs active session (older mtime, newer ts)
+  const candidates = [
+    {
+      snapshot: { ts: '2026-07-15T10:00:00Z', rateLimits: { primary: { used_percent: 56, window_minutes: 300 } } },
+      mtimeMs: now // newest mtime, but older timestamp
+    },
+    {
+      snapshot: { ts: '2026-07-15T14:00:00Z', rateLimits: { primary: { used_percent: 89, window_minutes: 300 } } },
+      mtimeMs: now - 3600000 // older mtime, but newer timestamp
+    }
+  ];
+
+  const picked = pickNewestSnapshot(candidates);
+  assert.ok(picked, 'picked a snapshot');
+  assert.strictEqual(picked.snapshot.rateLimits.primary.used_percent, 89, 'chose the one with newer ts (89%), not newer mtime');
+});
+
+test('codex.pickNewestSnapshot falls back to mtime when ts is missing', (t) => {
+  const baseTime = Date.now();
+  // Create realistic timestamps that are clearly different
+  const oldTs = new Date(baseTime - 7200000).toISOString(); // 2 hours ago
+  const candidates = [
+    {
+      snapshot: { rateLimits: { primary: { used_percent: 50, window_minutes: 300 } } }, // no ts, newer mtime
+      mtimeMs: baseTime - 1000
+    },
+    {
+      snapshot: { ts: oldTs, rateLimits: { primary: { used_percent: 60, window_minutes: 300 } } }, // has ts but older mtime
+      mtimeMs: baseTime - 7200000
+    }
+  ];
+
+  const picked = pickNewestSnapshot(candidates);
+  assert.ok(picked, 'picked a snapshot');
+  // When comparing: first has effectiveTime = mtimeMs (now-1000), second has effectiveTime = oldTs (now-7200000)
+  // The first one's mtime is newer, so it should win
+  assert.strictEqual(picked.snapshot.rateLimits.primary.used_percent, 50, 'mtime wins when first has no ts');
+});
+
+test('codex.pickNewestSnapshot returns null for empty array', (t) => {
+  const picked = pickNewestSnapshot([]);
+  assert.strictEqual(picked, null, 'empty array returns null');
+});
+
+test('codex.pickNewestSnapshot returns null when all candidates lack snapshots', (t) => {
+  const candidates = [
+    { snapshot: null, mtimeMs: 1000 },
+    { snapshot: undefined, mtimeMs: 2000 }
+  ];
+  const picked = pickNewestSnapshot(candidates);
+  assert.strictEqual(picked, null, 'no valid snapshots returns null');
+});
+
+test('codex.pickNewestSnapshot unparseable ts falls back to mtime', (t) => {
+  const now = Date.now();
+  const candidates = [
+    {
+      snapshot: { ts: 'not-a-valid-date', rateLimits: { primary: { used_percent: 50, window_minutes: 300 } } },
+      mtimeMs: now
+    },
+    {
+      snapshot: { ts: 'garbage', rateLimits: { primary: { used_percent: 60, window_minutes: 300 } } },
+      mtimeMs: now - 1000
+    }
+  ];
+
+  const picked = pickNewestSnapshot(candidates);
+  assert.ok(picked, 'picked a snapshot');
+  // Both have unparseable ts, so mtime wins. The first has newer mtime.
+  assert.strictEqual(picked.snapshot.rateLimits.primary.used_percent, 50, 'chose by mtime when both ts unparse');
 });

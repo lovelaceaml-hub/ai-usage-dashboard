@@ -8,7 +8,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { todayTotals } from './db.js';
+import { todayTotals, lastUtilizationChangeAt, eventCountSince } from './db.js';
 
 /**
  * @typedef {Object} LimitWindow
@@ -17,6 +17,8 @@ import { todayTotals } from './db.js';
  * @property {number} utilization
  * @property {string|null} resetsAt
  * @property {number} [windowMinutes]
+ * @property {boolean} [suspect]  Present (true) only when the window's utilization looks
+ *   frozen while local usage kept accumulating — see detectSuspectWindows.
  */
 
 /**
@@ -27,8 +29,77 @@ import { todayTotals } from './db.js';
  * @property {string|null} error
  * @property {number} parseErrors
  * @property {LimitWindow[]} windows
- * @property {{plan?:string, model?:string, contextWindow?:number, extraUsage?:object}} meta
+ * @property {string|null} [source]  Which upstream path produced this state (e.g.
+ *   claude.js's "statusline_file"); gates freeze detection and the provider hint.
+ * @property {{plan?:string, model?:string, contextWindow?:number, extraUsage?:object,
+ *   credits?:({prompt?:{available:number,monthly:number}, flow?:{available:number,monthly:number}}|null)}} meta
  */
+
+// The source string claude.js's statusline fallback reports (see
+// collector/providers/claude.js tryStatuslineFallback). Freeze detection and the
+// provider hint only apply to this source — it's the one snapshot-based path known to
+// go stale silently while the desktop app keeps serving a cached payload.
+const CLAUDE_STATUSLINE_SOURCE = 'statusline_file';
+
+/**
+ * Flags windows whose reported utilization looks stuck: unchanged for longer than
+ * `frozenAfterHours` while local usage events kept accumulating over the same span —
+ * the signature of the Claude desktop app serving a cached statusline payload. Runs
+ * ONLY when state.source is the Claude statusline source; other sources have no known
+ * freeze failure mode. Every db call is individually try/caught so one bad query never
+ * blocks status.json — a window that can't be checked is simply left off the set.
+ * @param {import('node:sqlite').DatabaseSync|undefined|null} db
+ * @param {string} providerName
+ * @param {ProviderState} state
+ * @param {object} config
+ * @param {Date} now
+ * @returns {Set<string>}
+ */
+export function detectSuspectWindows(db, providerName, state, config, now) {
+  const suspect = new Set();
+  if (!db || state.source !== CLAUDE_STATUSLINE_SOURCE) return suspect;
+
+  const frozenAfterHours =
+    (config.providers && config.providers[providerName] && config.providers[providerName].frozenAfterHours) ??
+    6;
+  const frozenAfterMs = frozenAfterHours * 3600000;
+
+  for (const w of state.windows || []) {
+    if (!w || w.key == null) continue;
+    try {
+      const changedAt = lastUtilizationChangeAt(db, providerName, w.key);
+      if (!changedAt) continue;
+      const changedMs = new Date(changedAt).getTime();
+      if (!Number.isFinite(changedMs)) continue;
+      if (now.getTime() - changedMs <= frozenAfterMs) continue;
+      const count = eventCountSince(db, providerName, changedAt);
+      if (count > 0) suspect.add(w.key);
+    } catch {
+      // defensive: freeze detection is a nice-to-have, never block status.json
+    }
+  }
+  return suspect;
+}
+
+/**
+ * Plain-English action hint for a provider whose numbers need something the user must
+ * do by hand. Today only Claude on the statusline fallback source has one — its
+ * numbers stay stuck until Anthony re-runs `claude` in Terminal (this daemon is never
+ * allowed to refresh the OAuth token itself).
+ * @param {string} name
+ * @param {ProviderState} state
+ * @param {Set<string>} suspectSet
+ * @returns {string|null}
+ */
+function providerHint(name, state, suspectSet) {
+  if (name === 'claude' && state.source === CLAUDE_STATUSLINE_SOURCE) {
+    return (
+      `Claude's official numbers are coming from a local snapshot${suspectSet.size ? ' and look stuck' : ''}` +
+      ` — open Terminal and run claude once to refresh the login; the numbers heal themselves after that.`
+    );
+  }
+  return null;
+}
 
 const PROVIDER_DISPLAY_NAMES = {
   claude: 'Claude',
@@ -113,8 +184,10 @@ function maxUtilizationWindow(windows) {
  * @param {object} config
  * @param {Record<string, ProviderState>} providerStates
  * @param {string} generatedAt
+ * @param {Record<string, Set<string>>} [suspectSets]  Per-provider suspect window keys
+ *   (see detectSuspectWindows), precomputed by buildStatus so this stays db-free.
  */
-function buildMenubar(config, providerStates, generatedAt) {
+function buildMenubar(config, providerStates, generatedAt, suspectSets = {}) {
   const now = new Date(generatedAt);
   const labels = (config.menubar && config.menubar.providerLabels) || {};
   const thresholds =
@@ -132,23 +205,29 @@ function buildMenubar(config, providerStates, generatedAt) {
     const state = providerStates[name] || {};
     const label = labels[name] || name.charAt(0).toUpperCase();
     const dName = displayName(name);
-    // Expired windows describe a limit period that already ended — never show
-    // their percentage as current, in the bar text or the attention flag.
-    const liveWindows = (state.windows || []).filter((w) => !isExpiredWindow(w, now));
+    const suspectSet = suspectSets[name] || new Set();
+    // Expired windows describe a limit period that already ended, and suspect windows
+    // look frozen on a stale local snapshot — neither may be shown as current, in the
+    // bar text or the attention flag.
+    const liveWindows = (state.windows || []).filter(
+      (w) => !isExpiredWindow(w, now) && !suspectSet.has(w.key)
+    );
     const maxWindow = maxUtilizationWindow(liveWindows);
 
     if (maxWindow && maxWindow.utilization >= attentionThreshold) attention = true;
 
     if (state.stale || !maxWindow) {
       parts.push(`${label} –%`);
-      const expiredMax = maxUtilizationWindow(state.windows);
-      if (!state.stale && expiredMax && isExpiredWindow(expiredMax, now)) {
-        const resetAt = formatFriendly(expiredMax.resetsAt, now);
+      const rawMax = maxUtilizationWindow(state.windows);
+      if (!state.stale && rawMax && isExpiredWindow(rawMax, now)) {
+        const resetAt = formatFriendly(rawMax.resetsAt, now);
         tooltipClauses.push(
           resetAt
             ? `${dName} – (limit window reset ${resetAt}; waiting for a fresh reading)`
             : `${dName} – (limit window reset; waiting for a fresh reading)`
         );
+      } else if (!state.stale && rawMax && suspectSet.has(rawMax.key)) {
+        tooltipClauses.push(`${dName} – (official number looks stuck; run claude in Terminal to refresh)`);
       } else {
         const asOf = formatFriendly(state.lastSuccessAt, now);
         tooltipClauses.push(
@@ -194,10 +273,13 @@ const EMPTY_TODAY = Object.freeze({
  */
 export function buildStatus({ config, providerStates, db, alerts }) {
   const generatedAt = new Date().toISOString();
-  const day = localDateStr(new Date(generatedAt));
+  const now = new Date(generatedAt);
+  const day = localDateStr(now);
 
   /** @type {Record<string, object>} */
   const providers = {};
+  /** @type {Record<string, Set<string>>} */
+  const suspectSets = {};
   for (const [name, state] of Object.entries(providerStates || {})) {
     let today = EMPTY_TODAY;
     if (db) {
@@ -209,6 +291,8 @@ export function buildStatus({ config, providerStates, db, alerts }) {
       }
     }
     const meta = state.meta || {};
+    const suspectSet = detectSuspectWindows(db, name, state, config, now);
+    suspectSets[name] = suspectSet;
     providers[name] = {
       ok: Boolean(state.ok),
       stale: Boolean(state.stale),
@@ -225,13 +309,17 @@ export function buildStatus({ config, providerStates, db, alerts }) {
           label: w.label,
           utilization: w.utilization,
           resetsAt: w.resetsAt ?? null,
-          expired: isExpiredWindow(w, new Date(generatedAt)),
+          expired: isExpiredWindow(w, now),
         };
         if (w.windowMinutes !== undefined) win.windowMinutes = w.windowMinutes;
         if (Array.isArray(w.models)) win.models = w.models;
+        if (suspectSet.has(w.key)) win.suspect = true;
         return win;
       }),
       extraUsage: meta.extraUsage ?? null,
+      source: state.source ?? null,
+      hint: providerHint(name, state, suspectSet),
+      credits: meta.credits ?? null,
       today,
     };
   }
@@ -242,7 +330,7 @@ export function buildStatus({ config, providerStates, db, alerts }) {
     dashboardUrl: `http://127.0.0.1:${config.port}`,
     providers,
     alerts: alerts || [],
-    menubar: buildMenubar(config, providerStates || {}, generatedAt),
+    menubar: buildMenubar(config, providerStates || {}, generatedAt, suspectSets),
   };
 }
 

@@ -12,7 +12,7 @@
  */
 import {
   fetchJsonCached, providerChip, limitGaugeBar, modelBarList, emptyState,
-  formatModelName, formatTokens, formatAgo, PROVIDER_LABELS, PLAN_LABELS,
+  formatModelName, formatTokens, formatAgo, alertBanner, escapeHtml, PROVIDER_LABELS, PLAN_LABELS,
 } from '../lib.js';
 
 const HISTORY_DAYS = 30;
@@ -55,11 +55,17 @@ export function renderProviderTab(panel, state, provider, tabKey) {
   const noEventStream = provider === 'antigravity';
 
   const gaugesHtml = windows.length
-    ? windows.map((w) => limitGaugeBar({ label: w.label, pct: w.utilization, resetsAt: w.resetsAt, stale: !!data.stale, expired: !!w.expired, models: w.models })).join('')
+    ? windows.map((w) => limitGaugeBar({ label: w.label, pct: w.utilization, resetsAt: w.resetsAt, stale: !!data.stale, expired: !!w.expired, suspect: !!w.suspect, models: w.models })).join('')
     : emptyState('No data yet', `Haven't seen a usage reading for ${label} yet.`);
 
   const errorNoticeHtml = !data.ok && data.error
     ? emptyState("Couldn't check usage", `The last request failed: ${data.error}. Numbers below are the most recent we have.`)
+    : '';
+
+  // A plain-English action hint from the collector (e.g. Claude's statusline fallback
+  // telling Anthony to re-run `claude` in Terminal) — mildest/informational banner.
+  const hintHtml = data.hint
+    ? alertBanner({ level: 'info', label: 'Action needed', message: data.hint })
     : '';
 
   // Codex's 5-hour/weekly windows are account-wide (shared by every model),
@@ -78,8 +84,12 @@ export function renderProviderTab(panel, state, provider, tabKey) {
     ? modelBarList(todayRows)
     : emptyState('No usage yet today', `${label} hasn't logged any tokens today.`);
 
+  const creditsHtml = provider === 'antigravity' && data.credits
+    ? renderAntigravityCredits(data.credits)
+    : '';
+
   const breakdownHtml = noEventStream
-    ? `<div class="dash-section">
+    ? `${creditsHtml}<div class="dash-section">
         <div class="dash-card">${emptyState('No per-request usage to show', "Antigravity doesn't report per-request token usage — the quota bars above are the authoritative measure of what's left.")}</div>
       </div>`
     : `<div class="dash-grid--2">
@@ -109,6 +119,7 @@ export function renderProviderTab(panel, state, provider, tabKey) {
         </div>
         <div class="wc-card__body dash-stack">
           ${errorNoticeHtml}
+          ${hintHtml}
           ${gaugesHtml}
           ${codexNoteHtml}
         </div>
@@ -124,6 +135,37 @@ export function renderProviderTab(panel, state, provider, tabKey) {
 
 function loadingRow() {
   return `<p class="dash-note">Loading&hellip;</p>`;
+}
+
+/**
+ * "Monthly credits" section for Antigravity — separate pools (prompt/flow) that reset
+ * with the billing month, distinct from the 5-hour quota windows above. Reuses
+ * limitGaugeBar (resetsAt null: Antigravity doesn't publish a reset date for these).
+ * @param {{prompt?:{available:number,monthly:number}, flow?:{available:number,monthly:number}}} credits
+ */
+function renderAntigravityCredits(credits) {
+  const pools = [];
+  if (credits && credits.prompt) pools.push({ noun: 'prompt', label: 'Monthly prompt credits', pool: credits.prompt });
+  if (credits && credits.flow) pools.push({ noun: 'flow', label: 'Monthly flow credits', pool: credits.flow });
+  if (!pools.length) return '';
+
+  const itemsHtml = pools.map(({ noun, label, pool }) => {
+    const available = Number(pool.available) || 0;
+    const monthly = Number(pool.monthly) || 0;
+    const utilization = monthly > 0 ? Math.max(0, Math.min(100, (1 - available / monthly) * 100)) : null;
+    const desc = `${available.toLocaleString('en-US')} of ${monthly.toLocaleString('en-US')} monthly ${noun} credits left. ` +
+      `These pools reset with the billing month — Antigravity doesn't publish the date — and are separate from the ` +
+      `5-hour quotas above. (Credit tracking may not be active on this plan.)`;
+    return `<div class="dash-stack">
+      ${limitGaugeBar({ label, pct: utilization, resetsAt: null })}
+      <p class="dash-section__desc">${escapeHtml(desc)}</p>
+    </div>`;
+  }).join('');
+
+  return `<div class="dash-section">
+    <h2 class="dash-section__title">Monthly credits</h2>
+    <div class="dash-card dash-stack">${itemsHtml}</div>
+  </div>`;
 }
 
 async function loadHistorySections(panel, provider, tabKey) {

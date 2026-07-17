@@ -3,8 +3,8 @@ import assert from 'node:assert';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import os from 'node:os';
-import { buildStatus, isExpiredWindow } from '../collector/lib/status-writer.js';
-import { openDb } from '../collector/lib/db.js';
+import { buildStatus, isExpiredWindow, detectSuspectWindows } from '../collector/lib/status-writer.js';
+import { openDb, recordSnapshots, upsertEvents } from '../collector/lib/db.js';
 
 const testConfig = {
   port: 8990,
@@ -471,4 +471,353 @@ test('buildStatus: menubar text includes antigravity with utilization', (t) => {
   assert.ok(status.menubar.text.includes('45'), 'includes claude percentage');
   assert.ok(status.menubar.text.includes('42'), 'includes antigravity percentage');
   assert.ok(status.menubar.text.includes('·'), 'includes separator');
+});
+
+// --- Frozen window detection (suspect windows) -----
+// Real incident 2026-07-16: statusline showed "5-hour 75%" for 28+ hours with identical
+// value across 19 snapshots, while local usage_events kept accumulating. The frozen window
+// must be marked suspect: utilization unchanged > 6 hours AND local usage kept happening.
+
+test('status-writer.detectSuspectWindows flags frozen window with recent usage', (t) => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'suspect-test-'));
+  try {
+    const db = openDb(join(tmpDir, 'test.db'));
+
+    // Seed limit_snapshots: identical utilization 75.0 every hour for 28 hours
+    const baseTime = Date.now() - 28 * 3600000;
+    for (let i = 0; i < 28; i++) {
+      const capturedAt = new Date(baseTime + i * 3600000).toISOString();
+      recordSnapshots(db, 'claude', [
+        { key: 'five_hour', utilization: 75.0, resetsAt: FUTURE_RESET }
+      ], capturedAt);
+    }
+
+    // Seed usage_events: recent activity (within last 6 hours)
+    const recentEvent = new Date(baseTime + 27.5 * 3600000).toISOString(); // 30 min ago
+    upsertEvents(db, [{
+      requestId: 'req-1', provider: 'claude', sessionId: 'sess-1', project: 'test',
+      model: 'claude-haiku', ts: recentEvent,
+      input: 100, output: 50, cacheCreation: 0, cacheRead: 0,
+      cacheCreation1h: 0, cacheCreation5m: 0, webSearch: 0, webFetch: 0,
+      reasoningOutput: 0, isSubagent: 0
+    }]);
+
+    const config = {
+      port: 8990,
+      providers: { claude: { frozenAfterHours: 6 } }
+    };
+
+    const state = {
+      ok: true,
+      stale: false,
+      lastSuccessAt: new Date(baseTime + 27.9 * 3600000).toISOString(),
+      error: null,
+      parseErrors: 0,
+      windows: [
+        { key: 'five_hour', label: '5-hour', utilization: 75.0, resetsAt: FUTURE_RESET }
+      ],
+      meta: { plan: 'max' },
+      source: 'statusline_file'  // KEY: frozen detection only on statusline source
+    };
+
+    const now = new Date(baseTime + 28 * 3600000); // now = 28h after base
+    const suspect = detectSuspectWindows(db, 'claude', state, config, now);
+
+    assert.ok(suspect.has('five_hour'), 'five_hour marked suspect: frozen 28h + recent usage');
+
+    db.close();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('status-writer.detectSuspectWindows does NOT flag if no recent usage events', (t) => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'suspect-test-'));
+  try {
+    const db = openDb(join(tmpDir, 'test.db'));
+
+    // Seed limit_snapshots: 28 hours, all 75%
+    const baseTime = Date.now() - 28 * 3600000;
+    for (let i = 0; i < 28; i++) {
+      const capturedAt = new Date(baseTime + i * 3600000).toISOString();
+      recordSnapshots(db, 'claude', [
+        { key: 'five_hour', utilization: 75.0, resetsAt: FUTURE_RESET }
+      ], capturedAt);
+    }
+
+    // NO usage events
+
+    const config = {
+      port: 8990,
+      providers: { claude: { frozenAfterHours: 6 } }
+    };
+
+    const state = {
+      ok: true,
+      stale: false,
+      lastSuccessAt: new Date(baseTime + 27.9 * 3600000).toISOString(),
+      error: null,
+      parseErrors: 0,
+      windows: [
+        { key: 'five_hour', label: '5-hour', utilization: 75.0, resetsAt: FUTURE_RESET }
+      ],
+      meta: { plan: 'max' },
+      source: 'statusline_file'
+    };
+
+    const now = new Date(baseTime + 28 * 3600000);
+    const suspect = detectSuspectWindows(db, 'claude', state, config, now);
+
+    assert.strictEqual(suspect.size, 0, 'not suspect: frozen but no usage events');
+
+    db.close();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('status-writer.detectSuspectWindows does NOT flag if changed recently (< 6h)', (t) => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'suspect-test-'));
+  try {
+    const db = openDb(join(tmpDir, 'test.db'));
+
+    // Seed snapshots: old value (70%) 3 hours ago, new value (75%) for the last 3 hours
+    // This means the value changed 3 hours ago, which is WITHIN the 6h threshold
+    const baseTime = Date.now();
+    const threeHoursAgo = new Date(baseTime - 3 * 3600000).toISOString();
+    const twoHoursAgo = new Date(baseTime - 2 * 3600000).toISOString();
+    const oneHourAgo = new Date(baseTime - 1 * 3600000).toISOString();
+
+    // Record: 70% at 3h ago, 75% at 2h ago and 1h ago
+    recordSnapshots(db, 'claude', [
+      { key: 'five_hour', utilization: 70.0, resetsAt: FUTURE_RESET }
+    ], threeHoursAgo);
+
+    recordSnapshots(db, 'claude', [
+      { key: 'five_hour', utilization: 75.0, resetsAt: FUTURE_RESET }
+    ], twoHoursAgo);
+
+    recordSnapshots(db, 'claude', [
+      { key: 'five_hour', utilization: 75.0, resetsAt: FUTURE_RESET }
+    ], oneHourAgo);
+
+    // Recent usage event (within the "frozen" period from the change, but change is recent)
+    upsertEvents(db, [{
+      requestId: 'req-1', provider: 'claude', sessionId: 'sess-1', project: 'test',
+      model: 'claude-haiku', ts: new Date(baseTime - 30 * 60000).toISOString(),
+      input: 100, output: 50, cacheCreation: 0, cacheRead: 0,
+      cacheCreation1h: 0, cacheCreation5m: 0, webSearch: 0, webFetch: 0,
+      reasoningOutput: 0, isSubagent: 0
+    }]);
+
+    const config = {
+      port: 8990,
+      providers: { claude: { frozenAfterHours: 6 } }
+    };
+
+    const state = {
+      ok: true,
+      stale: false,
+      lastSuccessAt: new Date(baseTime - 10 * 60000).toISOString(),
+      error: null,
+      parseErrors: 0,
+      windows: [
+        { key: 'five_hour', label: '5-hour', utilization: 75.0, resetsAt: FUTURE_RESET }
+      ],
+      meta: { plan: 'max' },
+      source: 'statusline_file'
+    };
+
+    const now = new Date(baseTime);
+    const suspect = detectSuspectWindows(db, 'claude', state, config, now);
+
+    assert.strictEqual(suspect.size, 0, 'not suspect: changed 3h ago (within 6h threshold)');
+
+    db.close();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('status-writer.detectSuspectWindows ignores non-statusline sources', (t) => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'suspect-test-'));
+  try {
+    const db = openDb(join(tmpDir, 'test.db'));
+
+    // Seed frozen data (28h)
+    const baseTime = Date.now() - 28 * 3600000;
+    for (let i = 0; i < 28; i++) {
+      const capturedAt = new Date(baseTime + i * 3600000).toISOString();
+      recordSnapshots(db, 'claude', [
+        { key: 'five_hour', utilization: 75.0, resetsAt: FUTURE_RESET }
+      ], capturedAt);
+    }
+
+    // Recent usage
+    upsertEvents(db, [{
+      requestId: 'req-1', provider: 'claude', sessionId: 'sess-1', project: 'test',
+      model: 'claude-haiku', ts: new Date(baseTime + 27.5 * 3600000).toISOString(),
+      input: 100, output: 50, cacheCreation: 0, cacheRead: 0,
+      cacheCreation1h: 0, cacheCreation5m: 0, webSearch: 0, webFetch: 0,
+      reasoningOutput: 0, isSubagent: 0
+    }]);
+
+    const config = {
+      port: 8990,
+      providers: { claude: { frozenAfterHours: 6 } }
+    };
+
+    // DIFFERENT source: oauth_api (not statusline_file)
+    const state = {
+      ok: true,
+      stale: false,
+      lastSuccessAt: new Date(baseTime + 27.9 * 3600000).toISOString(),
+      error: null,
+      parseErrors: 0,
+      windows: [
+        { key: 'five_hour', label: '5-hour', utilization: 75.0, resetsAt: FUTURE_RESET }
+      ],
+      meta: { plan: 'max' },
+      source: 'oauth_api'  // NOT statusline_file
+    };
+
+    const now = new Date(baseTime + 28 * 3600000);
+    const suspect = detectSuspectWindows(db, 'claude', state, config, now);
+
+    assert.strictEqual(suspect.size, 0, 'freeze detection skipped for oauth_api source');
+
+    db.close();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('status-writer.buildStatus includes hint for statusline claude', (t) => {
+  const providerStates = {
+    claude: {
+      ok: true,
+      stale: false,
+      lastSuccessAt: '2026-07-15T12:00:00Z',
+      error: null,
+      parseErrors: 0,
+      windows: [
+        { key: 'five_hour', label: '5-hour', utilization: 75.0, resetsAt: FUTURE_RESET }
+      ],
+      meta: { plan: 'max' },
+      source: 'statusline_file'
+    }
+  };
+
+  const config = {
+    port: 8990,
+    alertThresholds: [80, 95],
+    providers: { claude: { enabled: true } },
+    menubar: { providerLabels: { claude: 'C' } }
+  };
+
+  const status = buildStatus({ config, providerStates });
+
+  assert.ok(status.providers.claude.hint, 'hint present');
+  assert.ok(status.providers.claude.hint.includes('claude'), 'hint mentions claude (lowercase)');
+  assert.ok(status.providers.claude.hint.includes('Terminal'), 'hint mentions Terminal');
+  assert.ok(status.providers.claude.hint.includes('claude'), 'hint mentions running claude command');
+});
+
+test('status-writer.buildStatus excludes suspect windows from menubar', (t) => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'suspect-test-'));
+  try {
+    const db = openDb(join(tmpDir, 'test.db'));
+
+    // Create frozen data
+    const baseTime = Date.now() - 28 * 3600000;
+    for (let i = 0; i < 28; i++) {
+      const capturedAt = new Date(baseTime + i * 3600000).toISOString();
+      recordSnapshots(db, 'claude', [
+        { key: 'five_hour', utilization: 75.0, resetsAt: FUTURE_RESET }
+      ], capturedAt);
+    }
+
+    // Recent usage to trigger suspect flag
+    upsertEvents(db, [{
+      requestId: 'req-1', provider: 'claude', sessionId: 'sess-1', project: 'test',
+      model: 'claude-haiku', ts: new Date(baseTime + 27.5 * 3600000).toISOString(),
+      input: 100, output: 50, cacheCreation: 0, cacheRead: 0,
+      cacheCreation1h: 0, cacheCreation5m: 0, webSearch: 0, webFetch: 0,
+      reasoningOutput: 0, isSubagent: 0
+    }]);
+
+    const providerStates = {
+      claude: {
+        ok: true,
+        stale: false,
+        lastSuccessAt: new Date(baseTime + 27.9 * 3600000).toISOString(),
+        error: null,
+        parseErrors: 0,
+        windows: [
+          { key: 'five_hour', label: '5-hour', utilization: 75.0, resetsAt: FUTURE_RESET }
+        ],
+        meta: { plan: 'max' },
+        source: 'statusline_file'
+      }
+    };
+
+    const config = {
+      port: 8990,
+      alertThresholds: [80, 95],
+      providers: { claude: { enabled: true, frozenAfterHours: 6 } },
+      menubar: { providerLabels: { claude: 'C' } }
+    };
+
+    const now = new Date(baseTime + 28 * 3600000);
+    const status = buildStatus({ config, providerStates, db, now });
+
+    // Suspect window should be marked and excluded from menubar
+    assert.ok(status.providers.claude.windows[0].suspect, 'window marked suspect');
+    assert.ok(status.menubar.text.includes('C –%'), 'menubar shows dash for suspect window');
+    assert.ok(!status.menubar.text.includes('75'), '75% not in menubar text');
+
+    db.close();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('status-writer.buildStatus includes credits in output', (t) => {
+  const providerStates = {
+    antigravity: {
+      ok: true,
+      stale: false,
+      lastSuccessAt: '2026-07-15T12:00:00Z',
+      error: null,
+      parseErrors: 0,
+      windows: [
+        { key: 'gemini_bucket', label: 'Gemini models', utilization: 42, resetsAt: FUTURE_RESET }
+      ],
+      meta: {
+        plan: 'Google AI Pro',
+        credits: {
+          prompt: { available: 500, monthly: 50000 },
+          flow: { available: 100, monthly: 150000 }
+        }
+      }
+    }
+  };
+
+  const config = {
+    port: 8990,
+    alertThresholds: [80, 95],
+    providers: { antigravity: { enabled: true } },
+    menubar: { providerLabels: { antigravity: 'A' } }
+  };
+
+  const status = buildStatus({ config, providerStates });
+
+  assert.ok(status.providers.antigravity.credits, 'credits present in output');
+  assert.ok(status.providers.antigravity.credits.prompt, 'prompt credits present');
+  assert.strictEqual(status.providers.antigravity.credits.prompt.available, 500, 'prompt available correct');
+  assert.strictEqual(status.providers.antigravity.credits.prompt.monthly, 50000, 'prompt monthly correct');
+  assert.ok(status.providers.antigravity.credits.flow, 'flow credits present');
+  // Menubar should NOT be affected by 99% monthly credits
+  assert.ok(status.menubar.text.includes('A 42%'), 'menubar shows 5-hour utilization, not monthly credits');
+  assert.ok(!status.menubar.text.includes('99%'), 'menubar does not show monthly percent');
 });

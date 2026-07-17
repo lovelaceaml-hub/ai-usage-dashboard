@@ -395,6 +395,53 @@ export function historyHourly(db, { days, provider } = { days: 90 }) {
 }
 
 /**
+ * The captured_at of the most recent utilization CHANGE for one (provider, windowKey)
+ * key in limit_snapshots. The newest row defines the CURRENT utilization; walking
+ * backwards from there, the first row whose utilization differs from current marks the
+ * moment the value last moved. When every stored row shares the same utilization (the
+ * value has been frozen since we first ever saw it), returns the EARLIEST captured_at
+ * for that key instead. Returns null when there are no rows at all for the key.
+ * @param {DatabaseSync} db
+ * @param {string} provider
+ * @param {string} windowKey
+ * @returns {string|null}
+ */
+export function lastUtilizationChangeAt(db, provider, windowKey) {
+  const rows = db
+    .prepare(
+      `SELECT utilization, captured_at FROM limit_snapshots
+         WHERE provider = ? AND window_key = ?
+         ORDER BY captured_at DESC, id DESC`
+    )
+    .all(provider, windowKey);
+  if (!rows.length) return null;
+
+  const current = rows[0].utilization;
+  for (const row of rows) {
+    if (row.utilization !== current) return row.captured_at;
+  }
+  // Every row has the same utilization — frozen since the earliest sighting we have.
+  return rows[rows.length - 1].captured_at;
+}
+
+/**
+ * Count of usage_events rows for a provider timestamped at or after `sinceIso`. Used to
+ * tell whether local usage kept happening while a provider's reported utilization sat
+ * frozen (see lastUtilizationChangeAt) — a sign the provider's own number, not our
+ * measurement, is stuck.
+ * @param {DatabaseSync} db
+ * @param {string} provider
+ * @param {string} sinceIso
+ * @returns {number}
+ */
+export function eventCountSince(db, provider, sinceIso) {
+  const row = db
+    .prepare(`SELECT COUNT(*) AS c FROM usage_events WHERE provider = ? AND ts >= ?`)
+    .get(provider, sinceIso);
+  return row ? Number(row.c) || 0 : 0;
+}
+
+/**
  * limit_snapshots rows for the last `days` days (powers charts).
  * @param {DatabaseSync} db
  * @param {{days:number, provider?:string}} opts

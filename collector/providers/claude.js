@@ -39,6 +39,41 @@ const STATUSLINE_BUCKETS = {
   seven_day: "Weekly",
 };
 
+// The desktop app's statusline payload fabricates five_hour.resets_at as exactly
+// capturedAt + 3600s (it doesn't actually know the real reset time). We detect that
+// signature and refuse to present it as a real reset.
+const FABRICATED_RESET_GAP_MS = 3_600_000;
+const FABRICATED_RESET_EPSILON_MS = 90_000;
+
+/**
+ * True when resetsAt looks like the desktop statusline's fabricated
+ * `capturedAt + exactly 3600s` value rather than a real reset time. Accepts resetsAt as
+ * epoch seconds or an ISO string. False (never fabricated) on any unparseable input, so the
+ * check self-disables if inputs are missing/malformed rather than hiding real data. Pure,
+ * exported for tests.
+ *
+ * @param {number|string|null|undefined} resetsAt
+ * @param {string|null|undefined} capturedAtIso
+ * @returns {boolean}
+ */
+export function isFabricatedReset(resetsAt, capturedAtIso) {
+  let resetMs;
+  if (typeof resetsAt === "number" && Number.isFinite(resetsAt)) {
+    resetMs = resetsAt * 1000;
+  } else if (typeof resetsAt === "string") {
+    resetMs = Date.parse(resetsAt);
+  } else {
+    return false;
+  }
+  if (!Number.isFinite(resetMs)) return false;
+
+  const capturedMs = typeof capturedAtIso === "string" ? Date.parse(capturedAtIso) : NaN;
+  if (!Number.isFinite(capturedMs)) return false;
+
+  const gap = resetMs - capturedMs;
+  return Math.abs(gap - FABRICATED_RESET_GAP_MS) <= FABRICATED_RESET_EPSILON_MS;
+}
+
 /**
  * GET https://api.anthropic.com/api/oauth/usage — the authoritative source for the
  * account-wide 5-hour/weekly/weekly-per-model limit percentages.
@@ -199,6 +234,9 @@ async function tryStatuslineFallback(ctx) {
   if (!rl || typeof rl !== "object") return null;
 
   const windows = [];
+  const bucketCapturedAt = {};
+  let maxCapturedMs = NaN;
+
   for (const [key, label] of Object.entries(STATUSLINE_BUCKETS)) {
     const bucket = rl[key];
     if (!bucket || typeof bucket !== "object") continue;
@@ -210,22 +248,40 @@ async function tryStatuslineFallback(ctx) {
         : null;
     if (utilization == null) continue;
 
+    // Each bucket carries its own capturedAt (per-bucket, from the merge-preserving
+    // statusline writer); older snapshot files (pre-merge) only have the top-level one.
+    const capturedAtIso = typeof bucket.capturedAt === "string" ? bucket.capturedAt : data.capturedAt ?? null;
+
     let resetsAt = null;
-    if (typeof bucket.resets_at === "number") {
-      resetsAt = new Date(bucket.resets_at * 1000).toISOString();
-    } else if (typeof bucket.resets_at === "string") {
-      resetsAt = bucket.resets_at;
+    if (typeof bucket.resets_at === "number" || typeof bucket.resets_at === "string") {
+      if (isFabricatedReset(bucket.resets_at, capturedAtIso)) {
+        resetsAt = null; // fabricated by the desktop app; keep utilization, drop the fake reset
+      } else if (typeof bucket.resets_at === "number") {
+        resetsAt = new Date(bucket.resets_at * 1000).toISOString();
+      } else {
+        resetsAt = bucket.resets_at;
+      }
     }
 
     windows.push({ key, label, utilization, resetsAt });
+
+    if (capturedAtIso) {
+      bucketCapturedAt[key] = capturedAtIso;
+      const ms = Date.parse(capturedAtIso);
+      if (Number.isFinite(ms) && (!Number.isFinite(maxCapturedMs) || ms > maxCapturedMs)) {
+        maxCapturedMs = ms;
+      }
+    }
   }
 
   if (windows.length === 0) return null;
 
+  const capturedAt = Number.isFinite(maxCapturedMs) ? new Date(maxCapturedMs).toISOString() : data.capturedAt ?? null;
+
   return {
     windows,
     // capturedAt lets the caller decide staleness; we never refuse to return old data here.
-    meta: { plan: "max", extraUsage: null, capturedAt: data.capturedAt ?? null },
+    meta: { plan: "max", extraUsage: null, capturedAt, bucketCapturedAt },
     source: "statusline_file",
   };
 }

@@ -109,11 +109,11 @@ function renderProviderCard(provider, data) {
   let body;
   if (!data.ok && data.error) {
     body = `${emptyState("Couldn't check usage", `The last request failed: ${data.error}. Showing the most recent numbers below; we'll try again shortly.`)}
-      ${windows.length ? `<div class="ring-grid">${windows.map((w) => limitGaugeRing({ label: w.label, pct: w.utilization, resetsAt: w.resetsAt, stale: true, expired: !!w.expired })).join('')}</div>` : ''}`;
+      ${windows.length ? `<div class="ring-grid">${windows.map((w) => limitGaugeRing({ label: w.label, pct: w.utilization, resetsAt: w.resetsAt, stale: true, expired: !!w.expired, suspect: !!w.suspect })).join('')}</div>` : ''}`;
   } else if (!windows.length) {
     body = emptyState('No data yet', `Haven't seen a usage reading for ${label} yet.`);
   } else {
-    body = `<div class="ring-grid">${windows.map((w) => limitGaugeRing({ label: w.label, pct: w.utilization, resetsAt: w.resetsAt, stale: !!data.stale, expired: !!w.expired })).join('')}</div>`;
+    body = `<div class="ring-grid">${windows.map((w) => limitGaugeRing({ label: w.label, pct: w.utilization, resetsAt: w.resetsAt, stale: !!data.stale, expired: !!w.expired, suspect: !!w.suspect })).join('')}</div>`;
   }
 
   const footerText = data.ok && !data.stale
