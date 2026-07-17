@@ -25,7 +25,7 @@ import { applyEvents, rebuildAll } from './lib/rollups.js';
 import { ProviderError } from './lib/provider-error.js';
 import { buildStatus, writeStatus, isExpiredWindow } from './lib/status-writer.js';
 import { startServer } from './lib/http-server.js';
-import { checkAndNotify } from './lib/notify.js';
+import { checkAndNotify, checkResetNotifications } from './lib/notify.js';
 import { maybeKickstartRefresh } from './lib/claude-auto-refresh.js';
 import * as claudeProvider from './providers/claude.js';
 import * as codexProvider from './providers/codex.js';
@@ -294,6 +294,12 @@ function refreshStatus() {
     checkAndNotify(db, alerts, providerStates, config, log);
   } catch (err) {
     log('warn', `notify check failed: ${(err && /** @type {any} */ (err).message) || err}`);
+  }
+  // Fire "limit has reset" notifications for providers that just freed up.
+  try {
+    checkResetNotifications(db, providerStates, config, log);
+  } catch (err) {
+    log('warn', `reset-notify check failed: ${(err && /** @type {any} */ (err).message) || err}`);
   }
   return statusObj;
 }

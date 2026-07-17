@@ -105,6 +105,114 @@ export function checkAndNotify(db, alerts, providerStates, config, log) {
   }
 }
 
+const MAXED_THRESHOLD = 99.5;
+
+/**
+ * Turn a snake_case window key into a friendly fallback label, e.g.
+ * "seven_day" -> "Seven Day".
+ * @param {string} key
+ * @returns {string}
+ */
+function friendlyLabel(key) {
+  return String(key)
+    .split('_')
+    .filter(Boolean)
+    .map((part) => part[0].toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
+/**
+ * Check each provider's windows for a MAXED -> RESET transition and fire a
+ * one-time "limit has reset" notification. Distinct from checkAndNotify's
+ * 80/95% threshold alerts. Uses the reset_arm table to remember which window
+ * a provider was maxed out on, then fires once that window's reset has
+ * actually passed (or a new period has begun) and nothing on that same
+ * window key is currently maxed.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {Record<string, {windows: Array<{key:string, label?:string, utilization:number|null, resetsAt:string|null}>}>} providerStates
+ * @param {any} config
+ * @param {(level:string, msg:string) => void} log
+ * @param {{now?: Date, fire?: (message:string, log:(level:string,msg:string)=>void) => void}} [opts]
+ */
+export function checkResetNotifications(db, providerStates, config, log, opts) {
+  const notifyOnReset = config?.notifications?.notifyOnReset !== false;
+  if (!notifyOnReset) return;
+
+  const now = (opts && opts.now) || new Date();
+  const fire = (opts && opts.fire) || fireNotification;
+
+  const getArm = db.prepare(
+    'SELECT window_key, armed_resets_at FROM reset_arm WHERE provider = ?'
+  );
+  const upsertArm = db.prepare(
+    `INSERT OR REPLACE INTO reset_arm (provider, window_key, armed_resets_at)
+       VALUES (?, ?, ?)`
+  );
+  const deleteArm = db.prepare('DELETE FROM reset_arm WHERE provider = ?');
+
+  for (const provider of Object.keys(providerStates || {})) {
+    try {
+      const pState = providerStates[provider];
+      const allWindows = (pState && pState.windows) || [];
+
+      // Only windows we can actually track a reset for: not expired, has a
+      // usable utilization reading, and a valid, non-null ISO resetsAt.
+      const liveWindows = allWindows.filter((w) => {
+        if (!w || w.utilization == null || !w.resetsAt) return false;
+        const t = new Date(w.resetsAt).getTime();
+        if (!Number.isFinite(t)) return false;
+        return t > now.getTime(); // not expired
+      });
+      const maxedWindows = liveWindows.filter((w) => w.utilization >= MAXED_THRESHOLD);
+
+      // --- FIRE check (using the arm state as it was BEFORE this poll's arming) ---
+      const existing = getArm.get(provider);
+      if (existing) {
+        const armedKey = existing.window_key;
+        const armedResetsAt = existing.armed_resets_at;
+        const currentSameKey = allWindows.find((w) => w && w.key === armedKey);
+
+        const resetPassed =
+          !!armedResetsAt && new Date(armedResetsAt).getTime() <= now.getTime();
+        const resetAdvanced =
+          !!currentSameKey &&
+          !!currentSameKey.resetsAt &&
+          currentSameKey.resetsAt !== armedResetsAt;
+        const currentlyMaxedSameKey = maxedWindows.some((w) => w.key === armedKey);
+
+        if ((resetPassed || resetAdvanced) && !currentlyMaxedSameKey) {
+          const providerName = PROVIDER_NAMES[provider] || provider;
+          const windowLabel = (currentSameKey && currentSameKey.label) || friendlyLabel(armedKey);
+          const message = `${providerName}'s ${windowLabel} limit has reset — you're good to go.`;
+          fire(message, log);
+          deleteArm.run(provider);
+        }
+      }
+
+      // --- ARM (re-check current state; the fire step above may have cleared it) ---
+      if (maxedWindows.length > 0) {
+        let binding = maxedWindows[0];
+        for (const w of maxedWindows) {
+          if (new Date(w.resetsAt).getTime() > new Date(binding.resetsAt).getTime()) {
+            binding = w;
+          }
+        }
+        const current = getArm.get(provider);
+        if (!current || current.window_key !== binding.key || current.armed_resets_at !== binding.resetsAt) {
+          upsertArm.run(provider, binding.key, binding.resetsAt);
+        }
+      }
+    } catch (err) {
+      try {
+        log('warn', `notify: reset-check failed for provider ${provider}: ${(err && err.message) || err}`);
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
 /**
  * Fire a macOS notification via osascript.
  * @param {string} message

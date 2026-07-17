@@ -87,31 +87,91 @@ final class MenuController: NSObject, NSMenuDelegate {
             let provider = stale ? nil : status?.providers?[name]
             let gauge = providerGauge(name: name, provider: provider)
 
-            b.title = display + " "   // small gap before the ring
+            var titlePrefix = display + " "
+            if let binding = bindingMaxedWindow(provider: provider),
+               let compact = compactCountdown(binding.resetsAt) {
+                titlePrefix = display + " " + compact + " "
+            }
+            b.title = titlePrefix
             b.image = RingGauge.image(fraction: gauge.fraction, color: gauge.color, hasData: gauge.hasData)
             b.imagePosition = .imageRight
             b.toolTip = tooltip(name: name, display: display, provider: provider, stale: stale)
         }
     }
 
-    /// The representative "how close to running out" value for a provider's ring:
-    /// its busiest live window (for Antigravity, the Gemini pool when present).
+    /// The representative "how much headroom is LEFT" value for a provider's
+    /// ring: it starts full (green) and drains toward empty (red) as usage
+    /// approaches the limit — the inverse of the raw utilization number.
     private func providerGauge(name: String, provider p: Provider?) -> (fraction: CGFloat, color: NSColor, hasData: Bool) {
         guard let w = primaryWindow(name: name, provider: p), let u = w.utilization else {
             return (0, NSColor.systemGray, false)
         }
-        return (CGFloat(u / 100.0), MenuTheme.utilizationColor(u), true)
+        let remaining = max(0, min(100, 100 - u))
+        return (CGFloat(remaining / 100.0), MenuTheme.remainingColor(remaining), true)
     }
 
-    /// The window whose percentage represents the provider: the highest-utilization
-    /// live (non-expired, non-suspect) window — but Antigravity always prefers its
-    /// Gemini pool, matching the dashboard and Anthony's request.
+    /// The window whose percentage represents the provider's ring:
+    ///   - Claude prefers its 5-hour window (key "five_hour", falling back to
+    ///     label "5-hour", then the busiest live window) so the ring reflects
+    ///     the fast-moving short window even while a longer window is maxed.
+    ///   - Antigravity always prefers its Gemini pool.
+    ///   - Codex uses the busiest live window (only one today).
     private func primaryWindow(name: String, provider p: Provider?) -> Window? {
         let live = (p?.windows ?? []).filter { $0.expired != true && $0.suspect != true && $0.utilization != nil }
+        if name == "claude" {
+            if let fiveHour = live.first(where: { $0.key == "five_hour" }) {
+                return fiveHour
+            }
+            if let fiveHour = live.first(where: { $0.label == "5-hour" }) {
+                return fiveHour
+            }
+            return live.max { ($0.utilization ?? 0) < ($1.utilization ?? 0) }
+        }
         if name == "antigravity", let gem = live.first(where: { $0.key == "gemini_bucket" }) {
             return gem
         }
         return live.max { ($0.utilization ?? 0) < ($1.utilization ?? 0) }
+    }
+
+    /// Live windows that are effectively maxed out (>= 99.5%). "Live" means
+    /// not expired, not suspect, and has a utilization value.
+    private func maxedWindows(provider p: Provider?) -> [Window] {
+        (p?.windows ?? []).filter {
+            $0.expired != true && $0.suspect != true &&
+            ($0.utilization ?? 0) >= 99.5
+        }
+    }
+
+    /// Among the maxed windows, the one that binds longest — the latest
+    /// resetsAt that we can actually parse. Windows with nil/unparseable
+    /// resetsAt can't be the binding window (we'd have nothing to count down).
+    private func bindingMaxedWindow(provider p: Provider?) -> Window? {
+        let maxed = maxedWindows(provider: p)
+        return maxed
+            .compactMap { w -> (Window, Date)? in
+                guard let d = StatusHelpers.parseISO(w.resetsAt) else { return nil }
+                return (w, d)
+            }
+            .max { $0.1 < $1.1 }
+            .map { $0.0 }
+    }
+
+    /// Compact single-unit countdown for the menu-bar title, e.g. "4d", "3h",
+    /// "12m". Returns nil when resetsAt is missing, unparseable, or already past.
+    private func compactCountdown(_ resetsAt: String?) -> String? {
+        guard let target = StatusHelpers.parseISO(resetsAt) else { return nil }
+        let seconds = target.timeIntervalSinceNow
+        guard seconds > 0 else { return nil }
+        let minutes = seconds / 60
+        let hours = minutes / 60
+        let days = hours / 24
+        if hours >= 24 {
+            return "\(Int(days))d"
+        } else if minutes >= 60 {
+            return "\(Int(hours))h"
+        } else {
+            return "\(max(1, Int(minutes)))m"
+        }
     }
 
     private func tooltip(name: String, display: String, provider p: Provider?, stale: Bool) -> String {
@@ -127,6 +187,15 @@ final class MenuController: NSObject, NSMenuDelegate {
         let resets = w.resetsFriendly ?? StatusHelpers.friendlyTime(w.resetsAt)
         var line = "\(display) · \(label) \(pct)%"
         if let resets { line += " · resets \(resets)" }
+        if let binding = bindingMaxedWindow(provider: p) {
+            let bindingResets = binding.resetsFriendly ?? StatusHelpers.friendlyTime(binding.resetsAt)
+            let bindingLabel = binding.label ?? binding.key ?? "a window"
+            if let bindingResets {
+                line += " · \(bindingLabel) maxed, resets \(bindingResets)"
+            } else {
+                line += " · \(bindingLabel) maxed"
+            }
+        }
         return "\(line)\n\(footer)"
     }
 
@@ -138,7 +207,7 @@ final class MenuController: NSObject, NSMenuDelegate {
         let isRight = event?.type == .rightMouseUp
             || (event?.modifierFlags.contains(.control) ?? false)
         if isRight {
-            showDetailMenu(from: sender)
+            showDetailMenu(from: sender, name: name)
         } else {
             openProviderApp(name)
         }
@@ -157,19 +226,19 @@ final class MenuController: NSObject, NSMenuDelegate {
         ws.openApplication(at: url, configuration: cfg, completionHandler: nil)
     }
 
-    /// Pops the detailed card menu anchored under the clicked item. Uses
-    /// NSMenu.popUp(...) rather than assigning statusItem.menu so left-clicks
-    /// keep opening the app.
-    private func showDetailMenu(from button: NSStatusBarButton) {
+    /// Pops the detailed card menu anchored under the clicked item, showing
+    /// ONLY the clicked provider's card. Uses NSMenu.popUp(...) rather than
+    /// assigning statusItem.menu so left-clicks keep opening the app.
+    private func showDetailMenu(from button: NSStatusBarButton, name: String) {
         refresh()
-        rebuildDetailMenu(lastStatus)
+        rebuildDetailMenu(lastStatus, only: name)
         let point = NSPoint(x: 0, y: button.bounds.height + 5)
         detailMenu.popUp(positioning: nil, at: point, in: button)
     }
 
     // MARK: - Detail menu (the card view)
 
-    private func rebuildDetailMenu(_ status: Status?) {
+    private func rebuildDetailMenu(_ status: Status?, only name: String) {
         detailMenu.removeAllItems()
 
         let stale = status == nil || StatusHelpers.isStale(generatedAt: status?.generatedAt)
@@ -180,19 +249,17 @@ final class MenuController: NSObject, NSMenuDelegate {
             return
         }
 
-        let providers = status?.providers
-        let names = StatusHelpers.orderedProviderNames(providers)
-        if names.isEmpty {
-            detailMenu.addItem(disabledItem("No providers reporting"))
+        guard let p = status?.providers?[name] else {
+            detailMenu.addItem(disabledItem("\(StatusHelpers.displayName(name)) — no data yet"))
+            detailMenu.addItem(.separator())
+            addActionItems()
+            return
         }
-        for (index, name) in names.enumerated() {
-            guard let p = providers?[name] else { continue }
-            if index > 0 { detailMenu.addItem(.separator()) }
-            let item = NSMenuItem()
-            item.isEnabled = false
-            item.view = ProviderCardView(name: name, provider: p)
-            detailMenu.addItem(item)
-        }
+
+        let item = NSMenuItem()
+        item.isEnabled = false
+        item.view = ProviderCardView(name: name, provider: p)
+        detailMenu.addItem(item)
 
         detailMenu.addItem(.separator())
         addActionItems()

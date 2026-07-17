@@ -120,6 +120,15 @@ CREATE TABLE IF NOT EXISTS notify_state (
   armed_resets_at TEXT                        -- re-fire allowed when resets_at changes
 );
 
+-- Tracks a provider's currently-maxed-out window so we can fire a "limit has
+-- reset" notification the moment it frees up. One row per provider (a
+-- provider only ever arms on its single latest-resetting maxed window).
+CREATE TABLE IF NOT EXISTS reset_arm (
+  provider        TEXT PRIMARY KEY,
+  window_key      TEXT NOT NULL,
+  armed_resets_at TEXT                        -- the binding window's resetsAt when armed
+);
+
 CREATE TABLE IF NOT EXISTS file_cursors (
   path       TEXT PRIMARY KEY,
   inode      INTEGER,

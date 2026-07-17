@@ -32,6 +32,14 @@ enum MenuTheme {
         return NSColor.systemGreen
     }
 
+    /// Menu-bar ring colour by how much headroom is LEFT (the ring drains as
+    /// usage grows, so this is the inverse sense of utilizationColor).
+    static func remainingColor(_ remainingPct: Double) -> NSColor {
+        if remainingPct > 50 { return NSColor.systemGreen }
+        if remainingPct > 20 { return NSColor.systemOrange }
+        return NSColor.systemRed
+    }
+
     static var barTrack: NSColor { NSColor.quaternaryLabelColor }
     static func softFill(_ color: NSColor) -> NSColor { color.withAlphaComponent(0.14) }
 }
