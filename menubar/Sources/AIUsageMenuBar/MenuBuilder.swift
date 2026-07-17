@@ -1,27 +1,47 @@
 import AppKit
 
-/// Owns the menu-bar status item and its dropdown menu. Reads data/status.json
-/// on a timer and whenever the menu is about to open, and renders everything
-/// defensively so malformed or missing JSON can never crash the app.
+/// Owns one menu-bar status item PER provider (Claude, Codex, Antigravity),
+/// each showing the provider name plus a small ring gauge for how close that
+/// provider is to running out. Left-click a provider opens its app; right-click
+/// (or Control-click) opens the detailed card view. Reads data/status.json on a
+/// timer and renders everything defensively so malformed/missing JSON never
+/// crashes the app.
 final class MenuController: NSObject, NSMenuDelegate {
-    private let statusItem: NSStatusItem
-    private let menu = NSMenu()
+    /// Display order, left to right.
+    private let providerOrder = ["claude", "codex", "antigravity"]
+
+    /// Which app each provider name opens on left-click.
+    private let bundleIds: [String: String] = [
+        "claude": "com.anthropic.claudefordesktop",
+        "codex": "com.openai.codex",          // the ChatGPT desktop app — Codex's home
+        "antigravity": "com.google.antigravity",
+    ]
+
+    private var statusItems: [String: NSStatusItem] = [:]
+    private let detailMenu = NSMenu()
     private var timer: Timer?
     private let statusPath: String
     private var lastStatus: Status?
 
-    private let titleFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+    private let titleFont = NSFont.systemFont(ofSize: 13, weight: .regular)
     private let fallbackDashboardURL = "http://127.0.0.1:8990"
 
     override init() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusPath = ProcessInfo.processInfo.environment["AI_USAGE_STATUS_PATH"]
             ?? "/Users/anthony/Projects/ai-usage-dashboard/data/status.json"
         super.init()
 
-        menu.delegate = self
-        menu.autoenablesItems = false
-        statusItem.menu = menu
+        detailMenu.delegate = self
+        detailMenu.autoenablesItems = false
+
+        // Create the items in reverse so the first provider (Claude) ends up
+        // left-most in the menu bar. macOS inserts each new status item to the
+        // left of the app's previous ones. (The user can ⌘-drag to reorder.)
+        for name in providerOrder.reversed() {
+            let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+            configureButton(item, name: name)
+            statusItems[name] = item
+        }
 
         refresh()
 
@@ -29,6 +49,19 @@ final class MenuController: NSObject, NSMenuDelegate {
         t.tolerance = 5
         RunLoop.main.add(t, forMode: .common)
         timer = t
+    }
+
+    private func configureButton(_ item: NSStatusItem, name: String) {
+        guard let b = item.button else { return }
+        b.font = titleFont
+        b.imagePosition = .imageRight
+        b.imageHugsTitle = true
+        b.target = self
+        b.action = #selector(statusClicked(_:))
+        // Fire our action on BOTH mouse buttons so we can tell open-app (left)
+        // from show-details (right) inside the handler.
+        b.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        b.tag = providerOrder.firstIndex(of: name) ?? 0
     }
 
     // MARK: - Loading
@@ -41,172 +74,150 @@ final class MenuController: NSObject, NSMenuDelegate {
     @objc private func refresh() {
         let status = loadStatus()
         lastStatus = status
-        updateTitle(status)
-        rebuildMenu(status)
+        updateStatusItems(status)
     }
 
-    // MARK: - Title
+    // MARK: - Menu-bar items (name + ring)
 
-    private func updateTitle(_ status: Status?) {
-        guard let button = statusItem.button else { return }
-        button.font = titleFont
-
+    private func updateStatusItems(_ status: Status?) {
         let stale = status == nil || StatusHelpers.isStale(generatedAt: status?.generatedAt)
-        if stale {
-            // Plain title respects the menu-bar appearance (light/dark) automatically.
-            button.title = "AI –"
-            button.toolTip = nil
-            debugDump(title: "AI –", attention: false)
+        for name in providerOrder {
+            guard let item = statusItems[name], let b = item.button else { continue }
+            let display = StatusHelpers.displayName(name)
+            let provider = stale ? nil : status?.providers?[name]
+            let gauge = providerGauge(name: name, provider: provider)
+
+            b.title = display + " "   // small gap before the ring
+            b.image = RingGauge.image(fraction: gauge.fraction, color: gauge.color, hasData: gauge.hasData)
+            b.imagePosition = .imageRight
+            b.toolTip = tooltip(name: name, display: display, provider: provider, stale: stale)
+        }
+    }
+
+    /// The representative "how close to running out" value for a provider's ring:
+    /// its busiest live window (for Antigravity, the Gemini pool when present).
+    private func providerGauge(name: String, provider p: Provider?) -> (fraction: CGFloat, color: NSColor, hasData: Bool) {
+        guard let w = primaryWindow(name: name, provider: p), let u = w.utilization else {
+            return (0, NSColor.systemGray, false)
+        }
+        return (CGFloat(u / 100.0), MenuTheme.utilizationColor(u), true)
+    }
+
+    /// The window whose percentage represents the provider: the highest-utilization
+    /// live (non-expired, non-suspect) window — but Antigravity always prefers its
+    /// Gemini pool, matching the dashboard and Anthony's request.
+    private func primaryWindow(name: String, provider p: Provider?) -> Window? {
+        let live = (p?.windows ?? []).filter { $0.expired != true && $0.suspect != true && $0.utilization != nil }
+        if name == "antigravity", let gem = live.first(where: { $0.key == "gemini_bucket" }) {
+            return gem
+        }
+        return live.max { ($0.utilization ?? 0) < ($1.utilization ?? 0) }
+    }
+
+    private func tooltip(name: String, display: String, provider p: Provider?, stale: Bool) -> String {
+        let footer = "Click to open \(display) · right-click for details"
+        if stale || p == nil {
+            return "AI Usage — collector not running\n\(footer)"
+        }
+        guard let w = primaryWindow(name: name, provider: p), let u = w.utilization else {
+            return "\(display) — no data yet\n\(footer)"
+        }
+        let label = w.label ?? w.key ?? "usage"
+        let pct = Int(u.rounded())
+        let resets = w.resetsFriendly ?? StatusHelpers.friendlyTime(w.resetsAt)
+        var line = "\(display) · \(label) \(pct)%"
+        if let resets { line += " · resets \(resets)" }
+        return "\(line)\n\(footer)"
+    }
+
+    // MARK: - Clicks
+
+    @objc private func statusClicked(_ sender: NSStatusBarButton) {
+        let name = providerOrder.indices.contains(sender.tag) ? providerOrder[sender.tag] : providerOrder[0]
+        let event = NSApp.currentEvent
+        let isRight = event?.type == .rightMouseUp
+            || (event?.modifierFlags.contains(.control) ?? false)
+        if isRight {
+            showDetailMenu(from: sender)
+        } else {
+            openProviderApp(name)
+        }
+    }
+
+    private func openProviderApp(_ name: String) {
+        guard let bundleId = bundleIds[name] else { return }
+        let ws = NSWorkspace.shared
+        guard let url = ws.urlForApplication(withBundleIdentifier: bundleId) else {
+            // App not found — fall back to the dashboard so the click still does something.
+            openDashboard()
             return
         }
-
-        let text = status?.menubar?.text ?? "AI –"
-        let attention = status?.menubar?.attention ?? false
-        if attention {
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: titleFont,
-                .foregroundColor: NSColor.systemOrange,
-            ]
-            button.attributedTitle = NSAttributedString(string: text, attributes: attrs)
-        } else {
-            button.title = text
-        }
-        button.toolTip = status?.menubar?.tooltip
-        debugDump(title: text, attention: attention)
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.activates = true
+        ws.openApplication(at: url, configuration: cfg, completionHandler: nil)
     }
 
-    /// When AI_USAGE_DEBUG=1, print the rendered menu-bar title. No effect in
-    /// normal use (the app is launched without that variable set).
-    private func debugDump(title: String, attention: Bool) {
-        guard ProcessInfo.processInfo.environment["AI_USAGE_DEBUG"] == "1" else { return }
-        FileHandle.standardError.write(
-            Data("MENUBAR_TITLE=\(title)\tattention=\(attention)\n".utf8)
-        )
+    /// Pops the detailed card menu anchored under the clicked item. Uses
+    /// NSMenu.popUp(...) rather than assigning statusItem.menu so left-clicks
+    /// keep opening the app.
+    private func showDetailMenu(from button: NSStatusBarButton) {
+        refresh()
+        rebuildDetailMenu(lastStatus)
+        let point = NSPoint(x: 0, y: button.bounds.height + 5)
+        detailMenu.popUp(positioning: nil, at: point, in: button)
     }
 
-    // MARK: - Menu
+    // MARK: - Detail menu (the card view)
 
-    private func rebuildMenu(_ status: Status?) {
-        menu.removeAllItems()
+    private func rebuildDetailMenu(_ status: Status?) {
+        detailMenu.removeAllItems()
 
         let stale = status == nil || StatusHelpers.isStale(generatedAt: status?.generatedAt)
         if stale {
-            menu.addItem(disabledItem("Collector not running — open dashboard for help"))
-            menu.addItem(.separator())
-            addActionItems(includeRefresh: true)
+            detailMenu.addItem(disabledItem("Collector not running — open dashboard for help"))
+            detailMenu.addItem(.separator())
+            addActionItems()
             return
         }
 
         let providers = status?.providers
         let names = StatusHelpers.orderedProviderNames(providers)
-
         if names.isEmpty {
-            menu.addItem(disabledItem("No providers reporting"))
+            detailMenu.addItem(disabledItem("No providers reporting"))
         }
-
-        for name in names {
+        for (index, name) in names.enumerated() {
             guard let p = providers?[name] else { continue }
-            addProviderSection(name: name, provider: p)
+            if index > 0 { detailMenu.addItem(.separator()) }
+            let item = NSMenuItem()
+            item.isEnabled = false
+            item.view = ProviderCardView(name: name, provider: p)
+            detailMenu.addItem(item)
         }
 
-        menu.addItem(.separator())
-        addActionItems(includeRefresh: true)
+        detailMenu.addItem(.separator())
+        addActionItems()
     }
 
-    private func addProviderSection(name: String, provider p: Provider) {
-        // Header: "Claude — Max plan"  (plan capitalized; omitted when null)
-        var header = StatusHelpers.displayName(name)
-        if let plan = p.plan, !plan.isEmpty {
-            header += " — \(StatusHelpers.displayName(plan)) plan"
-        }
-        if p.stale == true, let asOf = StatusHelpers.shortTime(p.lastSuccessAt) {
-            header += " (as of \(asOf))"
-        }
-        menu.addItem(disabledItem(header, bold: true))
-
-        let windows = p.windows ?? []
-        if windows.isEmpty {
-            menu.addItem(disabledItem("no data yet", indent: 1))
-            return
-        }
-
-        for w in windows {
-            let label = w.label ?? w.key ?? "window"
-            let expired = w.expired == true
-            let suspect = w.suspect == true
-            let pct: String
-            if expired || suspect {
-                // Expired: the window already reset. Suspect: the official number has
-                // been stuck for hours. Either way the old percentage is not current.
-                pct = "–%"
-            } else if let u = w.utilization {
-                pct = "\(Int(u.rounded()))%"
-            } else {
-                pct = "–%"
-            }
-            menu.addItem(disabledItem("\(label)   \(pct)", indent: 1))
-
-            // Reset info gets its own indented secondary line under the percentage,
-            // rather than trailing "· ..." text on the same line — easier to read at
-            // a glance. Prefer the collector's precomputed resetsFriendly, falling
-            // back to the local formatter for older status.json files.
-            let resets = w.resetsFriendly ?? StatusHelpers.friendlyTime(w.resetsAt)
-            if suspect && !expired {
-                menu.addItem(disabledItem("official number looks stuck, awaiting fresh data", indent: 2))
-            } else if expired {
-                if let resets {
-                    menu.addItem(disabledItem("window reset \(resets), awaiting fresh data", indent: 2))
-                } else {
-                    menu.addItem(disabledItem("window reset, awaiting fresh data", indent: 2))
-                }
-            } else if let resets {
-                // resetsCountdown is only ever present for a genuinely live window
-                // (see status-writer.js) — never fabricated for expired/suspect ones,
-                // which are already handled above.
-                if let countdown = w.resetsCountdown {
-                    menu.addItem(disabledItem("resets \(resets)  ·  \(countdown)", indent: 2))
-                } else {
-                    menu.addItem(disabledItem("resets \(resets)", indent: 2))
-                }
-            }
-        }
-
-        if let hint = p.hint, !hint.isEmpty {
-            menu.addItem(disabledItem(hint, indent: 1))
-        }
-    }
-
-    private func addActionItems(includeRefresh: Bool) {
+    private func addActionItems() {
         let open = NSMenuItem(title: "Open Dashboard", action: #selector(openDashboard), keyEquivalent: "d")
         open.target = self
-        open.isEnabled = true
-        menu.addItem(open)
+        detailMenu.addItem(open)
 
-        if includeRefresh {
-            let refreshItem = NSMenuItem(title: "Refresh now", action: #selector(refresh), keyEquivalent: "")
-            refreshItem.target = self
-            refreshItem.isEnabled = true
-            menu.addItem(refreshItem)
-        }
+        let refreshItem = NSMenuItem(title: "Refresh now", action: #selector(refresh), keyEquivalent: "")
+        refreshItem.target = self
+        detailMenu.addItem(refreshItem)
 
-        menu.addItem(.separator())
+        detailMenu.addItem(.separator())
 
         let quit = NSMenuItem(title: "Quit AI Usage", action: #selector(quit), keyEquivalent: "q")
         quit.target = self
-        quit.isEnabled = true
-        menu.addItem(quit)
+        detailMenu.addItem(quit)
     }
 
-    private func disabledItem(_ title: String, bold: Bool = false, indent: Int = 0) -> NSMenuItem {
+    private func disabledItem(_ title: String, indent: Int = 0) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         item.isEnabled = false
         item.indentationLevel = indent
-        if bold {
-            item.attributedTitle = NSAttributedString(
-                string: title,
-                attributes: [.font: NSFont.boldSystemFont(ofSize: NSFont.systemFontSize)]
-            )
-        }
         return item
     }
 

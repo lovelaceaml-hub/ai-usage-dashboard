@@ -1,0 +1,297 @@
+import AppKit
+
+/// Visual building blocks for the dropdown. Each provider is rendered as ONE
+/// custom NSView (a "card") hosted in a single NSMenuItem, so we control every
+/// pixel of spacing, colour, and the usage bars — instead of a stack of plain
+/// text menu items. All colours are semantic or brand constants so light and
+/// dark menu-bar appearances both look right.
+enum MenuTheme {
+    static let width: CGFloat = 340
+    static let hPad: CGFloat = 14
+    static let rowHeight: CGFloat = 28
+    static let headerHeight: CGFloat = 30
+    static let padTop: CGFloat = 4
+    static let padBottom: CGFloat = 10
+    static let labelColumnWidth: CGFloat = 96
+    static let pctColumnWidth: CGFloat = 40
+
+    /// Brand accent per provider — matches the dashboard's tab dots.
+    static func brandColor(_ name: String) -> NSColor {
+        switch name.lowercased() {
+        case "claude": return NSColor(srgbRed: 0.85, green: 0.46, blue: 0.34, alpha: 1)      // #D97757
+        case "codex": return NSColor(srgbRed: 0.13, green: 0.66, blue: 0.53, alpha: 1)       // #22A888
+        case "antigravity": return NSColor(srgbRed: 0.49, green: 0.42, blue: 0.96, alpha: 1) // #7C6BF5
+        default: return NSColor.systemGray
+        }
+    }
+
+    /// Usage bar / percentage colour by how full the window is.
+    static func utilizationColor(_ pct: Double) -> NSColor {
+        if pct >= 90 { return NSColor.systemRed }
+        if pct >= 70 { return NSColor.systemOrange }
+        return NSColor.systemGreen
+    }
+
+    static var barTrack: NSColor { NSColor.quaternaryLabelColor }
+    static func softFill(_ color: NSColor) -> NSColor { color.withAlphaComponent(0.14) }
+}
+
+// MARK: - Menu-bar ring gauge
+
+/// Draws the little ring shown next to each provider name in the menu bar. The
+/// ring fills clockwise from the top as the provider gets closer to running out,
+/// coloured green → amber → red. `hasData == false` draws just the empty track.
+enum RingGauge {
+    static func image(fraction: CGFloat, color: NSColor, hasData: Bool, diameter: CGFloat = 13) -> NSImage {
+        let size = NSSize(width: diameter, height: diameter)
+        let image = NSImage(size: size, flipped: false) { rect in
+            let lineWidth: CGFloat = 2.2
+            let inset = lineWidth / 2 + 0.5
+            let center = NSPoint(x: rect.midX, y: rect.midY)
+            let radius = (rect.width - inset * 2) / 2
+
+            // Track (always visible so an empty/low ring still reads as a ring).
+            let track = NSBezierPath()
+            track.appendArc(withCenter: center, radius: radius, startAngle: 0, endAngle: 360)
+            track.lineWidth = lineWidth
+            NSColor(white: 0.5, alpha: 0.4).setStroke()
+            track.stroke()
+
+            // Progress arc, clockwise from 12 o'clock.
+            let f = max(0, min(1, fraction))
+            if hasData && f > 0 {
+                let start: CGFloat = 90
+                let end = start - 360 * f
+                let arc = NSBezierPath()
+                arc.appendArc(withCenter: center, radius: radius, startAngle: start, endAngle: end, clockwise: true)
+                arc.lineWidth = lineWidth
+                arc.lineCapStyle = .round
+                color.setStroke()
+                arc.stroke()
+            }
+            return true
+        }
+        image.isTemplate = false   // keep the green/amber/red colour
+        return image
+    }
+}
+
+// MARK: - Small reusable pieces
+
+/// A rounded progress bar: a full-width track with a colour fill for `fraction`.
+final class BarView: NSView {
+    var fraction: CGFloat = 0
+    var fillColor: NSColor = .systemGreen
+    var trackColor: NSColor = MenuTheme.barTrack
+
+    override func draw(_ dirtyRect: NSRect) {
+        let h: CGFloat = 6
+        let y = (bounds.height - h) / 2
+        let track = NSBezierPath(
+            roundedRect: NSRect(x: 0, y: y, width: bounds.width, height: h),
+            xRadius: h / 2, yRadius: h / 2
+        )
+        trackColor.setFill()
+        track.fill()
+
+        let f = max(0, min(1, fraction))
+        guard f > 0 else { return }
+        let w = max(h, f * bounds.width) // keep a rounded nub visible for tiny values
+        let fill = NSBezierPath(
+            roundedRect: NSRect(x: 0, y: y, width: w, height: h),
+            xRadius: h / 2, yRadius: h / 2
+        )
+        fillColor.setFill()
+        fill.fill()
+    }
+}
+
+/// A single-line label with no background or border.
+func menuLabel(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular,
+               color: NSColor, mono: Bool = false, align: NSTextAlignment = .left) -> NSTextField {
+    let f = NSTextField(labelWithString: text)
+    f.font = mono
+        ? NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
+        : NSFont.systemFont(ofSize: size, weight: weight)
+    f.textColor = color
+    f.alignment = align
+    f.lineBreakMode = .byTruncatingTail
+    return f
+}
+
+/// A rounded "pill" badge sized to its text (e.g. "MAX", "↻ 1h 15m").
+func pill(_ text: String, size: CGFloat, weight: NSFont.Weight = .medium,
+          textColor: NSColor, background: NSColor) -> NSView {
+    let label = menuLabel(text, size: size, weight: weight, color: textColor, align: .center)
+    label.sizeToFit()
+    let tw = ceil(label.frame.width)
+    let th = ceil(label.frame.height)
+    let padH: CGFloat = 7
+    let padV: CGFloat = 2
+    let container = NSView(frame: NSRect(x: 0, y: 0, width: tw + padH * 2, height: th + padV * 2))
+    container.wantsLayer = true
+    container.layer?.cornerRadius = (th + padV * 2) / 2
+    container.layer?.backgroundColor = background.cgColor
+    label.frame = NSRect(x: padH, y: padV, width: tw, height: th)
+    container.addSubview(label)
+    return container
+}
+
+// MARK: - Provider card
+
+/// Renders one provider (header + a row per limit window + optional hint) into
+/// a single flipped view so layout runs top-to-bottom.
+final class ProviderCardView: NSView {
+    override var isFlipped: Bool { true }
+
+    init(name: String, provider p: Provider) {
+        let windows = p.windows ?? []
+        let hint = p.hint ?? ""
+        let hasHint = !hint.isEmpty
+        let rowCount = windows.isEmpty ? 1 : windows.count
+        let hintHeight: CGFloat = hasHint ? 32 : 0
+        let height = MenuTheme.padTop + MenuTheme.headerHeight
+            + CGFloat(rowCount) * MenuTheme.rowHeight + hintHeight + MenuTheme.padBottom
+        super.init(frame: NSRect(x: 0, y: 0, width: MenuTheme.width, height: height))
+
+        buildHeader(name: name, provider: p)
+
+        var y = MenuTheme.padTop + MenuTheme.headerHeight
+        if windows.isEmpty {
+            let empty = menuLabel("no data yet", size: 12, color: .tertiaryLabelColor)
+            empty.frame = NSRect(x: MenuTheme.hPad, y: y + 5, width: 200, height: 18)
+            addSubview(empty)
+            y += MenuTheme.rowHeight
+        } else {
+            for w in windows {
+                buildRow(name: name, window: w, atY: y)
+                y += MenuTheme.rowHeight
+            }
+        }
+
+        if hasHint { buildHint(hint, atY: y) }
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    private func buildHeader(name: String, provider p: Provider) {
+        let top = MenuTheme.padTop
+        let h = MenuTheme.headerHeight
+
+        // Brand dot
+        let dot = NSView(frame: NSRect(x: MenuTheme.hPad, y: top + (h - 9) / 2, width: 9, height: 9))
+        dot.wantsLayer = true
+        dot.layer?.cornerRadius = 4.5
+        dot.layer?.backgroundColor = MenuTheme.brandColor(name).cgColor
+        addSubview(dot)
+
+        // Provider name
+        let nameLabel = menuLabel(StatusHelpers.displayName(name), size: 13, weight: .semibold, color: .labelColor)
+        nameLabel.sizeToFit()
+        let nw = ceil(nameLabel.frame.width)
+        let nh = ceil(nameLabel.frame.height)
+        let nx = MenuTheme.hPad + 9 + 8
+        nameLabel.frame = NSRect(x: nx, y: top + (h - nh) / 2, width: nw, height: nh)
+        addSubview(nameLabel)
+
+        var afterX = nx + nw + 8
+
+        // Plan badge (e.g. MAX, GOOGLE AI PRO)
+        if let plan = p.plan, !plan.isEmpty {
+            let text = plan.replacingOccurrences(of: "-", with: " ")
+                .replacingOccurrences(of: "_", with: " ")
+                .uppercased()
+            let badge = pill(text, size: 10, weight: .semibold,
+                             textColor: .secondaryLabelColor,
+                             background: MenuTheme.softFill(NSColor.secondaryLabelColor))
+            badge.frame.origin = NSPoint(x: afterX, y: top + (h - badge.frame.height) / 2)
+            addSubview(badge)
+            afterX += badge.frame.width + 8
+        }
+
+        // Right-aligned "as of" when the provider is running on a cached snapshot
+        if p.stale == true, let asOf = StatusHelpers.shortTime(p.lastSuccessAt) {
+            let s = menuLabel("as of \(asOf)", size: 11, color: .tertiaryLabelColor, align: .right)
+            s.sizeToFit()
+            let sw = ceil(s.frame.width)
+            let sh = ceil(s.frame.height)
+            s.frame = NSRect(x: MenuTheme.width - MenuTheme.hPad - sw, y: top + (h - sh) / 2, width: sw, height: sh)
+            addSubview(s)
+        }
+    }
+
+    private func buildRow(name: String, window w: Window, atY y: CGFloat) {
+        let rh = MenuTheme.rowHeight
+        let labelText = w.label ?? w.key ?? "window"
+        let expired = w.expired == true
+        let suspect = w.suspect == true
+        let live = !expired && !suspect
+
+        // Window label
+        let lbl = menuLabel(labelText, size: 12, color: .secondaryLabelColor)
+        lbl.frame = NSRect(x: MenuTheme.hPad, y: y + (rh - 16) / 2, width: MenuTheme.labelColumnWidth, height: 16)
+        addSubview(lbl)
+
+        // Percentage + bar colour
+        var pctText = "–%"
+        var barFraction: CGFloat = 0
+        var barColor = MenuTheme.barTrack
+        var pctColor = NSColor.tertiaryLabelColor
+        if live, let u = w.utilization {
+            pctText = "\(Int(u.rounded()))%"
+            barFraction = CGFloat(u / 100)
+            barColor = MenuTheme.utilizationColor(u)
+            pctColor = MenuTheme.utilizationColor(u)
+        }
+
+        // Right-hand pill: countdown when live, otherwise an honest status pill
+        var rightPill: NSView?
+        if live, let cd = w.resetsCountdown {
+            let compact = cd.hasPrefix("in ") ? String(cd.dropFirst(3)) : cd
+            rightPill = pill("↻ \(compact)", size: 10, weight: .medium,
+                             textColor: .secondaryLabelColor,
+                             background: MenuTheme.softFill(NSColor.secondaryLabelColor))
+        } else if suspect {
+            rightPill = pill("awaiting data", size: 10, weight: .medium,
+                             textColor: .systemOrange,
+                             background: MenuTheme.softFill(NSColor.systemOrange))
+        } else if expired {
+            rightPill = pill("window reset", size: 10, weight: .medium,
+                             textColor: .secondaryLabelColor,
+                             background: MenuTheme.softFill(NSColor.secondaryLabelColor))
+        }
+
+        let rightEdge = MenuTheme.width - MenuTheme.hPad
+        var pctRight = rightEdge
+        if let rightPill {
+            rightPill.frame.origin = NSPoint(x: rightEdge - rightPill.frame.width,
+                                             y: y + (rh - rightPill.frame.height) / 2)
+            addSubview(rightPill)
+            pctRight = rightEdge - rightPill.frame.width - 8
+        }
+
+        // Percentage (right-aligned, ending at pctRight)
+        let pctLabel = menuLabel(pctText, size: 12, weight: .semibold, color: pctColor, mono: true, align: .right)
+        pctLabel.frame = NSRect(x: pctRight - MenuTheme.pctColumnWidth, y: y + (rh - 16) / 2,
+                                width: MenuTheme.pctColumnWidth, height: 16)
+        addSubview(pctLabel)
+
+        // Usage bar fills the space between label column and percentage
+        let barX = MenuTheme.hPad + MenuTheme.labelColumnWidth + 10
+        let barEnd = (pctRight - MenuTheme.pctColumnWidth) - 10
+        let barW = max(24, barEnd - barX)
+        let bar = BarView(frame: NSRect(x: barX, y: y, width: barW, height: rh))
+        bar.fraction = barFraction
+        bar.fillColor = barColor
+        addSubview(bar)
+    }
+
+    private func buildHint(_ text: String, atY y: CGFloat) {
+        let l = menuLabel(text, size: 11, color: .secondaryLabelColor)
+        l.usesSingleLineMode = false
+        l.lineBreakMode = .byWordWrapping
+        l.maximumNumberOfLines = 2
+        l.frame = NSRect(x: MenuTheme.hPad, y: y + 2, width: MenuTheme.width - MenuTheme.hPad * 2, height: 30)
+        addSubview(l)
+    }
+}
