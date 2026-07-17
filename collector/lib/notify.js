@@ -41,7 +41,7 @@ function formatReset(resetsAt) {
   return `resets ${day} ${hour}:${min} ${ampm}`;
 }
 
-const PROVIDER_NAMES = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };
+const PROVIDER_NAMES = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', antigravity: 'Antigravity' };
 
 /**
  * Check alerts against notify_state and fire Mac notifications for any new

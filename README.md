@@ -11,7 +11,12 @@ subscription usage in one place:
 - **Antigravity (Google AI Pro)** — live quota bars for each model pool (Gemini models
   share one pool; Claude + GPT models share another) with exact reset times, read from
   the Antigravity IDE's own local status endpoint — chips under each bar show exactly
-  which models it covers.
+  which models it covers, plus a Monthly credits section for the plan's credit pools.
+- **Honest by design** — a number is only shown as current when it really is: expired
+  windows and values that have stopped moving upstream render as "–%" with a plain
+  explanation ("official number looks stuck, awaiting fresh data"), fake reset times are
+  detected and hidden, and an "Action needed" banner tells you the one-step fix when
+  there is one (e.g. run `claude` once in Terminal to refresh Claude's login).
 - **History kept forever** with trend charts, per-project breakdowns, a **peak-hours
   heatmap** showing which days and hours of the week burn the most tokens, Mac
   notifications before a limit is hit, and a "model advisor" that explains when a cheaper

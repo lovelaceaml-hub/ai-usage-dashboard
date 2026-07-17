@@ -1,9 +1,11 @@
 # AI Usage Dashboard + Menu Bar Widget — Final Plan
 
-> **PAUSED 2026-07-15, mid-Phase-3a.** Live status, partial-work inventory, and gotchas:
-> `~/Projects/ai-usage-dashboard/docs/PROGRESS.md`. Phases 0-2 done & verified (collector +
-> menu bar live, "C 75% · X 61%"); design system half-built (agent died mid-run); Claude
-> Design project exists (id 2ea8dcef-8541-474f-9730-efb07ceb4aae), nothing synced yet.
+> **HISTORICAL DOCUMENT — the original approved build plan, now superseded.** Everything
+> through Phase 4 shipped, plus work this plan never covered (the Antigravity provider,
+> the "wrong numbers" honesty fixes). Details inside are frozen as they were written —
+> do NOT treat them as current. For live status always read
+> `~/Projects/ai-usage-dashboard/docs/PROGRESS.md`; for a session-start briefing read
+> `docs/HANDOFF.md`.
 
 ## Context
 Anthony wants one place on his Mac showing everything about his AI subscription usage:

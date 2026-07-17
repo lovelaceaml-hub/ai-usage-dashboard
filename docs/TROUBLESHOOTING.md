@@ -1,0 +1,114 @@
+# AI Usage Dashboard — Troubleshooting
+
+Find what you're seeing below, and do the fix underneath it. Most problems have a
+one-line fix. If you're not comfortable typing commands, ask Claude in a new session to
+run the fix for you — just describe what you're seeing.
+
+## The menu bar shows "AI –" (no letters, no percentages)
+
+This means the background program that collects the data (called the "collector") isn't
+running or hasn't reported in recently, so the menu bar has nothing to show.
+
+**Fix:** The collector is set up to restart itself automatically (both at login and any
+time it crashes), so this usually clears up on its own within a minute or two. If it
+doesn't, you can force it to restart right now by opening the **Terminal** app and
+running this one line:
+
+```
+launchctl kickstart -k gui/$UID/com.anthony.ai-usage-collector
+```
+
+(If you're not sure how to open Terminal: press Command+Space, type "Terminal", and
+press Return. Paste the line above and press Return.)
+
+Give it about 10–20 seconds after running that, then check the menu bar again.
+
+## Claude shows "–% looks stuck" or the number seems old
+
+This is the tool being honest with you, not a bug. It means Claude's own official usage
+number stopped updating — it reported the exact same percentage for several hours in a
+row even though you were clearly still using Claude. Rather than show you a frozen
+number as if it were live, the tool marks it "looks stuck" and switches to "–%".
+
+**Why it happens:** if you mostly use the **Claude desktop app** (rather than the
+Terminal), the desktop app only forwards fresh usage data to this tool sporadically —
+sometimes it goes over an hour between updates, and occasionally it stops updating
+altogether until something refreshes its internal login token. This is a known quirk of
+how the desktop app shares data, not something wrong with this tool or your account.
+
+**Fix:** open **Terminal** and simply run:
+
+```
+claude
+```
+
+Just typing `claude` and letting it start up (you don't need to ask it anything) is
+enough — this refreshes the login token behind the scenes, and within moments the real,
+current numbers (including the weekly and per-model limits) come back on their own. You
+can then close that Terminal window.
+
+## Codex's number seems too high or too low
+
+Codex's limit bars show the **real, official, account-wide number** straight from
+Codex — this is not a local estimate. If you have several Codex sessions open at once
+(for example, more than one Terminal tab or window running Codex), the tool is smart
+enough to always pick the most current one among them, so multiple open sessions no
+longer cause the number to jump around or look wrong. If a number still looks off,
+double-check what Codex's own interface shows you — if they disagree, something upstream
+changed and it's worth mentioning that to Claude in a new session so it can dig in.
+
+## Antigravity shows "awaiting fresh data"
+
+This means the tool couldn't get a live reading from the Antigravity app just now — it's
+either not running, or was just closed — and it's showing you the last reading it has
+instead of pretending that old reading is current.
+
+**Fix:** open the **Antigravity** app once (you don't need to do anything inside it,
+just open it so it's running in the background). The tool reads its live data straight
+from the app while it's open. Once it's running, the next check (within about a minute)
+will pick up fresh numbers.
+
+## The dashboard won't open in my browser
+
+If clicking "Open Dashboard" (or visiting `http://127.0.0.1:8990` directly) doesn't load
+anything, the collector program probably isn't running.
+
+**Fix:** same as the first item above — open **Terminal** and run:
+
+```
+launchctl kickstart -k gui/$UID/com.anthony.ai-usage-collector
+```
+
+Wait about 10–20 seconds, then try opening the dashboard again.
+
+## The menu bar icon is missing entirely
+
+If you don't see "AI Usage" anywhere in your menu bar (not even "AI –"), the app itself
+isn't running.
+
+**Fix:** open Finder, go to **Applications**, and double-click **AI Usage.app**. It's
+set up to also start automatically every time you log in, so this should only be
+necessary if it was quit manually or after a Mac restart where something went wrong.
+
+## Numbers look frozen or wrong everywhere, across every service
+
+**Fix:** run the same restart command as above:
+
+```
+launchctl kickstart -k gui/$UID/com.anthony.ai-usage-collector
+```
+
+Then open the dashboard and look at the small "Updated Xs ago" text at the bottom of any
+service's card. If it says something like "Updated 12s ago," the collector is alive and
+working — whatever looked wrong was likely just a stale number that has now refreshed.
+If that line instead shows a large, growing number of minutes or hours, the collector
+still isn't reporting — try the restart command again, and if it still doesn't clear up,
+say so to Claude in a new session.
+
+## Where to look deeper
+
+There's a log file at `data/collector.log` inside the project folder that records
+everything the collector has been doing, including any errors. You don't need to open or
+read this yourself — if something still isn't working after trying the fixes above, just
+open a new Claude session and ask it to check `data/collector.log` for you. It can read
+the log, explain what's going wrong in plain language, and fix it.

@@ -1,117 +1,93 @@
-# Handoff — resume here (updated 2026-07-16, end of fourth session)
+# Handoff — read this first (updated 2026-07-17, end of seventh session)
 
-> **Phase 4 (advisor) is DONE.** Read PROGRESS.md first — especially the note about
-> Codex (ChatGPT) having worked on this repo in parallel and what was kept/reverted.
-> The collector now runs under a launchd LaunchAgent (KeepAlive) — restart it with
-> `launchctl kickstart -k gui/$UID/com.anthony.ai-usage-collector`, NOT by hand.
-> Next work: finish Phase 5 (verify notifications + install scripts, heartbeats, and
-> write USER-MANUAL / SETUP-GUIDE / CREATION-GUIDE / TROUBLESHOOTING), then Phase 6
-> (verify + enable the Gemini provider, currently disabled in config).
+> **Fastest correct picture:** this file for the briefing → `docs/PROGRESS.md` for the
+> full session-by-session history and gotchas → `docs/DATA-SOURCES.md` for exactly where
+> every number comes from → `collector/providers/INTERFACE.md` for the provider contract.
+> `docs/PLAN.md` is the ORIGINAL build plan, kept for history only — do not treat it as
+> current.
 
-This document is for whoever picks the project up next (a future Claude session or a
-human). It is self-contained: read this + `PROGRESS.md`, and you can continue without
-the original conversations. The approved plan is `PLAN.md` (master copy at
-`~/.claude/plans/i-want-to-build-magical-catmull.md` — keep both in sync); endpoint
-details in `DATA-SOURCES.md`; provider contracts in `collector/providers/INTERFACE.md`.
+## What this project is
 
-## One-paragraph summary
+A Mac menu bar widget + local web dashboard showing Anthony's AI subscription usage for
+**three providers: Claude ("C"), Codex ("X"), and Antigravity ("A")** — limit percentages,
+reset times, per-model detail, history, alerts, and a model advisor. Collector daemon
+(Node, zero deps) → `data/status.json` + `data/usage.db` → Swift menu bar app + dashboard
+at http://127.0.0.1:8990 (six tabs: Overview, Claude, Codex, Antigravity, History,
+Advisor). **144 tests** (`npm test`). Private GitHub: `lovelaceaml-hub/ai-usage-dashboard`.
 
-Phases 0-3b are DONE and live: collector daemon (1), native menu bar widget (2), design
-system built + synced to Claude Design (3a), and now the full dashboard web app (3b) —
-five tabs at http://127.0.0.1:8990/ (open it from the menu bar), including the
-peak-hours heatmap fed by the new `hourly_rollups` table and `/api/peak-hours`. All
-director-verified on real data in light and dark (53/53 tests; SQL hand-check matched
-the API). **Still pending Anthony: reviewing the design components at claude.ai/design**
-— his tweaks now flow into the live dashboard automatically because it links the design
-CSS directly (`/design/` mount). Next build work: Phase 4, the advisor engine.
+## Current state (all live and verified on this Mac)
 
-## Current state of the Mac (verify before doing anything)
+- **Phases 0–4 done** (collector, menu bar, design system, dashboard, advisor).
+- **Antigravity provider live** (sixth session): reads the IDE's own local language-server
+  RPC (`GetUserStatus`; port+csrf discovered via ps/lsof, prefer `--app_data_dir
+  antigravity-ide`) with a `state.vscdb` protobuf fallback when the IDE is closed. Two
+  ~5-hour quota buckets (all Gemini models share one; Claude + GPT-OSS the other), each
+  window carries `models: []` chips. `remainingFraction` = fraction REMAINING (verified
+  four ways — do not re-derive). No weekly window exists; no event stream
+  (collectEvents empty). Gemini provider stays DISABLED on purpose.
+- **"Numbers still wrong" fixes live** (seventh session):
+  - Codex: rate_limits is global but per-session files lag — now scans all rollout files
+    within `scanHorizonHours` (48) and picks the newest EMBEDDED line timestamp; files
+    with no rate_limits yet are skipped, never fatal; "Monthly" label for 43200-min
+    windows. No 5-hour window exists for this Plus account (weekly only). Anthony's
+    weekly genuinely hit 100% on 2026-07-16 (resets 2026-07-23).
+  - Claude: desktop statusline payload froze at 75.0 for 28h with fabricated
+    resets_at = capturedAt+3600s. Now `isFabricatedReset()` nulls fake resets;
+    status-writer `detectSuspectWindows()` (frozenAfterHours 6 + local events still
+    flowing) flags windows `suspect` → "–%" everywhere, excluded from menu bar % and
+    alerts; per-provider `hint` tells Anthony to run `claude` once in Terminal (refreshes
+    the OAuth token; we NEVER refresh it ourselves). Statusline file now MERGES buckets
+    with per-bucket capturedAt — a real weekly (42%) window appeared immediately.
+  - Antigravity: added `meta.credits` → "Monthly credits" dashboard section (prompt
+    credits ~99% consumed). Deliberately NOT windows (would pin the menu bar and fire
+    permanent alerts). **Credits semantics unverified for the g1-pro tier** — a caution
+    sentence sits in the UI (provider-detail.js renderAntigravityCredits) until someone
+    observes availablePromptCredits decrement after real Antigravity use; then delete it.
+- **status.json additions** (all backward-compatible): per-provider `source`, `hint`,
+  `credits`; per-window `expired`, `suspect`, `models`.
+- **Config keys added**: `pollIntervals.antigravityLimitsSec` 60; `providers.antigravity`
+  (enabled, staleAfterMin 30); `providers.claude.frozenAfterHours` 6;
+  `providers.codex.scanHorizonHours` 48; `menubar.providerLabels.antigravity` "A".
+- **Swift app rebuilt + reinstalled** (suspect "–%" + hint line in the dropdown).
+- **Docs complete**: USER-MANUAL, SETUP-GUIDE, CREATION-GUIDE, TROUBLESHOOTING all
+  written (2026-07-17) for a non-technical reader.
 
-| Thing | Expected state | How to check / fix |
-|---|---|---|
-| Collector daemon | Running (it has survived session pauses before) | `curl -s http://127.0.0.1:8990/api/status` — fresh `generatedAt` means alive. If dead: `cd ~/Projects/ai-usage-dashboard && node collector/main.js` in the background (no LaunchAgent until Phase 5). |
-| Menu bar widget | "C NN% · X NN%" visible in the menu bar | If it shows "AI –", the collector is stale/dead — fix collector first, then `open "build/AI Usage.app"` if needed. |
-| Claude % stale? | Normal between Claude Code sessions | The statusline hook only writes during sessions and the Keychain token expires hourly. Self-heals; not a bug. NEVER refresh the OAuth token ourselves. |
-| Design preview server | Not running (start on demand) | `launch.json` entry `ai-usage-design` (port 8094) serves `design/` for visual review. |
+## Running on this Mac
 
-## What was accomplished in session 2 (2026-07-15 evening)
+- Collector: LaunchAgent `com.anthony.ai-usage-collector` (KeepAlive). Restart:
+  `launchctl kickstart -k gui/$UID/com.anthony.ai-usage-collector`. Never run a second
+  copy by hand while it's loaded.
+- Menu bar: `/Applications/AI Usage.app` (login item, LaunchAgent
+  `com.anthony.ai-usage-app`). Rebuild: `scripts/build-menubar.sh`, then copy to
+  /Applications and relaunch.
+- Claude statusline hook: configured in `~/.claude/settings.json` (Anthony approved) —
+  writes `data/claude-ratelimits.json` during Claude Code sessions.
 
-1. **Peak-hours feature added to the plan** (Anthony's request). Two parts:
-   - *Personal* peak hours: `hourly_rollups` table + `/api/peak-hours` + a 7×24
-     day-of-week × hour heatmap on the History tab + plain-English "top time frames"
-     summary + Sunday-report mention. Data/API/UI land in Phase 3b/4.
-   - *Provider* peak hours (Anthony's clarified intent — "Claude's busy hours that make
-     tokens cost more"): **researched and settled — do not re-research.** Anthropic
-     throttled Pro/Max quotas during weekday peak windows (~5–11 AM PT, up to half) but
-     REMOVED that entirely on 2026-05-06. No time-of-day multiplier exists today. The
-     plan adds an empty `providerPeakWindows` map to `config.json` so the heatmap can
-     shade provider windows with a config-only change if throttling ever returns, and
-     the heatmap fine print states the May-2026 fact.
-2. **Design system finished** (advisor-card, alert-banner, tabs, chart-theme,
-   peak-hours-heatmap + `design/index.html` gallery). Two pre-existing dark-mode bugs
-   fixed in `tokens.css` (chart-* aliases re-declared per theme block; `[data-theme]`
-   subtrees re-resolve `color`). No new tokens were needed — the heatmap uses the
-   existing `--chart-seq-*` ramp via `color-mix()`.
-3. **Synced to Claude Design**: project "AI Usage Dashboard", projectId
-   `2ea8dcef-8541-474f-9730-efb07ceb4aae`, all 24 files (paths relative to `design/`
-   so relative CSS links resolve). Future syncs: DesignSync `list_files` →
-   `finalize_plan` (localDir = the `design/` folder) → `write_files`, incrementally.
-4. Plan copied into `docs/PLAN.md`; `README.md`, `PROGRESS.md`, and session memory
-   updated; everything committed and pushed.
+## Remaining work (in order)
 
-## Pending Anthony (no longer blocking — 3b shipped without waiting)
+1. **Phase 5 tail**: live-fire notify.js (`POST /api/test-notification`) and confirm a
+   real threshold notification renders; re-verify install.sh/uninstall.sh line-by-line
+   (machine-written, lightly reviewed; SETUP-GUIDE documents what they do).
+2. **Antigravity credits decrement check** (see above) — then remove the UI caution.
+3. When Anthony runs `claude` in Terminal: confirm claude source flips to `oauth_api`,
+   suspect clears, and per-model weekly windows (seven_day_opus/sonnet) appear.
+4. Optional/stretch: enable + verify the Gemini provider (deprioritized — Antigravity
+   covers the Google side); design-review tweaks via claude.ai/design (project id
+   2ea8dcef-8541-474f-9730-efb07ceb4aae).
 
-- **Review the design system at claude.ai/design** and give plain-English feedback.
-  Apply tweaks locally in `design/`, verify via the port-8094 preview, commit, re-sync
-  the changed files only. The live dashboard picks the changes up automatically on
-  reload (it links the same CSS via the `/design/` mount).
-- **Try the dashboard**: menu bar widget -> "Open Dashboard" (http://127.0.0.1:8990/).
+## Rules that keep biting (do not relearn)
 
-## Next work, in order (from the plan)
-
-1. **Phase 4 — advisor** (`collector/advisor/`, spec in PLAN.md): features/rules/classify
-   engine (Opus), replace the `/api/sessions` + `/api/advisor` 501 stubs, swap the Advisor
-   tab's placeholder (`dashboard/tabs/advisor.js`) for real data (Sonnet), Sunday weekly
-   report — which should also name the top time frames from `/api/peak-hours`.
-2. **Phase 5 — LaunchAgents (collector + menubar login item, nvm-resolving wrapper —
-   see the anthony-mac-environment skill), notifications, install.sh, and the full
-   plain-English docs set** (USER-MANUAL, SETUP-GUIDE, CREATION-GUIDE,
-   TROUBLESHOOTING — required by Anthony's standing instructions; they don't exist yet
-   because Phase 5 hasn't started).
-3. **Phase 6 (stretch)** — Gemini provider via the plugin contract.
-
-Phase 3b was completed and director-verified 2026-07-15 night — see PROGRESS.md for
-what shipped and how it was verified. Notes that matter later: the dashboard links
-design CSS via the collector's `/design/` mount (design tweaks appear on reload, no
-rebuild); `/api/peak-hours` contract is documented in `collector/lib/http-server.js`;
-uPlot 1.6.32 is vendored in `dashboard/vendor/` (see its README.md for re-vendoring);
-the hourly backfill guard is meta key `hourly_backfill_v1` (bump to force a re-run).
-
-## Conventions and gotchas (hard-won — don't relearn)
-
-- **Design**: every `preview.html` starts with `<!-- @dsCard group="..." -->` on line 1;
-  colors/spacing/type from `tokens.css` only (no raw hex in component CSS); no emoji
-  anywhere in UI; no JavaScript in components (the gallery's theme toggle is the one
-  allowed script). Verify both themes — dark bugs have bitten twice.
-- **Data display rule**: API/rollout utilization is the authoritative limit % everywhere;
-  locally-summed tokens are labeled "measured locally".
-- **Mac quirks**: macOS Python lacks SSL certs (use `node` for HTTPS tests); `node -e`
-  with require + top-level await fails (use `node --input-type=module -e`); statusline
-  payload uses `used_percentage` + epoch-second `resets_at` and may omit windows;
-  edits to `~/.claude/settings.json` and `security dump-keychain` are classifier-gated —
-  get Anthony's OK (the statusLine entry is already in place, approved).
-- **Subagents**: builder agents stalled mid-run twice on this project. If a background
-  agent stalls, check what's actually on disk first, then RESUME it via SendMessage
-  (it keeps its context) rather than respawning. Delegation map: Opus = engines/Swift,
-  Sonnet = providers/UI/docs, Haiku = tests/notify.js; director (Fable) reviews
-  everything, runs verifications, and personally does DesignSync/settings/git actions.
-- **Git**: private repo `lovelaceaml-hub/ai-usage-dashboard`; plain-English commit
-  messages; commit + push at every milestone (Anthony never runs git himself).
-
-## Verification recipe for Phase 3b (when done)
-
-Anthony clicks "Open Dashboard" (menu bar) → browses real data in the approved look;
-director cross-checks the displayed limit % against Claude Code's own /usage and Codex's
-display, and spot-checks the peak-hours grid against a hand-run SQL aggregation over
-`usage_events`. Run `npm test` (41 tests must stay green; add fixture tests for
-hourly_rollups and /api/peak-hours).
+- ONE AI per project folder. If files change unexpectedly: `pgrep -fl code_mode_host`
+  AND check the commit's Co-Authored-By — our own subagents have committed mid-session
+  before (tell subagents "do NOT commit").
+- Never refresh Claude's Keychain OAuth token; never log Antigravity's csrf token; read
+  ONLY the userStatus key from state.vscdb (it holds refresh tokens under other keys).
+- `utilization` comes only from a provider's own source — never computed from local
+  token sums. Local sums are always labeled "measured locally".
+- rollups.js uses raw NUL map-key separators — grep needs `-a`.
+- macOS Python lacks SSL certs (use node); `node --input-type=module -e` for top-level
+  await; Browser pane can half-black screenshots mid-scroll and ignores hash-only
+  navigate() (set location.hash via javascript_tool).
+- Subagent delegation: Opus = engines/Swift, Sonnet = providers/UI/docs, Haiku =
+  tests/notify; the director (Fable) reviews everything, runs all verification, and does
+  all config/settings/commit actions.

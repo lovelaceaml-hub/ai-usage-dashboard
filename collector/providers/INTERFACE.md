@@ -34,7 +34,7 @@ The caller (`db.applyEnrichment`) maintains `sessions.files_edited` and
 side tables (INSERT OR IGNORE), ADDS `toolCalls` to `sessions.tool_calls`, and writes
 `first_prompt` once (earliest wins). Because `toolCalls` is additive, each transcript line
 must be read exactly once — the byte-offset cursor guarantees that. A one-time re-enrichment
-pass (`collector/advisor/enrich.js`, guarded by meta key `enrich_reenrich_v1`) zeroes those
+pass (`collector/advisor/enrich.js`, guarded by meta key `enrich_reenrich_v2`) zeroes those
 columns and re-scans still-existing transcripts to back-fill sessions ingested before
 enrichment existed. Claude implements `sessionMeta`; Codex omits it (its sessions keep
 default features and classify at low confidence).

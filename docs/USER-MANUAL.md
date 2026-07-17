@@ -1,0 +1,179 @@
+# AI Usage Dashboard — User Manual
+
+A plain-English guide to the menu bar widget and dashboard that tracks how much of
+your Claude, Codex, and Antigravity usage you've used up.
+
+## What this is
+
+This is a little helper that lives quietly in your Mac's menu bar (the row of icons at
+the top-right of your screen) and keeps an eye on three things for you: your Claude
+subscription (Max plan), your Codex subscription (ChatGPT Plus), and your Antigravity
+usage (Google AI Pro). Each of these has usage limits — for example, Claude limits how
+much you can use in a rolling 5-hour window and in a week. This tool checks those limits
+regularly and shows you, at a glance, how close you are to hitting them, so you're never
+caught off guard mid-task.
+
+Everything it shows comes either straight from the official numbers each company
+provides (the most trustworthy source), or from counting up your own usage on this Mac
+when an official number isn't available. It's honest about which is which, and it never
+guesses or makes up a number — if it doesn't know, it says so plainly (you'll see a "–"
+instead of a fake percentage). All of the data stays on your own Mac; nothing is sent
+anywhere else.
+
+## The menu bar at a glance
+
+Look at the top-right of your screen and you'll see something like:
+
+```
+C 42% · X 100% · A 41%
+```
+
+- **C** = Claude, **X** = Codex, **A** = Antigravity.
+- The number next to each letter is how full your busiest active limit is for that
+  service right now, shown as a percentage. If you have several limits running at once
+  (say, a 5-hour limit and a weekly limit), the widget shows whichever one is closest to
+  being full — that's the one that matters most.
+- **The color changes when you're close to a limit.** Normally the text is plain
+  (matches your menu bar). When any limit reaches 80% or higher, the whole line turns
+  **orange** so it catches your eye without you having to read the numbers.
+- **A dash ("–") instead of a percentage** means the tool doesn't have a trustworthy
+  number to show right now — never a guess dressed up as real data. See "Understanding
+  the honesty marks" below for exactly when and why this happens.
+
+**Click the menu bar item** to open a dropdown showing every limit window for every
+service (not just the busiest one) along with a plain-English note under each — like
+when it resets, or a hint telling you what to do if something looks off. There's also an
+**"Open Dashboard"** button that opens the full dashboard in your web browser, a
+**"Refresh now"** button, and a **"Quit"** button.
+
+## The dashboard, tab by tab
+
+Clicking "Open Dashboard" opens a page in your browser at `http://127.0.0.1:8990` (this
+address only works on this Mac — it's not a public website). Across the top are six
+tabs:
+
+### Overview
+
+One card per service (Claude, Codex, Antigravity), each with a ring-shaped gauge for
+every limit window it has. This is the "everything at a glance" view — good for a quick
+morning check. If anything is close to a limit, a banner appears at the top explaining
+which service and window, and how urgent it is.
+
+### Claude
+
+Bars showing every Claude limit window — the rolling 5-hour window, the weekly window,
+and (when the data is available) separate weekly windows per model, since Fable and Opus
+count differently against your weekly allowance than Sonnet or Haiku. These bars are the
+**official numbers** — the same ones Claude itself uses to decide when you're capped.
+
+Below that are two breakdowns that are **not official numbers, just locally counted**:
+how many tokens (units of text Claude reads and writes) you've used today by model, and
+the same for the last 30 days, plus a table of which projects you've been using Claude
+in. These are useful for spotting patterns but should never be read as "how much is
+left" — the bars above are the only trustworthy answer to that question.
+
+### Codex
+
+Same idea as the Claude tab: official limit bars at the top (Codex reports these as
+account-wide — every model you use through Codex draws from the same pool, there's no
+separate bar per model), and locally-counted token breakdowns by model and by project
+below.
+
+### Antigravity
+
+Two quota bars: one for the pool of Gemini models, and one for the pool shared by Claude
+and GPT-based models inside Antigravity (Google groups models into these two "buckets"
+rather than giving each model its own limit). Under each bar you'll see small chips
+listing exactly which models draw from that pool.
+
+Below the bars is a **Monthly credits** section, showing separate credit pools (for
+prompts and, if applicable, for "flow" actions) that reset with your billing month rather
+than every few hours. These are a different kind of limit from the quota bars above and
+are shown separately so they can't be confused with them.
+
+Unlike Claude and Codex, Antigravity doesn't report individual per-request usage, so
+there's no "today by model" or "by project" breakdown here — the quota bars are the only
+measure available, and the tab says so plainly instead of showing an empty table.
+
+### History
+
+Two charts: one tracking your official limit percentages over the last 7 days, and one
+tracking your locally-counted daily token usage over the last 90 days (weighted so that
+heavier models like Opus count for more, matching how they actually draw down your
+limits). Below that is a **peak-hours heatmap** — a grid showing which days and hours of
+the week you tend to use the most tokens, so you can see your own habits (this is about
+your patterns, not any time-of-day penalty from the providers — none of them currently
+charge more for using them at certain hours).
+
+### Advisor
+
+This tab looks back at your recent Claude and Codex sessions and tells you, in plain
+language, whether a cheaper/lighter model would likely have done the same job just as
+well — for example, flagging a session where a lightweight task ran on an expensive
+model. It shows a headline for the current week, a short list of the best opportunities
+to save usage, a table of recent sessions with a verdict on each, and (once available) a
+report from last week. This only looks at your own local session history — nothing is
+sent anywhere.
+
+## Understanding the honesty marks
+
+This tool is built to never show you a number it isn't confident about. A few specific
+signals to know:
+
+- **"–%" (a dash instead of a percentage).** This shows up in three situations, and it
+  always means "we don't have a trustworthy live number right now" — never a lie
+  dressed up as data:
+  1. The limit window has already reset (its expiration time has passed) and a fresh
+     reading hasn't arrived yet.
+  2. The number "looks stuck" (see next point).
+  3. No reading has come in yet at all.
+- **"Looks stuck."** Sometimes the official number gets frozen — it reports the exact
+  same percentage for hours on end even though you're clearly still using the service.
+  The tool watches for this (an unmoving percentage for several hours while your own
+  usage keeps climbing) and, rather than trust a number that's obviously gone stale, it
+  switches that window to "–%" and tells you it looks stuck.
+- **"Action needed" banner.** When something needs your attention to fix, a banner
+  appears with the exact one-thing-to-do fix — most often, "run `claude` once in
+  Terminal" (see the Troubleshooting guide for exactly how to do that and why it works).
+- **"As of &lt;time&gt;."** When a service's data is old rather than live, you'll see a
+  timestamp telling you exactly how current the number is, instead of the tool
+  pretending it's up-to-the-second.
+
+One more honesty note specific to Claude: if you mostly use the Claude **desktop app**
+rather than the Terminal, Claude's own usage reporting can lag behind — sometimes by an
+hour or more — because of how the desktop app shares its data. This is a known quirk on
+Claude's end, not a bug in this tool, and it self-heals the moment you run `claude` once
+in Terminal (details in Troubleshooting).
+
+## Notifications
+
+The tool can send you a normal Mac notification (the little banner that pops up in the
+corner of your screen) when a limit crosses 80% (a heads-up) or 95% (urgent — you're
+nearly out of room). Each notification only fires once per limit window, so you won't be
+spammed repeatedly for the same climbing number — it waits until that window resets
+before it can fire again for the same limit.
+
+## What updates when
+
+- The dashboard and menu bar both refresh themselves automatically about **every 30
+  seconds** — you never need to manually reload anything.
+- Behind the scenes, each service is checked at its own pace so as not to hammer any of
+  them with requests:
+  - **Claude**: checked about every 3 minutes.
+  - **Codex**: checked about every 1 minute.
+  - **Antigravity**: checked about every 1 minute.
+  - Your local Claude/Codex session files (for the token breakdowns) are re-scanned
+    about every 2 minutes.
+- So in the worst case a number might be a few minutes behind the absolute instant it
+  changed — but the screen you're looking at refreshes every 30 seconds regardless, so
+  you'll see the update as soon as it's available.
+
+## Where the data lives
+
+Everything this tool collects stays on your own Mac, in this project's `data/` folder —
+nothing is uploaded, shared, or sent to any outside service. The dashboard web address
+(`http://127.0.0.1:8990`) only works from this Mac; it isn't reachable from the internet
+or from any other device. No passwords, API keys, or account credentials are ever stored
+or logged by this tool — it only reads the usage numbers that Claude, Codex, and
+Antigravity already keep on your machine or make available through their own official
+channels.

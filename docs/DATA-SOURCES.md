@@ -1,7 +1,7 @@
 # Data sources (the exact contracts this app depends on)
 
 This file records where every number on the dashboard comes from, so a future session can
-re-verify or repair quickly if a source changes. Last verified: 2026-07-15 on this Mac.
+re-verify or repair quickly if a source changes. Last verified: 2026-07-17 on this Mac.
 
 ## Claude — official limit percentages (authoritative)
 
