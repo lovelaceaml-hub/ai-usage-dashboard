@@ -24,17 +24,36 @@ anywhere else.
 
 Instead of one combined item, you'll see **three separate items** at the top-right of
 your screen — one each for Claude, Codex, and Antigravity. Each one shows the provider's
-name next to a small circular **ring gauge** that fills clockwise as that service's
-busiest active limit gets used up. If a service has several limits running at once (say,
-a 5-hour limit and a weekly limit), the ring reflects whichever one is closest to being
-full — that's the one that matters most. For Antigravity, the ring specifically tracks
-the Gemini pool, matching the rest of the app.
+name next to a small circular **ring gauge**. As of 2026-07-17, the ring shows how much
+you have **left**, not how much you've used: it starts **full** and drains as you use up
+your allowance for that window. A full ring means plenty of room left; an empty-looking
+ring means you're nearly out. For Antigravity, the ring specifically tracks the Gemini
+pool, matching the rest of the app. For Claude, the ring now specifically tracks the
+**5-hour window** (previously it showed whichever window — 5-hour or weekly — happened to
+be highest; now it's always the 5-hour one).
 
-- **The ring's color tells you how urgent things are:** green means you're comfortably
-  under 70% used, amber means you're in the 70–90% range, and red means you're at 90% or
-  higher and close to running out.
+- **The ring's color tells you how urgent things are, based on how much is left:** green
+  means more than half your allowance remains, amber means you're down to 50% or less,
+  and red means you're down to 20% or less and close to running out.
 - Antigravity's ring uses the Gemini quota pool (not whichever pool happens to be
   busiest), matching how the Antigravity tab and Overview card show it.
+
+**When a limit is completely maxed out** (used up, effectively 100%), the menu bar item
+switches to a compact countdown showing how long until it resets instead of a percentage
+— for example "Claude 4d" means Claude is maxed out and comes back in 4 days. This
+countdown always uses whichever reset actually matters (the "binding" one): if your
+Weekly limit is the one that's used up, it shows the weekly reset even though the 5-hour
+window resets sooner and wouldn't actually free you up; if only the 5-hour window is
+maxed (Weekly still has room), it shows the 5-hour reset instead.
+
+**New: a pop-up when a maxed-out limit frees up.** When a limit that was maxed out
+resets and you can use that service again, you'll get a normal Mac notification like
+"Claude's Weekly limit has reset — you're good to go." It only fires once per reset (not
+repeatedly), and it's tied to the same "binding" reset described above — for example, if
+Claude's 5-hour window resets but the Weekly limit is still maxed out, you won't get a
+pop-up yet, since you're still not able to use Claude. This is separate from, and in
+addition to, the existing 80%/95% warning notifications described below — you can turn
+it off on its own (see Notifications below) without affecting those.
 
 **Left-click a provider's name to jump straight to its app:**
 
@@ -42,12 +61,13 @@ the Gemini pool, matching the rest of the app.
 - **Codex** opens the ChatGPT desktop app — that's where Codex lives.
 - **Antigravity** opens the Antigravity app.
 
-**Right-click (or Control-click) a provider's name** to see the details instead: every
-limit window for that service, shown as colored usage bars with a reset-countdown pill
-under each (for example, "Resets in 2h 48m"), plus three buttons at the bottom —
-**Open Dashboard** (⌘D) opens the full dashboard in your browser, **Refresh now** forces
-an immediate check, and **Quit AI Usage** (⌘Q) closes the whole tool (all three menu bar
-items disappear together, since they're one app under the hood).
+**Right-click (or Control-click) a provider's name** to see that one provider's details
+(only that provider — right-clicking Claude shows only Claude's card, not Codex's or
+Antigravity's too): every limit window for that service, shown as colored usage bars
+with a reset-countdown pill under each (for example, "Resets in 2h 48m"), plus three
+buttons at the bottom — **Open Dashboard** (⌘D) opens the full dashboard in your browser,
+**Refresh now** forces an immediate check, and **Quit AI Usage** (⌘Q) closes the whole
+tool (all three menu bar items disappear together, since they're one app under the hood).
 
 **Want them in a different order?** Hold the ⌘ (Command) key and drag one of the three
 items left or right in your menu bar, just like rearranging any other menu bar icon on
@@ -174,6 +194,12 @@ corner of your screen) when a limit crosses 80% (a heads-up) or 95% (urgent — 
 nearly out of room). Each notification only fires once per limit window, so you won't be
 spammed repeatedly for the same climbing number — it waits until that window resets
 before it can fire again for the same limit.
+
+**New: a "you're good to go" pop-up when a maxed-out limit resets**, described above in
+the menu bar section. It's controlled separately from the 80%/95% warnings, via
+`"notifications": { "notifyOnReset": true }` in `config/config.json` — set it to `false`
+if you'd rather not get that particular pop-up (a new Claude session can flip this for
+you; see the Troubleshooting guide if the pop-ups aren't showing up at all).
 
 ## What updates when
 

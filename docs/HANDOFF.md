@@ -1,4 +1,4 @@
-# Handoff — read this first (updated 2026-07-17, end of ninth session)
+# Handoff — read this first (updated 2026-07-17, end of tenth session)
 
 > **Fastest correct picture:** this file for the briefing → `docs/PROGRESS.md` for the
 > full session-by-session history and gotchas → `docs/DATA-SOURCES.md` for exactly where
@@ -14,7 +14,7 @@ reset times, per-model detail, history, alerts, and a model advisor. Collector d
 (Node, zero deps) → `data/status.json` + `data/usage.db` → Swift menu bar app (three
 separate menu-bar items, one per provider, each with a ring gauge) + dashboard at
 http://127.0.0.1:8990 (six tabs: Overview, Claude, Codex, Antigravity, History,
-Advisor). **172 tests** (`npm test`, Swift not covered). Private GitHub:
+Advisor). **178 tests** (`npm test`, Swift not covered). Private GitHub:
 `lovelaceaml-hub/ai-usage-dashboard`.
 
 ## Current state (all live and verified on this Mac)
@@ -55,21 +55,44 @@ Advisor). **172 tests** (`npm test`, Swift not covered). Private GitHub:
   `providers.claude.autoRefresh` `{enabled, intervalHours: 4, cooldownMin: 60}` (eighth
   session, kill-switch for Claude's real-time auto-refresh — see below);
   `providers.codex.scanHorizonHours` 48; `menubar.providerLabels.antigravity` "A".
-- **Menu bar redesigned (ninth session, commit `8ea58e2`)**: no longer one combined
-  status item — now three separate `NSStatusItem`s (Claude, Codex, Antigravity), each
-  showing the provider name plus a ring gauge (green under 70%, amber 70–90%, red 90%+,
-  Antigravity ring uses the Gemini pool). Left-click opens that provider's own app
-  (Claude.app / ChatGPT desktop app for Codex / Antigravity.app, by bundle id);
-  right-click (or Control-click) opens the detail dropdown (usage bars + reset pills,
-  Open Dashboard/Refresh now/Quit). Items reorder via ⌘-drag. New
-  `menubar/Sources/AIUsageMenuBar/MenuRowViews.swift` holds `ProviderCardView` (the
-  right-click detail) and the `RingGauge` drawing code; `MenuBuilder.swift` now manages
-  the three status items and routes clicks via `NSApp.currentEvent`.
+- **Menu bar redesigned (ninth session, commit `8ea58e2`; refined tenth session, commit
+  `bc2c32b`)**: no longer one combined status item — now three separate `NSStatusItem`s
+  (Claude, Codex, Antigravity), each showing the provider name plus a ring gauge. As of
+  the tenth session, **the ring shows remaining, not used** — it starts full and drains
+  as the allowance is used up, colored green above 50% remaining, amber at 50% or less,
+  red at 20% or less (Antigravity's ring still uses the Gemini pool). **Claude's ring now
+  tracks the 5-hour window specifically** (previously whichever window — 5-hour or
+  weekly — was highest). **When a provider's binding window is maxed out (~100% used),
+  the item shows a compact countdown to its reset instead of a percentage** (e.g.
+  "Claude 4d"), using whichever reset actually gates usage — Weekly if Weekly is maxed,
+  else the 5-hour. Left-click opens that provider's own app (Claude.app / ChatGPT desktop
+  app for Codex / Antigravity.app, by bundle id); **right-click (or Control-click) now
+  shows only that one provider's detail card** (previously showed all three), with usage
+  bars + reset pills, Open Dashboard/Refresh now/Quit. Items reorder via ⌘-drag.
+  `menubar/Sources/AIUsageMenuBar/MenuRowViews.swift` holds `ProviderCardView` and the
+  `RingGauge` drawing code (now with `MenuTheme.remainingColor`); `MenuBuilder.swift`
+  manages the three status items, routes clicks via `NSApp.currentEvent`, and now has
+  `bindingMaxedWindow` / `compactCountdown` / `rebuildDetailMenu(_:only:)`.
+- **New: a "you're good to go" pop-up when a maxed-out limit resets** (tenth session).
+  `collector/lib/notify.js` gained `checkResetNotifications`, backed by a new `reset_arm`
+  SQLite table (`schema.sql`), wired into `main.js`'s `refreshStatus`. Fires once per
+  reset, keyed to the binding window (a 5-hour reset while Weekly is still maxed does not
+  fire). Kill-switch: `notifications.notifyOnReset` in `config/config.json`. This is
+  separate from the existing 80%/95% threshold alerts. New `tests/notify.test.js`; test
+  count 172 → 178.
 - **Swift app rebuilt + reinstalled** (suspect "–%" + hint line in the dropdown, the
-  eighth session's countdown chips, and the ninth session's per-provider ring-gauge
-  redesign above).
+  eighth session's countdown chips, the ninth session's per-provider ring-gauge redesign,
+  and the tenth session's remaining-based rings/5-hour Claude ring/maxed countdown/scoped
+  right-click above).
 - **Docs complete**: USER-MANUAL, SETUP-GUIDE, CREATION-GUIDE, TROUBLESHOOTING,
   DATA-SOURCES, STATUS-CONTRACT all current as of 2026-07-17 for a non-technical reader.
+
+## Tenth session (2026-07-17): rings drain, Claude ring = 5-hour, maxed countdown, reset pop-ups
+
+Commit `bc2c32b`. See the bullet points in "Current state" above for the full list;
+plain-English detail lives in `docs/USER-MANUAL.md` (menu-bar section), architecture
+detail in `docs/CREATION-GUIDE.md`, and the reset-notification mechanism in
+`docs/DATA-SOURCES.md`. Test count 172 → 178 (`tests/notify.test.js` new).
 
 ## Ninth session (2026-07-17): Menu-bar redesign — three ring-gauge items
 

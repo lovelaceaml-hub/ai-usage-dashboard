@@ -81,6 +81,43 @@ just open it so it's running in the background). The tool reads its live data st
 from the app while it's open. Once it's running, the next check (within about a minute)
 will pick up fresh numbers.
 
+## I'm not getting the "limit has reset" pop-ups
+
+When a maxed-out limit resets and frees up, this tool is supposed to show a Mac
+notification like "Claude's Weekly limit has reset — you're good to go." If you never see
+these, here's what to check.
+
+**Most likely cause: macOS is blocking the notification.** These pop-ups are delivered
+through a small helper tool called `osascript`, and macOS attributes the notification to
+whichever program is actually sending it — sometimes that shows up as "Script Editor"
+rather than "AI Usage" in your notification settings, which can mean it's silently
+switched off there.
+
+**Fix:** open **System Settings → Notifications**, look for **Script Editor** (or
+"osascript") in the list of apps, and make sure notifications are allowed for it.
+
+**Quick test:** to check whether pop-ups work at all on this Mac, open **Terminal** and
+run this one line:
+
+```
+osascript -e 'display notification "test" with title "AI Usage"'
+```
+
+If a banner pops up, notifications are working fine and the issue is something else (see
+below). If nothing appears, that confirms macOS is blocking it — go fix the Notifications
+setting above.
+
+**Also check the on/off switch:** this notification has its own kill-switch, separate
+from the 80%/95% usage warnings. If `config/config.json` has
+`"notifications": { "notifyOnReset": false }`, the pop-up is intentionally turned off. A
+new Claude session can check this file and flip it to `true` for you if you'd like it
+back on.
+
+**One more thing to know:** this pop-up only fires when a limit that was actually maxed
+out (100% used) resets — it won't fire for an ordinary reset of a window that still had
+room left, and it only fires once per reset (not repeatedly), so if you've recently seen
+one for a given provider, you won't see another until that provider maxes out again.
+
 ## The dashboard won't open in my browser
 
 If clicking "Open Dashboard" (or visiting `http://127.0.0.1:8990` directly) doesn't load

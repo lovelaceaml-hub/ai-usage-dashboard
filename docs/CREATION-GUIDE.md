@@ -186,6 +186,48 @@ belong to one process. Since the compact combined title (e.g. `C 89% ↻2h48m`) 
 exists, each item's own short label plus its ring conveys the same "how full, how
 urgent" information at a glance.
 
+### Menu-bar rings drain, Claude tracks the 5-hour window, maxed countdown, reset pop-ups (commit `bc2c32b`, 2026-07-17)
+
+Five related changes, all in service of "the ring should answer 'how much do I have
+left,' not 'how much have I burned'":
+
+- **Rings now show remaining, not used.** `RingGauge` in `menubar/Sources/AIUsageMenuBar/MenuRowViews.swift`
+  is fed `remaining / 100` (previously `used / 100`), and a new `MenuTheme.remainingColor`
+  helper colors it by how much is left: green above 50% remaining, amber at 50% or less,
+  red at 20% or less. The ring itself still draws as a clockwise arc; only what it's filled
+  *with* changed (remaining instead of used) and the color thresholds now key off remaining
+  instead of used.
+- **Claude's ring now tracks the 5-hour window specifically.** `MenuBuilder.primaryWindow`
+  used to pick whichever window (5-hour or weekly) had the highest utilization; for the
+  `claude` key it now explicitly prefers the `five_hour` window if present, falling back to
+  the old "busiest window" logic only if `five_hour` is missing. Codex and Antigravity are
+  unaffected — Codex still uses its own single account-wide window, Antigravity still uses
+  the Gemini bucket.
+- **Maxed-out countdown.** New `bindingMaxedWindow` + `compactCountdown` logic in
+  `MenuBuilder.swift`: when a provider's binding window (the one that actually determines
+  whether you can use the service — Weekly if Weekly is maxed, else 5-hour) is at ~100%
+  used, the status item's title switches from a percentage to a short countdown like
+  "Claude 4d" instead. This picks the window that actually gates usage, not just whichever
+  resets soonest.
+- **Right-click now scopes to one provider.** `rebuildDetailMenu(_:only:)` (renamed/extended
+  from the old all-providers builder) now takes an `only:` parameter and builds a detail
+  menu containing just the clicked provider's card, instead of assembling all three
+  providers' cards into one dropdown. Left-click behavior (open that provider's app) is
+  unchanged.
+- **Reset notifications.** `collector/lib/notify.js` gained `checkResetNotifications`,
+  called from `main.js`'s `refreshStatus` cycle alongside the existing 80%/95% threshold
+  check. It compares each provider's current "binding" maxed state against a new SQLite
+  table, `reset_arm` (added to `collector/lib/schema.sql`): a row is written ("armed") the
+  moment a provider's binding window becomes maxed, and when that same window is later
+  seen no-longer-maxed (i.e. it actually reset), the arm is cleared and a one-time macOS
+  notification fires via `osascript` — "‹Provider›'s ‹Window› limit has reset — you're
+  good to go." Keying off the *binding* window (not just any window resetting) means a
+  5-hour reset while the Weekly limit is still maxed correctly does NOT fire a pop-up,
+  since the provider still isn't usable. The whole feature is gated by a new config key,
+  `notifications.notifyOnReset` (`config/config.json`) — set to `false` to disable without
+  touching code. New `tests/notify.test.js` (213 lines) covers the arm/clear/fire logic;
+  total test count is now **178**.
+
 ### `data/` — everything the app collects, all local
 
 `usage.db` (a SQLite database file — every individual usage event plus the daily/hourly
@@ -196,9 +238,9 @@ history, not code — losing it would only cost history, not functionality.
 
 ### `tests/`
 
-Test files under `tests/*.test.js` (172 tests total as of the last verified run — up from
-144 the prior session, with new coverage for the Claude auto-refresh cooldown logic and
-the `status.json` shape contract) covering the providers, the database layer, the
+Test files under `tests/*.test.js` (178 tests total as of the last verified run — up from
+172 the prior session, with new coverage this session for the reset-notification
+arm/clear/fire logic in `tests/notify.test.js`) covering the providers, the database layer, the
 status-writer's honesty logic, the statusline hook, the advisor, and the dashboard's
 static-file serving. Run them with:
 

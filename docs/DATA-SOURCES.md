@@ -213,6 +213,35 @@ g1-pro tier at ship time (may be a vestigial Windsurf-lineage field) — the UI 
 caution sentence until a live decrement is observed; community reference:
 skainguyen1412/antigravity-usage `used = monthly - available`.
 
+## Reset notifications (added 2026-07-17)
+
+Separate from the 80%/95% threshold alerts (which fire as usage climbs), this is a
+"you're good to go" notification that fires when a maxed-out limit resets and becomes
+usable again.
+
+- `collector/lib/notify.js`'s `checkResetNotifications`, called every collector cycle from
+  `main.js`'s `refreshStatus`, right alongside the existing threshold check.
+- **Binding window logic**: for each provider, the "binding" window is whichever window
+  actually determines whether the service is usable right now — Weekly if Weekly is
+  maxed, else the 5-hour/account window. A reset of a non-binding window (e.g. Claude's
+  5-hour resetting while Weekly is still maxed) does not count as "freed up" and does not
+  fire a notification.
+- **`reset_arm` table** (new in `collector/lib/schema.sql`): one row per
+  provider+window key. A row is written ("armed") the moment that window's binding state
+  becomes maxed (~100% used). On a later cycle, if the same window is observed
+  no-longer-maxed, the arm is cleared and exactly one notification fires for that
+  reset — the table is what makes the notification "fire once per reset" rather than
+  repeating every poll cycle.
+- **Delivery**: a native macOS notification via `osascript` (same delivery mechanism as
+  the existing threshold alerts), with the text "‹Provider›'s ‹Window› limit has
+  reset — you're good to go."
+- **Kill-switch**: `notifications.notifyOnReset` in `config/config.json` (default
+  `true`). Set to `false` to disable this notification entirely without touching code;
+  the 80%/95% threshold alerts are unaffected either way, since they're a separate code
+  path.
+- Covered by `tests/notify.test.js` (arm-on-maxed, clear-and-fire-on-reset,
+  binding-window selection, kill-switch behavior).
+
 ## Gemini (stretch, not yet enabled)
 
 - `POST https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota` with Bearer from

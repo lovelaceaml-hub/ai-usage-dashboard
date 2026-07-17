@@ -1,4 +1,41 @@
-# Project status — updated 2026-07-17 (ninth session): menu-bar redesign with per-provider ring gauges
+# Project status — updated 2026-07-17 (tenth session): rings drain, Claude tracks 5-hour, maxed countdown, reset pop-ups
+
+## Tenth session (2026-07-17): Rings show remaining, Claude ring = 5-hour, maxed countdown, reset pop-ups (commit `bc2c32b`)
+
+Five related changes, all continuing to sharpen the ninth session's ring-gauge redesign:
+
+1. **Rings now drain instead of fill.** `RingGauge` is fed `remaining/100` instead of
+   `used/100`, so a full ring means plenty left and an emptying ring means you're running
+   out. New `MenuTheme.remainingColor` recolors by how much is **left**: green above 50%
+   remaining, amber at 50% or less, red at 20% or less (previously the color thresholds
+   were keyed off usage, not remaining).
+2. **Claude's ring now tracks the 5-hour window specifically.** `MenuBuilder.primaryWindow`
+   used to show whichever window (5-hour or weekly) was highest; for Claude it now prefers
+   `five_hour` explicitly, falling back to the old logic only if that window is missing.
+3. **Maxed-out countdown.** New `bindingMaxedWindow` + `compactCountdown` in
+   `MenuBuilder.swift`: when a provider's binding window (the one that actually gates
+   usage — Weekly if Weekly is maxed, else 5-hour) hits ~100% used, the menu bar item
+   shows a compact countdown like "Claude 4d" instead of a percentage, using whichever
+   reset actually matters rather than whichever resets soonest.
+4. **New reset pop-up notification.** `collector/lib/notify.js` gained
+   `checkResetNotifications`, wired into `main.js`'s `refreshStatus` alongside the
+   existing 80%/95% threshold alerts. A new `reset_arm` SQLite table (`schema.sql`) arms
+   when a provider's binding window maxes out and clears (firing one macOS notification
+   via `osascript`, "‹Provider›'s ‹Window› limit has reset — you're good to go") when that
+   same window is later seen no-longer-maxed. Gated by a new config key,
+   `notifications.notifyOnReset` (default `true`) — a kill-switch separate from the
+   existing threshold alerts. New `tests/notify.test.js` (213 lines) covers arm/clear/fire
+   and the binding-window selection.
+5. **Right-click now shows only the clicked provider.** `rebuildDetailMenu(_:only:)` scopes
+   the detail dropdown to just the provider that was right-clicked, instead of building all
+   three providers' cards into one menu. Left-click (open that provider's app) is
+   unchanged.
+
+Test count 172 → **178**. Full plain-English detail in `docs/USER-MANUAL.md` (menu-bar
+section), architecture detail in `docs/CREATION-GUIDE.md`, and the reset-notification
+mechanism in `docs/DATA-SOURCES.md`.
+
+Next session: read `docs/HANDOFF.md` first, as always.
 
 ## Ninth session (2026-07-17): Menu-bar redesign
 
