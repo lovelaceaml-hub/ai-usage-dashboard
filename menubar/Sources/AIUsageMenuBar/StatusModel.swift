@@ -45,6 +45,14 @@ struct Window: Codable {
     /// True when the source value has not moved for hours despite ongoing local
     /// usage — the official number looks stuck and must not be shown as current.
     var suspect: Bool?
+    /// Precomputed absolute reset time from the collector (e.g. "today 9:29 PM").
+    /// Prefer this over StatusHelpers.friendlyTime(resetsAt:) when present — it's
+    /// the same wording, computed once server-side. Older status.json files won't
+    /// have it, so callers must fall back to the local formatter when nil.
+    var resetsFriendly: String?
+    /// Precomputed countdown from the collector (e.g. "in 2h 15m"). Same
+    /// fallback rule as resetsFriendly — nil on older status.json files.
+    var resetsCountdown: String?
 }
 
 // MARK: - Parsing & formatting helpers

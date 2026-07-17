@@ -226,17 +226,11 @@ function renderProjectTable(rows) {
       <span>Project</span><span>Models</span><span>Tokens</span>
     </div>
     ${rows.map((r) => `<div class="sr-row dash-project-row">
-      <span class="sr-project" title="${escapeAttr(r.project)}">${escapeAttr(r.project)}</span>
-      <span class="sr-models">${r.models.map((m) => `<span class="sr-model-tag">${escapeAttr(formatModelName(m))}</span>`).join('')}</span>
+      <span class="sr-project" title="${escapeHtml(r.project)}">${escapeHtml(r.project)}</span>
+      <span class="sr-models">${r.models.map((m) => `<span class="sr-model-tag">${escapeHtml(formatModelName(m))}</span>`).join('')}</span>
       <span class="sr-tokens">${formatTokens(r.tokens)}</span>
     </div>`).join('')}
   </div>`;
-}
-
-function escapeAttr(str) {
-  return String(str).replace(/[&<>"']/g, (c) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  }[c]));
 }
 
 function isStillActive(panel, tabKey) {

@@ -26,6 +26,7 @@ import { ProviderError } from './lib/provider-error.js';
 import { buildStatus, writeStatus, isExpiredWindow } from './lib/status-writer.js';
 import { startServer } from './lib/http-server.js';
 import { checkAndNotify } from './lib/notify.js';
+import { maybeKickstartRefresh } from './lib/claude-auto-refresh.js';
 import * as claudeProvider from './providers/claude.js';
 import * as codexProvider from './providers/codex.js';
 import * as geminiProvider from './providers/gemini.js';
@@ -225,6 +226,12 @@ function computeStaleness(name) {
   state.stale = ageMs > horizonMs;
 }
 
+// Tracks the last time we asked launchd to run the Claude refresh agent, so a
+// revoked login can't make every auth-failed poll spawn a refresh (see the
+// cooldown in collector/lib/claude-auto-refresh.js). Epoch ms, or null.
+/** @type {number|null} */
+let lastClaudeRefreshKickstartAt = null;
+
 /**
  * @param {string} name
  * @param {unknown} err
@@ -237,6 +244,24 @@ function handleProviderError(name, err, source) {
       state.stale = true;
       state.error = err.message;
       // ok is left as-is: existing data just goes stale, we never refresh tokens ourselves.
+      // Self-heal: if this is Claude's limits path and auto-refresh is enabled, ask launchd
+      // to run the official CLI (which owns token refresh). Cooldown-guarded so a truly
+      // revoked login can't loop; wrapped so a kickstart failure never breaks collection.
+      if (name === 'claude' && source === 'limits') {
+        try {
+          const now = Date.now();
+          const attempted = maybeKickstartRefresh({
+            config,
+            lastKickstartAt: lastClaudeRefreshKickstartAt,
+            now,
+            uid: typeof process.getuid === 'function' ? process.getuid() : 0,
+            log,
+          });
+          if (attempted) lastClaudeRefreshKickstartAt = now;
+        } catch (kickErr) {
+          log('warn', `claude auto-refresh kickstart error: ${(kickErr && /** @type {any} */ (kickErr).message) || kickErr}`);
+        }
+      }
     } else if (err.kind === 'rate_limited') {
       const base = (err.retryAfterSec || 300) * 1000;
       state.backoffMs = state.backoffMs ? Math.min(state.backoffMs * 2, 30 * 60 * 1000) : base;
@@ -309,8 +334,14 @@ async function collectProviderLimits(name) {
     state.meta = result.meta || {};
     state.source = result.source ?? null;
     state.ok = true;
-    // A snapshot source (e.g. Claude's statusline file) reports when IT was captured —
-    // that moment, not "now", is the data's true freshness.
+    // A snapshot source reports its own notion of "captured at" here, which may or may not
+    // equal wall-clock now: Claude's statusline file reports the file's own write time (that
+    // moment, not "now", is the data's true freshness — a stale file IS stale data, since
+    // Claude usage accrues continuously server-side). Antigravity's vscdb fallback instead
+    // reports read-time as capturedAt, because its quota only advances while the IDE runs —
+    // a closed IDE's last snapshot is still the true current state, not stale data (see
+    // collector/providers/antigravity.js collectLimits; the file's real mtime is preserved
+    // separately as meta.snapshotAt for honest "as of" display).
     const capturedAt = result.meta && result.meta.capturedAt;
     state.lastSuccessAt = capturedAt || new Date().toISOString();
     state.stale = false;

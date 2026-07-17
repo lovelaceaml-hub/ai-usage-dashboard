@@ -310,9 +310,17 @@ const PURE_BASE64_RE = /^[A-Za-z0-9+/]+=*$/;
 
 /**
  * Recursively searches wire-2 fields for the UserStatus proto: a buffer whose top-level
- * fields include field 33 (wire 2). Candidate fields are recognized as base64-wrapped
- * sub-messages when their raw bytes decode as >500 chars of pure base64 text; those get
- * base64-decoded and searched in turn, up to MAX_WALK_DEPTH.
+ * fields include field 33 (wire 2). Two kinds of nesting are followed, up to MAX_WALK_DEPTH:
+ *
+ *   (a) base64-wrapped sub-messages — a field whose raw bytes decode as >500 chars of pure
+ *       base64 text is base64-decoded and searched in turn.
+ *   (b) plain protobuf envelope sub-messages — recent Antigravity builds wrap the base64
+ *       UserStatus snapshot inside extra plain-protobuf layers (a {sentinelKey, {payload}}
+ *       envelope), so any wire-2 field that itself parses as protobuf is descended into.
+ *
+ * Following (b) is what lets the decoder reach the base64 UserStatus payload buried a couple
+ * of envelope levels deep in the current on-disk format, while still handling the older
+ * layout where the base64 snapshot sat at the top level.
  */
 function findUserStatusFields(buf, depth) {
   if (depth > MAX_WALK_DEPTH) return null;
@@ -320,23 +328,37 @@ function findUserStatusFields(buf, depth) {
   if (fields.some((f) => f.fieldNo === 33 && f.wire === 2)) return fields;
 
   for (const f of fields) {
-    if (f.wire !== 2 || f.value.length <= 500) continue;
-    let text;
-    try {
-      text = f.value.toString('utf8');
-    } catch {
-      continue;
+    if (f.wire !== 2 || f.value.length === 0) continue;
+
+    // (a) base64-wrapped sub-message.
+    if (f.value.length > 500) {
+      let text;
+      try {
+        text = f.value.toString('utf8');
+      } catch {
+        text = null;
+      }
+      if (text && PURE_BASE64_RE.test(text)) {
+        let inner = null;
+        try {
+          inner = Buffer.from(text, 'base64');
+        } catch {
+          inner = null;
+        }
+        if (inner && inner.length) {
+          const found = findUserStatusFields(inner, depth + 1);
+          if (found) return found;
+        }
+      }
     }
-    if (!PURE_BASE64_RE.test(text)) continue;
-    let inner;
-    try {
-      inner = Buffer.from(text, 'base64');
-    } catch {
-      continue;
+
+    // (b) plain protobuf envelope sub-message. walkProto is tolerant and returns [] for
+    // non-protobuf bytes (e.g. base64/ASCII text), so this only descends into real nested
+    // messages and quietly skips leaf strings.
+    if (walkProto(f.value).length) {
+      const found = findUserStatusFields(f.value, depth + 1);
+      if (found) return found;
     }
-    if (!inner.length) continue;
-    const found = findUserStatusFields(inner, depth + 1);
-    if (found) return found;
   }
   return null;
 }
@@ -441,6 +463,21 @@ function labelForBucketKey(key, families) {
 }
 
 /**
+ * Sort rank for a bucket key: gemini_bucket first, then claude_gpt_bucket, then any
+ * mixed-family bucket_N keys in numeric order. Used instead of a plain alphabetical
+ * sort so Gemini — the pool Anthony wants treated as primary — always leads.
+ * @param {string} key
+ * @returns {number}
+ */
+function rankForKey(key) {
+  if (key === 'gemini_bucket') return 0;
+  if (key === 'claude_gpt_bucket') return 1;
+  const match = /^bucket_(\d+)$/.exec(key);
+  if (match) return 2 + Number(match[1]);
+  return Infinity;
+}
+
+/**
  * Groups models sharing an identical quota (resetTime + remainingFraction) into windows.
  * `remainingFraction` is the fraction REMAINING; utilization = (1 - remaining) * 100. Per
  * proto3 JSON semantics a model that has quotaInfo but omits remainingFraction is treated
@@ -497,7 +534,11 @@ export function bucketWindows(models) {
     });
   }
 
-  windows.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  // Explicit rank (not alphabetical): Anthony wants Gemini treated as the primary
+  // Antigravity pool everywhere, so it must sort first. claude_gpt_bucket comes next,
+  // then any leftover mixed-family buckets in numeric order. Alphabetical sort used to
+  // put claude_gpt_bucket before gemini_bucket, which is the opposite of what's wanted.
+  windows.sort((a, b) => rankForKey(a.key) - rankForKey(b.key));
   return windows;
 }
 
@@ -565,11 +606,18 @@ export function extractCredits(json) {
  */
 export async function collectLimits(ctx) {
   let rpcJson = null;
-  try {
-    rpcJson = await fetchViaRpc(ctx);
-  } catch (err) {
-    ctx?.log?.('warn', `antigravity: RPC attempt failed: ${(err && err.message) || err}`);
-    rpcJson = null;
+  // Test-only escape hatch: forces the vscdb fallback path even when a real Antigravity
+  // IDE happens to be running on the machine running the tests (fetchViaRpc talks to
+  // whatever real language server it discovers via ps/lsof, which isn't mockable). Never
+  // set by production config.
+  const skipRpc = Boolean(ctx?.config?.providers?.antigravity?.testForceVscdbFallback);
+  if (!skipRpc) {
+    try {
+      rpcJson = await fetchViaRpc(ctx);
+    } catch (err) {
+      ctx?.log?.('warn', `antigravity: RPC attempt failed: ${(err && err.message) || err}`);
+      rpcJson = null;
+    }
   }
 
   if (rpcJson) {
@@ -612,9 +660,17 @@ export async function collectLimits(ctx) {
     throw new ProviderError('format', "Antigravity's cached quota snapshot could not be decoded");
   }
 
+  // Antigravity's quota only advances while the IDE is actually running, so a closed IDE
+  // leaves the last vscdb snapshot as the TRUE current state — not stale data. Report the
+  // read as happening "now" (capturedAt) so staleness is judged on when we read the file,
+  // not on the file's mtime (which may be hours old simply because nothing has consumed
+  // quota since). The file's own mtime is preserved separately as snapshotAt so the UI can
+  // still honestly say "as of <snapshotAt>". Any window whose resetsAt has since passed is
+  // still caught by the existing isExpiredWindow logic downstream — that's the honest
+  // signal that a snapshot no longer describes the current period, not staleness-by-age.
   return {
     windows: bucketWindows(decoded.models),
-    meta: { plan: null, capturedAt: mtime.toISOString() },
+    meta: { plan: null, capturedAt: new Date().toISOString(), snapshotAt: mtime.toISOString() },
     source: 'state_vscdb',
   };
 }

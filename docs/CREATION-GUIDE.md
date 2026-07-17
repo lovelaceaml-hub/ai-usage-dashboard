@@ -74,8 +74,17 @@ unaffected.
       elsewhere, it's flagged `suspect` and shown as "–%" rather than a misleadingly
       confident (but stuck) number.
     - **Hints** — when a provider is stale or suspect, `status.json` includes a short
-      plain-English `hint` telling Anthony the fix (e.g. "run `claude` in Terminal once
-      to refresh your login").
+      plain-English `hint` telling Anthony the fix. Since the Claude auto-refresh
+      LaunchAgent shipped (2026-07-17), this hint text was softened to describe the
+      automatic fix first, and only suggest running `claude` by hand as a last resort.
+    - **Reset countdowns** — each window's `status.json` entry also carries
+      precomputed `resetsFriendly` (e.g. "today 9:29 PM") and `resetsCountdown` (e.g.
+      "in 2h 15m") strings, added 2026-07-17 so the Swift app and dashboard don't each
+      need their own date-math — they just display these directly.
+  - The exact shape of `status.json` — every field, what reads it, and the rule for
+    changing it safely — is written down in **`docs/STATUS-CONTRACT.md`** (added
+    2026-07-17), backed by `tests/status-contract.test.js` so a breaking rename fails
+    `npm test` instead of quietly breaking the Swift app.
   - `notify.js` — fires native Mac notifications (via `osascript`) when a window crosses
     a configured threshold (default 80% and 95%), remembering per-window/per-threshold
     state so the same notification doesn't repeat until the window actually resets.
@@ -98,13 +107,25 @@ unaffected.
 - **`claude-statusline.js`** — the Claude Code statusline hook (see the Setup Guide for
   what it does day-to-day); it's the workaround for Claude's official endpoint not always
   being reachable.
-- **`install.sh` / `uninstall.sh`** — set up or remove the two background LaunchAgents and
-  the `/Applications` copy of the menu bar app. (Full step-by-step detail, plus an honesty
+- **`refresh-claude-auth.sh`** (added 2026-07-17) — the self-heal fix for Claude's login
+  token going stale. It runs the real `claude` CLI with a throwaway one-word prompt
+  (`claude -p "ok" --model haiku`) purely to make the CLI refresh its own Keychain OAuth
+  token — this app is still never allowed to touch that token directly, it just triggers
+  the one tool that's allowed to. It skips the work entirely if the token still has more
+  than 5 hours of life left, so it's cheap to run often. Installed as a LaunchAgent (see
+  below) that fires every 4 hours; also kickstartable on demand by the collector itself
+  (`collector/lib/claude-auto-refresh.js`) the moment a Claude auth failure is detected,
+  capped to once per hour so a genuinely revoked login can't cause a restart loop.
+- **`install.sh` / `uninstall.sh`** — set up or remove the background LaunchAgents (now
+  **three** of them, since the Claude auto-refresh agent was added) and the
+  `/Applications` copy of the menu bar app. (Full step-by-step detail, plus an honesty
   note about their review history, is in the Setup Guide — worth reading before relying
   on them blindly.)
 - **`build-menubar.sh`** — compiles the Swift menu bar app and assembles it into a real
   `.app` bundle, using only Apple's free Command Line Tools (no Xcode required).
-- **`launchd/`** — the two `.plist.template` files install.sh fills in and installs.
+- **`launchd/`** — the `.plist.template` files install.sh fills in and installs: one for
+  the collector, one for the menu bar app, and one (added 2026-07-17) for the Claude
+  auto-refresh script above.
 
 ### `dashboard/` — the web app
 
@@ -113,9 +134,14 @@ directly, with no compile step, bundler, or framework to keep updated. `index.ht
 `app.js` + `lib.js` hold the shell and shared logic; `tabs/` has one file per tab
 (Overview, Claude, Codex, Antigravity, History, Advisor) — Claude and Codex actually share
 most of their rendering code (`tabs/provider-detail.js`) since their data shapes are so
-similar. The one charting library used, uPlot, is vendored (copied into `dashboard/vendor/`)
-rather than installed from the internet, so the app never depends on an external package
-registry being reachable.
+similar. (The unused `tabs/gemini.js` file was deleted 2026-07-17 — Gemini stays disabled
+and never had a real tab wired up, so the dead file was just clutter.) The one charting
+library used, uPlot, is vendored (copied into `dashboard/vendor/`) rather than installed
+from the internet, so the app never depends on an external package registry being
+reachable. As of 2026-07-17, gauges and bars also render a countdown chip (e.g. "Resets
+in 2h 15m") next to each percentage, reading the precomputed `resetsCountdown` field from
+`status.json` rather than computing it in JS. `lib.js`'s `escapeAttr` helper was also
+removed this session as a duplicate of `escapeHtml` — one escaping helper now, not two.
 
 ### `design/` — the visual design system
 
@@ -135,7 +161,10 @@ A small native app (`menubar/Sources/AIUsageMenuBar/`: `main.swift`,
 `data/status.json` every 30 seconds and rebuilds the menu bar text and dropdown from
 whatever it finds — including showing "–%" for suspect windows and the plain-English
 `hint` text, matching the dashboard's honesty logic. If the file is missing, stale, or
-malformed, it degrades to showing "AI –" rather than guessing.
+malformed, it degrades to showing "AI –" rather than guessing. As of 2026-07-17, the
+cycling title also appends a compact reset countdown per provider (e.g. `C 89% ↻2h48m`,
+reading the new `resetsCountdown` field), and the dropdown lists each window's reset on
+its own line.
 
 ### `data/` — everything the app collects, all local
 
@@ -147,9 +176,11 @@ history, not code — losing it would only cost history, not functionality.
 
 ### `tests/`
 
-Thirteen test files under `tests/*.test.js` (144 tests total as of the last verified run)
-covering the providers, the database layer, the status-writer's honesty logic, the
-statusline hook, the advisor, and the dashboard's static-file serving. Run them with:
+Test files under `tests/*.test.js` (172 tests total as of the last verified run — up from
+144 the prior session, with new coverage for the Claude auto-refresh cooldown logic and
+the `status.json` shape contract) covering the providers, the database layer, the
+status-writer's honesty logic, the statusline hook, the advisor, and the dashboard's
+static-file serving. Run them with:
 
 ```
 npm test
@@ -168,15 +199,20 @@ provider file.
 
 **Claude.** The primary source is Anthropic's own official usage endpoint, read using the
 same login token Claude Code itself stores in the Mac's Keychain — but that token only
-gets refreshed when the `claude` command is actually run in Terminal, and this app is
-never allowed to refresh it itself. When that token has gone stale, the app falls back to
-a local snapshot file (`data/claude-ratelimits.json`) that gets updated automatically
-every time Claude Code renders its status line during a session (see the statusline hook
-above) — in practice, this fallback ends up being the primary source most of the time,
-since Terminal logins happen less often than Claude Code sessions. Because that snapshot
-can go stale between sessions, or (a real bug once observed) can get stuck reporting the
-same fabricated numbers for hours, the status-writer actively checks for a window that
-hasn't moved in `frozenAfterHours` and marks it "suspect" rather than trusting it blindly.
+gets refreshed when the `claude` command is actually run, and this app is never allowed
+to refresh it itself. Until 2026-07-17, that meant Anthony had to occasionally run
+`claude` in Terminal by hand to keep this working; now a small scheduled helper
+(`scripts/refresh-claude-auth.sh`, run automatically every 4 hours by its own
+LaunchAgent, and also triggerable on-demand by the collector the moment it hits an auth
+failure) runs the real `claude` CLI for him in the background, so the token should stay
+fresh with no action from Anthony at all. When the token has gone stale anyway (or the
+auto-refresh is disabled via its config kill-switch), the app falls back to a local
+snapshot file (`data/claude-ratelimits.json`) that gets updated automatically every time
+Claude Code renders its status line during a session (see the statusline hook above).
+Because that snapshot can go stale between sessions, or (a real bug once observed) can
+get stuck reporting the same fabricated numbers for hours, the status-writer actively
+checks for a window that hasn't moved in `frozenAfterHours` and marks it "suspect" rather
+than trusting it blindly.
 
 **Codex.** Numbers come from Codex's own local session log files (JSONL "rollout" files it
 writes to disk as you use it) — there's no need for network access. Because Codex can have
@@ -190,10 +226,15 @@ file sorted "newer" by mtime than the actual active session.
 **Antigravity.** Numbers come from the Antigravity IDE's own local status service — a
 small RPC server the IDE itself runs on your Mac while it's open (discovered by looking at
 running processes), with a fallback that reads a local cache database
-(`state.vscdb`) directly for when the IDE isn't currently running. One quirk worth knowing:
-the raw field is named `remainingFraction` and means exactly that — the fraction
-*remaining*, not used — so the code must NOT re-derive or invert it; that was verified
-three separate ways after an earlier mix-up.
+(`state.vscdb`) directly for when the IDE isn't currently running (its on-disk format
+changed 2026-07-17 — the decoder now follows one more layer of nesting to still find the
+data). One quirk worth knowing: the raw field is named `remainingFraction` and means
+exactly that — the fraction *remaining*, not used — so the code must NOT re-derive or
+invert it; that was verified three separate ways after an earlier mix-up. As of
+2026-07-17, the two quota pools (Gemini; Claude+GPT) are shown Gemini-first rather than
+alphabetically, since that's the pool Anthony wants front-and-center — and a closed-IDE
+cached reading is no longer wrongly treated as "stale," since Antigravity's quota simply
+doesn't change while the app isn't running.
 
 Full gory detail — exact endpoint URLs, field names, and known quirks for all three
 providers — lives in **`docs/DATA-SOURCES.md`**.
@@ -209,6 +250,8 @@ providers — lives in **`docs/DATA-SOURCES.md`**.
     notification.
   - `providers.<name>.staleAfterMin` / `frozenAfterHours` / `scanHorizonHours` — the
     honesty-logic thresholds described above, tunable per provider.
+  - `providers.claude.autoRefresh.enabled` — the kill-switch for the 2026-07-17
+    auto-refresh helper described above; set to `false` to fully disable it.
   - `providers.gemini.enabled` — flip to `true` the day Gemini gets a verified data
     source; it's off today only because nothing reliable exists to read from yet, not
     because the code is missing.

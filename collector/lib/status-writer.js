@@ -32,8 +32,16 @@ import { todayTotals, lastUtilizationChangeAt, eventCountSince } from './db.js';
  * @property {string|null} [source]  Which upstream path produced this state (e.g.
  *   claude.js's "statusline_file"); gates freeze detection and the provider hint.
  * @property {{plan?:string, model?:string, contextWindow?:number, extraUsage?:object,
- *   credits?:({prompt?:{available:number,monthly:number}, flow?:{available:number,monthly:number}}|null)}} meta
+ *   credits?:({prompt?:{available:number,monthly:number}, flow?:{available:number,monthly:number}}|null),
+ *   snapshotAt?:string}} meta
  */
+
+// The source string antigravity.js's vscdb fallback reports (see
+// collector/providers/antigravity.js collectLimits). On this source, lastSuccessAt is the
+// moment we READ the cached file (so a closed IDE with a still-valid quota window isn't
+// wrongly marked stale), while meta.snapshotAt is the file's own mtime — the honest
+// "as of" moment for the underlying quota numbers. Used only for tooltip wording below.
+const ANTIGRAVITY_VSCDB_SOURCE = 'state_vscdb';
 
 // The source string claude.js's statusline fallback reports (see
 // collector/providers/claude.js tryStatuslineFallback). Freeze detection and the
@@ -94,8 +102,8 @@ export function detectSuspectWindows(db, providerName, state, config, now) {
 function providerHint(name, state, suspectSet) {
   if (name === 'claude' && state.source === CLAUDE_STATUSLINE_SOURCE) {
     return (
-      `Claude's official numbers are coming from a local snapshot${suspectSet.size ? ' and look stuck' : ''}` +
-      ` — open Terminal and run claude once to refresh the login; the numbers heal themselves after that.`
+      `Claude's official numbers are coming from a local snapshot${suspectSet.size ? ' and look stuck' : ''}. ` +
+      `The dashboard refreshes the login automatically; if numbers look stuck for several hours, open Terminal and run claude once.`
     );
   }
   return null;
@@ -148,6 +156,75 @@ function formatFriendly(iso, now) {
   if (sameDay) return `today ${timeStr}`;
   const weekday = new Intl.DateTimeFormat('en-US', { weekday: 'short' }).format(d);
   return `${weekday} ${timeStr}`;
+}
+
+/**
+ * "in 2h 15m" / "in 45m" for a future ISO timestamp — the same wording the
+ * dashboard's own formatCountdown produces client-side, precomputed here so
+ * the Swift menu bar (which has no per-window formatter of its own for this)
+ * can show it verbatim. Null when resetsAt is missing/invalid/already past —
+ * never fabricate a countdown for a window that isn't live.
+ * @param {string|null|undefined} iso
+ * @param {Date} now
+ * @returns {string|null}
+ */
+function formatCountdownWords(iso, now) {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const diffMs = d.getTime() - now.getTime();
+  if (diffMs <= 0) return null;
+  const hours = Math.floor(diffMs / 3600000);
+  const mins = Math.floor((diffMs % 3600000) / 60000);
+  if (hours >= 24) return `in ${Math.floor(hours / 24)}d ${hours % 24}h`;
+  if (hours > 0) return `in ${hours}h ${mins}m`;
+  return `in ${mins}m`;
+}
+
+/**
+ * Compact countdown for the menu-bar title, where space is precious:
+ * "2h15m" under 24h, else "3d". Null when not future/invalid — callers must
+ * omit the whole segment rather than show a fabricated countdown.
+ * @param {string|null|undefined} iso
+ * @param {Date} now
+ * @returns {string|null}
+ */
+function formatCountdownCompact(iso, now) {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const diffMs = d.getTime() - now.getTime();
+  if (diffMs <= 0) return null;
+  const totalHours = Math.floor(diffMs / 3600000);
+  if (totalHours >= 24) {
+    const days = Math.round(totalHours / 24);
+    return `${Math.max(1, days)}d`;
+  }
+  const mins = Math.floor((diffMs % 3600000) / 60000);
+  if (totalHours > 0) return `${totalHours}h${mins}m`;
+  return `${mins}m`;
+}
+
+/**
+ * Earliest (soonest) future resetsAt among a set of windows — used for the
+ * menu-bar title segment and tooltip countdowns, which key off "when does
+ * something for this provider next reset" rather than any single window.
+ * @param {LimitWindow[]} windows
+ * @returns {LimitWindow|null}
+ */
+function soonestResetWindow(windows) {
+  let best = null;
+  let bestTime = Infinity;
+  for (const w of windows || []) {
+    if (!w || !w.resetsAt) continue;
+    const t = new Date(w.resetsAt).getTime();
+    if (!Number.isFinite(t)) continue;
+    if (t < bestTime) {
+      bestTime = t;
+      best = w;
+    }
+  }
+  return best;
 }
 
 /**
@@ -214,6 +291,17 @@ function buildMenubar(config, providerStates, generatedAt, suspectSets = {}) {
     );
     const maxWindow = maxUtilizationWindow(liveWindows);
 
+    // Antigravity only: Anthony wants Gemini treated as the primary Antigravity number
+    // everywhere, including the menubar "A %" figure. When a live (non-expired,
+    // non-suspect) gemini_bucket window exists, show it instead of whichever window has
+    // the highest utilization. The attention flag below still keys off maxWindow (the
+    // real max across ALL live windows), so an exhausted Claude/GPT pool still raises
+    // the alarm in the tooltip even while the bar shows Gemini's number.
+    const displayWindow =
+      name === 'antigravity'
+        ? liveWindows.find((w) => w.key === 'gemini_bucket') || maxWindow
+        : maxWindow;
+
     if (maxWindow && maxWindow.utilization >= attentionThreshold) attention = true;
 
     if (state.stale || !maxWindow) {
@@ -235,13 +323,30 @@ function buildMenubar(config, providerStates, generatedAt, suspectSets = {}) {
         );
       }
     } else {
-      const pct = Math.round(maxWindow.utilization);
-      parts.push(`${label} ${pct}%`);
-      const windowLabel = String(maxWindow.label || maxWindow.key || '').toLowerCase();
-      const resets = formatFriendly(maxWindow.resetsAt, now);
+      const pct = Math.round(displayWindow.utilization);
+      // Soonest-future reset across all of this provider's live (non-expired,
+      // non-suspect) windows — not necessarily displayWindow's own reset — so
+      // the compact countdown always reflects the next thing to actually change.
+      const soonest = soonestResetWindow(liveWindows);
+      const compactCountdown = soonest ? formatCountdownCompact(soonest.resetsAt, now) : null;
+      parts.push(compactCountdown ? `${label} ${pct}% ↻${compactCountdown}` : `${label} ${pct}%`);
+      const windowLabel = String(displayWindow.label || displayWindow.key || '').toLowerCase();
+      const resets = formatFriendly(displayWindow.resetsAt, now);
+      const soonestCountdown = soonest ? formatCountdownWords(soonest.resetsAt, now) : null;
+      const resetClause = resets
+        ? soonestCountdown
+          ? `resets ${resets} · ${soonestCountdown}`
+          : `resets ${resets}`
+        : null;
+      // Honesty note for the vscdb snapshot path: the % shown is real (the IDE just
+      // isn't running right now), but say when that cached reading was actually taken.
+      const snapshotAt = state.source === ANTIGRAVITY_VSCDB_SOURCE ? state.meta && state.meta.snapshotAt : null;
+      const snapshotFriendly = snapshotAt ? formatFriendly(snapshotAt, now) : null;
+      const snapshotClause = snapshotFriendly ? `as of ${snapshotFriendly}` : null;
+      const clauses = [resetClause, snapshotClause].filter(Boolean).join(' · ');
       tooltipClauses.push(
-        resets
-          ? `${dName} ${windowLabel} ${pct}% (resets ${resets})`
+        clauses
+          ? `${dName} ${windowLabel} ${pct}% (${clauses})`
           : `${dName} ${windowLabel} ${pct}%`
       );
     }
@@ -300,6 +405,10 @@ export function buildStatus({ config, providerStates, db, alerts }) {
       plan: meta.plan ?? null,
       model: meta.model ?? null,
       contextWindow: meta.contextWindow ?? null,
+      // Only meaningful on the vscdb snapshot source: the cached file's own mtime, i.e.
+      // when the underlying numbers were actually captured (may be well before lastSuccessAt,
+      // which is now the read time so a closed IDE isn't wrongly flagged stale).
+      snapshotAt: meta.snapshotAt ?? null,
       error: state.error || null,
       parseErrors: state.parseErrors || 0,
       windows: (state.windows || []).map((w) => {
@@ -310,6 +419,11 @@ export function buildStatus({ config, providerStates, db, alerts }) {
           utilization: w.utilization,
           resetsAt: w.resetsAt ?? null,
           expired: isExpiredWindow(w, now),
+          // Precomputed formatting so the Swift menu bar doesn't need its own
+          // date-math for the common case — dashboard keeps computing these
+          // client-side too (it re-renders live) and ignores these fields.
+          resetsFriendly: formatFriendly(w.resetsAt, now),
+          resetsCountdown: formatCountdownWords(w.resetsAt, now),
         };
         if (w.windowMinutes !== undefined) win.windowMinutes = w.windowMinutes;
         if (Array.isArray(w.models)) win.models = w.models;

@@ -34,6 +34,13 @@
   color: var(--text-primary);
 }
 
+.lg-bar__value-group {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
 .lg-bar__value {
   font-size: var(--text-2xl-size);
   line-height: var(--text-2xl-lh);
@@ -41,6 +48,23 @@
   font-variant-numeric: var(--figures-proportional);
   color: var(--text-primary);
   font-feature-settings: normal;
+}
+
+/* Countdown chip — the prominent "Resets in 2h 15m" next to the % value.
+   Slightly emphasized: readable size, accent-tinted text on a subtle wash,
+   a bit larger than the model chips below so it reads as a headline fact,
+   not a footnote. Only rendered for a genuinely live window (never for
+   expired/suspect/stale — see limitGaugeBar in lib.js). */
+.lg-bar__countdown-chip {
+  align-self: center;
+  font-size: var(--text-xs-size);
+  line-height: var(--text-xs-lh);
+  font-weight: var(--weight-medium);
+  padding: 3px 10px;
+  border-radius: var(--radius-full);
+  background: var(--accent-soft);
+  color: var(--accent);
+  white-space: nowrap;
 }
 
 .lg-bar__track {
@@ -141,6 +165,10 @@
   color: var(--text-muted);
 }
 
+.lg-bar[data-stale="true"] .lg-bar__countdown-chip {
+  display: none;
+}
+
 /* ---------------------------------------------------------------------
    Ring / donut variant — compact, for the Overview grid
 --------------------------------------------------------------------- */
@@ -211,6 +239,13 @@
 }
 
 .lg-ring-meta__reset {
-  font-size: var(--text-xs-size);
-  color: var(--text-secondary);
+  font-size: var(--text-sm-size);
+  line-height: var(--text-sm-lh);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.lg-ring[data-stale="true"] ~ .lg-ring-meta .lg-ring-meta__reset {
+  color: var(--text-muted);
+  font-weight: var(--weight-regular);
 }

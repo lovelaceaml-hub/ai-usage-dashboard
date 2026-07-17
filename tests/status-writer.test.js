@@ -473,6 +473,129 @@ test('buildStatus: menubar text includes antigravity with utilization', (t) => {
   assert.ok(status.menubar.text.includes('·'), 'includes separator');
 });
 
+test('buildStatus: antigravity menubar figure uses gemini_bucket even when claude_gpt_bucket has higher utilization', (t) => {
+  // Anthony wants Gemini treated as the primary Antigravity number everywhere,
+  // including the menubar "A %" figure — even when the Claude/GPT pool is more
+  // exhausted. The attention flag must still key off the true max (claude_gpt_bucket
+  // here), so an exhausted Claude/GPT pool still raises a warning even though the bar
+  // shows Gemini's lower number.
+  const providerStates = {
+    antigravity: {
+      ok: true,
+      stale: false,
+      lastSuccessAt: '2026-07-15T12:00:00Z',
+      error: null,
+      parseErrors: 0,
+      windows: [
+        { key: 'gemini_bucket', label: 'Gemini models', utilization: 19, resetsAt: FUTURE_RESET },
+        { key: 'claude_gpt_bucket', label: 'Claude & GPT models', utilization: 96, resetsAt: FUTURE_RESET },
+      ],
+      meta: {},
+    },
+  };
+
+  const config = {
+    ...testConfig,
+    providers: { antigravity: { enabled: true } },
+    menubar: { providerLabels: { antigravity: 'A' } },
+  };
+
+  const status = buildStatus({ config, providerStates });
+
+  assert.ok(status.menubar.text.includes('A 19%'), 'menubar bar shows gemini_bucket utilization, not the max');
+  assert.strictEqual(status.menubar.attention, true, 'attention flag still fires off the true max (claude_gpt_bucket)');
+});
+
+test('buildStatus: antigravity menubar falls back to max utilization when no live gemini_bucket window exists', (t) => {
+  const providerStates = {
+    antigravity: {
+      ok: true,
+      stale: false,
+      lastSuccessAt: '2026-07-15T12:00:00Z',
+      error: null,
+      parseErrors: 0,
+      windows: [{ key: 'claude_gpt_bucket', label: 'Claude & GPT models', utilization: 55, resetsAt: FUTURE_RESET }],
+      meta: {},
+    },
+  };
+
+  const config = {
+    ...testConfig,
+    providers: { antigravity: { enabled: true } },
+    menubar: { providerLabels: { antigravity: 'A' } },
+  };
+
+  const status = buildStatus({ config, providerStates });
+
+  assert.ok(status.menubar.text.includes('A 55%'), 'falls back to the only (max) window when gemini_bucket is absent');
+});
+
+// --- Antigravity state_vscdb staleness semantics -----
+// Antigravity quota only advances while the IDE is running, so a closed IDE's last
+// cached snapshot (source: state_vscdb) is the TRUE current state, not stale data.
+// collector/main.js sets lastSuccessAt to the read time for this source (see
+// collector/providers/antigravity.js collectLimits), so a snapshot hours old must
+// still show its real percentage here, not "–%". The file's own capture time is
+// carried separately as meta.snapshotAt for an honest "as of" tooltip note.
+
+test('buildStatus: antigravity state_vscdb snapshot with a FUTURE reset shows the real percentage, not stale', (t) => {
+  const providerStates = {
+    antigravity: {
+      ok: true,
+      stale: false, // computed upstream from lastSuccessAt = read time, so not stale
+      lastSuccessAt: new Date().toISOString(), // read time, per the vscdb fix
+      error: null,
+      parseErrors: 0,
+      source: 'state_vscdb',
+      windows: [{ key: 'gemini_bucket', label: 'Gemini models', utilization: 32, resetsAt: FUTURE_RESET }],
+      meta: { plan: null, snapshotAt: new Date(Date.now() - 3 * 3600000).toISOString() }, // file is 3h old
+    },
+  };
+
+  const config = {
+    ...testConfig,
+    providers: { antigravity: { enabled: true } },
+    menubar: { providerLabels: { antigravity: 'A' } },
+  };
+
+  const status = buildStatus({ config, providerStates });
+
+  assert.strictEqual(status.providers.antigravity.stale, false, 'not marked stale despite an old snapshot file');
+  assert.ok(status.menubar.text.includes('A 32%'), 'menubar shows the real Gemini percentage, not –%');
+  assert.ok(!status.menubar.text.includes('–%'), 'menubar does not show the blank placeholder');
+  assert.strictEqual(status.providers.antigravity.snapshotAt, providerStates.antigravity.meta.snapshotAt, 'snapshotAt carried through for honest display');
+  assert.ok(status.menubar.tooltip.includes('as of'), 'tooltip notes the honest snapshot time for the vscdb source');
+});
+
+test('buildStatus: antigravity state_vscdb snapshot whose window reset has PASSED still shows expired/–%', (t) => {
+  // Even with the vscdb staleness fix, a window whose resetsAt has already passed must
+  // still be blanked by the existing isExpiredWindow logic — the IDE being closed for
+  // that long means we truly have no reading for the new period.
+  const providerStates = {
+    antigravity: {
+      ok: true,
+      stale: false,
+      lastSuccessAt: new Date().toISOString(),
+      error: null,
+      parseErrors: 0,
+      source: 'state_vscdb',
+      windows: [{ key: 'gemini_bucket', label: 'Gemini models', utilization: 32, resetsAt: PAST_RESET }],
+      meta: { plan: null, snapshotAt: new Date(Date.now() - 3 * 3600000).toISOString() },
+    },
+  };
+
+  const config = {
+    ...testConfig,
+    providers: { antigravity: { enabled: true } },
+    menubar: { providerLabels: { antigravity: 'A' } },
+  };
+
+  const status = buildStatus({ config, providerStates });
+
+  assert.strictEqual(status.providers.antigravity.windows[0].expired, true, 'window with passed reset is flagged expired');
+  assert.ok(status.menubar.text.includes('A –%'), 'menubar shows –% once the window itself has expired, even though the source is not "stale"');
+});
+
 // --- Frozen window detection (suspect windows) -----
 // Real incident 2026-07-16: statusline showed "5-hour 75%" for 28+ hours with identical
 // value across 19 snapshots, while local usage_events kept accumulating. The frozen window
@@ -820,4 +943,143 @@ test('status-writer.buildStatus includes credits in output', (t) => {
   // Menubar should NOT be affected by 99% monthly credits
   assert.ok(status.menubar.text.includes('A 42%'), 'menubar shows 5-hour utilization, not monthly credits');
   assert.ok(!status.menubar.text.includes('99%'), 'menubar does not show monthly percent');
+});
+
+test('status-writer.buildStatus windows carry precomputed resetsFriendly/resetsCountdown', (t) => {
+  const providerStates = {
+    claude: {
+      ok: true,
+      stale: false,
+      lastSuccessAt: '2026-07-15T12:00:00Z',
+      error: null,
+      parseErrors: 0,
+      windows: [
+        { key: 'five_hour', label: '5-hour', utilization: 63, resetsAt: FUTURE_RESET }
+      ],
+      meta: {}
+    }
+  };
+
+  const config = {
+    ...testConfig,
+    providers: { claude: { enabled: true } },
+    menubar: { providerLabels: { claude: 'C' } }
+  };
+
+  const status = buildStatus({ config, providerStates });
+  const win = status.providers.claude.windows[0];
+
+  assert.ok(win.resetsFriendly, 'resetsFriendly present');
+  assert.match(win.resetsFriendly, /today|tomorrow|[A-Z][a-z]{2}/, 'resetsFriendly reads as a friendly time');
+  assert.ok(win.resetsCountdown, 'resetsCountdown present');
+  assert.match(win.resetsCountdown, /^in \d+h \d+m$|^in \d+m$/, 'resetsCountdown reads like "in 2h 15m" or "in 45m"');
+});
+
+test('status-writer.buildStatus: past resetsAt yields null resetsCountdown but keeps resetsFriendly', (t) => {
+  const providerStates = {
+    claude: {
+      ok: true,
+      stale: false,
+      lastSuccessAt: '2026-07-15T12:00:00Z',
+      error: null,
+      parseErrors: 0,
+      windows: [
+        { key: 'five_hour', label: '5-hour', utilization: 63, resetsAt: PAST_RESET }
+      ],
+      meta: {}
+    }
+  };
+
+  const config = {
+    ...testConfig,
+    providers: { claude: { enabled: true } },
+    menubar: { providerLabels: { claude: 'C' } }
+  };
+
+  const status = buildStatus({ config, providerStates });
+  const win = status.providers.claude.windows[0];
+
+  assert.strictEqual(win.resetsCountdown, null, 'no countdown for a reset already in the past');
+  assert.ok(win.resetsFriendly, 'resetsFriendly still present (absolute time is honest regardless of expiry)');
+});
+
+test('status-writer.buildStatus menubar title segment includes a compact soonest-reset countdown', (t) => {
+  const soonReset = new Date(Date.now() + (2 * 3600000 + 15 * 60000)).toISOString(); // in 2h15m
+  const providerStates = {
+    claude: {
+      ok: true,
+      stale: false,
+      lastSuccessAt: '2026-07-15T12:00:00Z',
+      error: null,
+      parseErrors: 0,
+      windows: [
+        { key: 'five_hour', label: '5-hour', utilization: 63, resetsAt: soonReset }
+      ],
+      meta: {}
+    }
+  };
+
+  const config = {
+    ...testConfig,
+    providers: { claude: { enabled: true } },
+    menubar: { providerLabels: { claude: 'C' } }
+  };
+
+  const status = buildStatus({ config, providerStates });
+
+  // Format: "C 63% ↻2h15m" — compact, hours+minutes glued together under 24h.
+  assert.match(status.menubar.text, /^C 63% ↻2h1[45]m$/, 'title segment includes compact countdown');
+  assert.ok(status.menubar.tooltip.includes('in 2h 1'), 'tooltip includes the word-form countdown too');
+});
+
+test('status-writer.buildStatus menubar title segment omits countdown for suspect windows', (t) => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'suspect-title-test-'));
+  try {
+    const db = openDb(join(tmpDir, 'test.db'));
+    const baseTime = Date.now() - 28 * 3600000;
+    for (let i = 0; i < 28; i++) {
+      const capturedAt = new Date(baseTime + i * 3600000).toISOString();
+      recordSnapshots(db, 'claude', [
+        { key: 'five_hour', utilization: 75.0, resetsAt: FUTURE_RESET }
+      ], capturedAt);
+    }
+    upsertEvents(db, [{
+      requestId: 'req-1', provider: 'claude', sessionId: 'sess-1', project: 'test',
+      model: 'claude-haiku', ts: new Date(baseTime + 27.5 * 3600000).toISOString(),
+      input: 100, output: 50, cacheCreation: 0, cacheRead: 0,
+      cacheCreation1h: 0, cacheCreation5m: 0, webSearch: 0, webFetch: 0,
+      reasoningOutput: 0, isSubagent: 0
+    }]);
+
+    const providerStates = {
+      claude: {
+        ok: true,
+        stale: false,
+        lastSuccessAt: new Date(baseTime + 27.9 * 3600000).toISOString(),
+        error: null,
+        parseErrors: 0,
+        windows: [
+          { key: 'five_hour', label: '5-hour', utilization: 75.0, resetsAt: FUTURE_RESET }
+        ],
+        meta: { plan: 'max' },
+        source: 'statusline_file'
+      }
+    };
+
+    const config = {
+      port: 8990,
+      alertThresholds: [80, 95],
+      providers: { claude: { enabled: true, frozenAfterHours: 6 } },
+      menubar: { providerLabels: { claude: 'C' } }
+    };
+
+    const now = new Date(baseTime + 28 * 3600000);
+    const status = buildStatus({ config, providerStates, db, now });
+
+    assert.ok(!status.menubar.text.includes('↻'), 'no fabricated countdown when the only window is suspect');
+
+    db.close();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

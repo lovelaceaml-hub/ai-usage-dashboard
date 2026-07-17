@@ -11,6 +11,7 @@
   - [Troubleshooting](docs/TROUBLESHOOTING.md) — fixes for common problems, one line each
   - [Handoff](docs/HANDOFF.md) — briefing for picking up the project
   - [Data Sources](docs/DATA-SOURCES.md) — where every dashboard number comes from
+  - [Status Contract](docs/STATUS-CONTRACT.md) — the exact shape of status.json, for the Swift app and dashboard to stay in sync
   - [Plan](docs/PLAN.md) — historical original build plan, now superseded
   - [All documents →](docs/)
 

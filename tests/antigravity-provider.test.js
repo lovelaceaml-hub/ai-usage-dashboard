@@ -1,9 +1,11 @@
 // @ts-check
 import test from 'node:test';
 import assert from 'node:assert';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, utimesSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
 import {
   collectEvents,
   collectLimits,
@@ -278,6 +280,18 @@ test('antigravity: bucketWindows on fixture creates gemini_bucket and claude_gpt
   assert.strictEqual(claudeGptBucket.models.length, 3, '3 Claude/GPT models in bucket');
 });
 
+test('antigravity: bucketWindows sorts gemini_bucket first, ahead of claude_gpt_bucket', (t) => {
+  // Alphabetically "claude_gpt_bucket" < "gemini_bucket", which used to put Claude/GPT
+  // first. Anthony wants Gemini treated as the primary Antigravity pool everywhere, so
+  // the explicit rank must override alphabetical order here.
+  const models = mapRpcUserStatus(ANTIGRAVITY_FIXTURE);
+  const windows = bucketWindows(models);
+
+  assert.strictEqual(windows.length, 2);
+  assert.strictEqual(windows[0].key, 'gemini_bucket', 'gemini_bucket sorts first');
+  assert.strictEqual(windows[1].key, 'claude_gpt_bucket', 'claude_gpt_bucket sorts second');
+});
+
 test('antigravity: bucketWindows handles model with quotaInfo but no remainingFraction', (t) => {
   // Per proto3 semantics, missing field = 0
   const models = [
@@ -389,6 +403,38 @@ test('antigravity: decodeUserStatus on synthetic proto with 2 models', (t) => {
   assert.ok(result.models[0].resetTime, 'reset time extracted');
 });
 
+test('antigravity: decodeUserStatus handles nested-envelope vscdb format', (t) => {
+  // Regression: recent Antigravity builds wrap the base64 UserStatus snapshot inside a
+  // {sentinelKey, {payload}} plain-protobuf envelope, so the base64 layer no longer sits at
+  // the top level. This fixture is a sanitized capture of that real on-disk layout (fake
+  // name/email, no tokens) and must decode via envelope descent + base64 unwrap. See
+  // tests/fixtures/antigravity-userstatus-vscdb.b64.txt.
+  const base64 = readFileSync(
+    join(__dirname, 'fixtures', 'antigravity-userstatus-vscdb.b64.txt'),
+    'utf8'
+  ).trim();
+
+  const result = decodeUserStatus(base64);
+  assert.ok(result, 'nested-envelope snapshot decodes');
+  assert.strictEqual(result.models.length, 4, '4 models decoded from envelope');
+
+  const gemini = result.models.find((m) => m.label === 'Gemini 3.5 Flash (High)');
+  assert.ok(gemini, 'gemini model present');
+  assert.ok(
+    Math.abs(gemini.remainingFraction - 0.681) < 0.001,
+    'remainingFraction is the fraction REMAINING, not inverted'
+  );
+  assert.ok(gemini.resetTime, 'reset time extracted');
+
+  const claude = result.models.find((m) => m.label === 'Claude Sonnet 4.6 (Thinking)');
+  assert.ok(claude, 'claude model present');
+  assert.ok(Math.abs(claude.remainingFraction - 1.0) < 0.001, 'unused model reads 100% remaining');
+
+  // Decoded shape feeds bucketWindows just like the RPC path.
+  const windows = bucketWindows(result.models);
+  assert.strictEqual(windows[0].key, 'gemini_bucket', 'gemini bucket leads');
+});
+
 test('antigravity: decodeUserStatus returns null on invalid base64', (t) => {
   const result = decodeUserStatus('!!!not-base64!!!');
   assert.strictEqual(result, null);
@@ -437,6 +483,62 @@ test('antigravity: collectLimits with _resetDiscoveryCache clears cached state',
 // we would test collectLimits by providing a stub context with mocked
 // execFile and fs.stat. The current architecture (execFile is called directly)
 // makes unit-testing the live path difficult without fixtures.
+//
+// The vscdb fallback path IS testable though: it takes a real sqlite file path from
+// ctx.config.providers.antigravity.vscdbPath, so we can point it at a throwaway
+// state.vscdb-shaped file. The RPC attempt ahead of it is expected to fail naturally
+// in this environment (no Antigravity language server process to discover), same as
+// the pre-existing gemini_bucket/claude_gpt_bucket tests above rely on for other paths.
+
+test('antigravity: collectLimits vscdb fallback reports read-time as capturedAt, preserves file mtime as snapshotAt', async (t) => {
+  _resetDiscoveryCache();
+
+  const dir = mkdtempSync(join(tmpdir(), 'antigravity-vscdb-test-'));
+  const vscdbPath = join(dir, 'state.vscdb');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const base64 = readFileSync(
+    join(__dirname, 'fixtures', 'antigravity-userstatus-vscdb.b64.txt'),
+    'utf8'
+  ).trim();
+
+  const db = new DatabaseSync(vscdbPath);
+  db.exec('CREATE TABLE ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)');
+  db.prepare('INSERT INTO ItemTable (key, value) VALUES (?, ?)').run(
+    'antigravityUnifiedStateSync.userStatus',
+    base64
+  );
+  db.close();
+
+  // Back-date the file's mtime by 3 hours — simulating an IDE that's been closed for a
+  // while. The fixed vscdb branch must NOT treat this as staleness (Antigravity's quota
+  // hasn't moved because nothing has been consuming it), but it must still remember the
+  // real capture time honestly.
+  const threeHoursAgo = new Date(Date.now() - 3 * 3600000);
+  utimesSync(vscdbPath, threeHoursAgo, threeHoursAgo);
+
+  const before = Date.now();
+  const result = await collectLimits({
+    config: { providers: { antigravity: { vscdbPath, testForceVscdbFallback: true } } },
+  });
+  const after = Date.now();
+
+  assert.strictEqual(result.source, 'state_vscdb', 'used the vscdb fallback (no live RPC in this environment)');
+  assert.ok(result.windows.length > 0, 'decoded windows from the fixture snapshot');
+
+  const capturedAtMs = new Date(result.meta.capturedAt).getTime();
+  assert.ok(
+    capturedAtMs >= before && capturedAtMs <= after,
+    'capturedAt is the READ time (now), not the file mtime, so a closed IDE is not wrongly marked stale'
+  );
+
+  const snapshotAtMs = new Date(result.meta.snapshotAt).getTime();
+  assert.ok(
+    Math.abs(snapshotAtMs - threeHoursAgo.getTime()) < 2000,
+    'snapshotAt preserves the real file mtime for honest "as of" display'
+  );
+  assert.ok(snapshotAtMs < capturedAtMs - 3000000, 'snapshotAt is meaningfully older than capturedAt');
+});
 
 // ============================================================================
 // Tests: extractCredits (monthly credit pools)

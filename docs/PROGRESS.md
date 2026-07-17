@@ -1,4 +1,65 @@
-# Project status — updated 2026-07-17 (seventh session): "numbers still wrong" fixed + full doc set
+# Project status — updated 2026-07-17 (eighth session): Claude auto-refresh, Gemini-first Antigravity, prominent resets
+
+## Eighth session (2026-07-17): Claude self-heals in real time, Antigravity leads with Gemini, resets are now prominent
+
+Six changes landed this session, all backward-compatible additions to `status.json`
+(now documented in `docs/STATUS-CONTRACT.md`, new this session). Test count 144 → 172.
+
+1. **Claude auto-refresh (real-time fix).** Until now, Claude's numbers only came back
+   to life when Anthony happened to run `claude` in Terminal — the desktop app never
+   refreshes the Keychain login token itself, and neither did this app (by design). New
+   `scripts/refresh-claude-auth.sh` runs the official `claude` CLI (`claude -p "ok"
+   --model haiku` — a tiny throwaway prompt, purely to trigger the token refresh) on its
+   own schedule via a new LaunchAgent, `com.anthony.ai-usage-claude-refresh`
+   (`scripts/launchd/com.anthony.ai-usage-claude-refresh.plist.template`, every 4 hours
+   plus once at login). `scripts/install.sh` now installs **three** LaunchAgents instead
+   of two; `uninstall.sh` removes all three. New
+   `collector/lib/claude-auto-refresh.js`: when the collector itself hits a Claude auth
+   failure, it also kickstarts that refresh LaunchAgent immediately (capped to once per
+   `cooldownMin`, default 60, so a genuinely revoked login can't cause a kickstart loop).
+   New config: `providers.claude.autoRefresh {enabled, intervalHours: 4, cooldownMin: 60}`
+   — a kill-switch if this behavior ever needs to be turned off. The access token lives 8
+   hours; refreshing every 4 keeps Claude's numbers effectively real-time with zero
+   action from Anthony. The old `hint` text in the dashboard/menu bar was softened to
+   match — it now explains the refresh happens automatically, and only suggests running
+   `claude` by hand if things still look stuck after several hours.
+2. **Antigravity now leads with Gemini.** `bucketWindows()` in
+   `collector/providers/antigravity.js` used to sort its two pools alphabetically, which
+   put "Claude + GPT" first — the opposite of what Anthony actually wanted highlighted.
+   It now explicitly ranks `gemini_bucket` first, then `claude_gpt_bucket`. This changes
+   what the menu bar's "A %" figure shows (the Gemini pool, not whichever pool happens
+   to be most-used) and reorders the Antigravity tab and the Overview card so Gemini's
+   bar appears first.
+3. **Antigravity decode fix (closed-IDE fallback).** The Antigravity IDE changed its
+   on-disk `state.vscdb` format — the quota data is now nested two extra plain-protobuf
+   envelope layers deeper than before. `findUserStatusFields()` was updated to descend
+   into those plain envelopes (not just the base64-wrapped ones it already handled), so
+   reading quota from a closed IDE works again.
+4. **Antigravity staleness fix.** A cached vscdb snapshot from a closed IDE was being
+   wrongly marked "stale" — but Antigravity's quota only changes while the IDE is
+   actually running, so an old snapshot from a closed IDE is still the true current
+   value (not out-of-date) until its reset time actually passes. `lastSuccessAt` now
+   reflects when the collector *read* the file, and a new `meta.snapshotAt` carries the
+   file's own last-modified time as an honest "as of" caption shown in the menu-bar
+   tooltip. Individual windows whose reset has genuinely passed still correctly show
+   "–%" (expired) — this fix only stops a fresh-but-old-mtime snapshot from being
+   mislabeled.
+5. **Resets are now prominent everywhere.** Dashboard bars show a small countdown chip
+   next to the percentage (e.g. "Resets in 2h 15m"); the Overview rings' reset text is
+   no longer muted/faint; the menu bar's cycling title now includes a compact countdown
+   per provider (e.g. `C 89% ↻2h48m`); the dropdown lists each reset on its own line;
+   long countdowns format as days (e.g. "in 4d 11h") instead of an unwieldy hour count.
+   `status.json` gained two new additive per-window fields, `resetsFriendly` and
+   `resetsCountdown` (precomputed human phrasing), which the Swift menu bar app now
+   consumes directly instead of doing its own date math.
+6. **Code cleanups.** Removed a duplicate `escapeAttr` helper in `dashboard/lib.js`
+   (everything now uses the single `escapeHtml`); deleted the dead, unused
+   `dashboard/tabs/gemini.js` file; added `docs/STATUS-CONTRACT.md` documenting the
+   `status.json` contract plus `tests/status-contract.test.js`, a shape test so a future
+   collector change that would break the Swift app now fails `npm test` instead of
+   shipping silently.
+
+Next session: read `docs/HANDOFF.md` first, as always.
 
 ## Seventh session, closing pass: documentation completed (commit bbff4b4)
 

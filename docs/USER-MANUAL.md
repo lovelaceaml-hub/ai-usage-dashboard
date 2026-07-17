@@ -40,11 +40,16 @@ C 42% · X 100% · A 41%
   number to show right now — never a guess dressed up as real data. See "Understanding
   the honesty marks" below for exactly when and why this happens.
 
+**The title now also shows when each limit resets**, right next to the percentage, as a
+compact countdown — for example `C 89% ↻2h48m` means Claude's busiest limit resets in 2
+hours and 48 minutes. Longer waits show as days (`↻4d 11h`) instead of an unwieldy hour
+count.
+
 **Click the menu bar item** to open a dropdown showing every limit window for every
-service (not just the busiest one) along with a plain-English note under each — like
-when it resets, or a hint telling you what to do if something looks off. There's also an
-**"Open Dashboard"** button that opens the full dashboard in your web browser, a
-**"Refresh now"** button, and a **"Quit"** button.
+service (not just the busiest one), each on its own line with its own reset time spelled
+out, along with a plain-English note under each — like a hint telling you what to do if
+something looks off. There's also an **"Open Dashboard"** button that opens the full
+dashboard in your web browser, a **"Refresh now"** button, and a **"Quit"** button.
 
 ## The dashboard, tab by tab
 
@@ -55,9 +60,12 @@ tabs:
 ### Overview
 
 One card per service (Claude, Codex, Antigravity), each with a ring-shaped gauge for
-every limit window it has. This is the "everything at a glance" view — good for a quick
-morning check. If anything is close to a limit, a banner appears at the top explaining
-which service and window, and how urgent it is.
+every limit window it has, and a clearly visible reset time under each ring (this used to
+be faint/muted text — it's now given the same visual weight as the percentage, since when
+something resets is often just as useful to know as how full it is). This is the
+"everything at a glance" view — good for a quick morning check. If anything is close to a
+limit, a banner appears at the top explaining which service and window, and how urgent it
+is.
 
 ### Claude
 
@@ -81,10 +89,18 @@ below.
 
 ### Antigravity
 
-Two quota bars: one for the pool of Gemini models, and one for the pool shared by Claude
-and GPT-based models inside Antigravity (Google groups models into these two "buckets"
-rather than giving each model its own limit). Under each bar you'll see small chips
-listing exactly which models draw from that pool.
+Two quota bars, **Gemini shown first**: one for the pool of Gemini models, and one for
+the pool shared by Claude and GPT-based models inside Antigravity (Google groups models
+into these two "buckets" rather than giving each model its own limit). Under each bar
+you'll see small chips listing exactly which models draw from that pool. The menu bar's
+"A" percentage also reflects the Gemini pool specifically, rather than whichever pool
+happens to be busier at the moment.
+
+Each bar now also shows its own reset countdown chip, same as Claude and Codex. Because
+Antigravity's usage only changes while the Antigravity app is actually open, a bar can
+sometimes show "as of &lt;a little while ago&gt;" — that's the last reading from while
+the app was running, and it's still accurate; it just hasn't changed since, because
+nothing has used it since.
 
 Below the bars is a **Monthly credits** section, showing separate credit pools (for
 prompts and, if applicable, for "flow" actions) that reset with your billing month rather
@@ -142,8 +158,12 @@ signals to know:
 One more honesty note specific to Claude: if you mostly use the Claude **desktop app**
 rather than the Terminal, Claude's own usage reporting can lag behind — sometimes by an
 hour or more — because of how the desktop app shares its data. This is a known quirk on
-Claude's end, not a bug in this tool, and it self-heals the moment you run `claude` once
-in Terminal (details in Troubleshooting).
+Claude's end, not a bug in this tool. **You shouldn't need to do anything about it
+anymore** — this tool now quietly runs a small background refresh every 4 hours that
+keeps your Claude login current on its own, so the numbers should stay live without you
+ever running `claude` yourself. If Claude still looks stuck for several hours despite
+that, running `claude` once in Terminal remains the manual fix (details in
+Troubleshooting).
 
 ## Notifications
 

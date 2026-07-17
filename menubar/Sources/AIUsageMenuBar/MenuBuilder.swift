@@ -144,13 +144,31 @@ final class MenuController: NSObject, NSMenuDelegate {
             } else {
                 pct = "–%"
             }
-            var line = "\(label)   \(pct)"
+            menu.addItem(disabledItem("\(label)   \(pct)", indent: 1))
+
+            // Reset info gets its own indented secondary line under the percentage,
+            // rather than trailing "· ..." text on the same line — easier to read at
+            // a glance. Prefer the collector's precomputed resetsFriendly, falling
+            // back to the local formatter for older status.json files.
+            let resets = w.resetsFriendly ?? StatusHelpers.friendlyTime(w.resetsAt)
             if suspect && !expired {
-                line += "  ·  official number looks stuck, awaiting fresh data"
-            } else if let resets = StatusHelpers.friendlyTime(w.resetsAt) {
-                line += expired ? "  ·  window reset \(resets), awaiting fresh data" : "  ·  resets \(resets)"
+                menu.addItem(disabledItem("official number looks stuck, awaiting fresh data", indent: 2))
+            } else if expired {
+                if let resets {
+                    menu.addItem(disabledItem("window reset \(resets), awaiting fresh data", indent: 2))
+                } else {
+                    menu.addItem(disabledItem("window reset, awaiting fresh data", indent: 2))
+                }
+            } else if let resets {
+                // resetsCountdown is only ever present for a genuinely live window
+                // (see status-writer.js) — never fabricated for expired/suspect ones,
+                // which are already handled above.
+                if let countdown = w.resetsCountdown {
+                    menu.addItem(disabledItem("resets \(resets)  ·  \(countdown)", indent: 2))
+                } else {
+                    menu.addItem(disabledItem("resets \(resets)", indent: 2))
+                }
             }
-            menu.addItem(disabledItem(line, indent: 1))
         }
 
         if let hint = p.hint, !hint.isEmpty {

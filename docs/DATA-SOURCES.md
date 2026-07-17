@@ -59,6 +59,36 @@ re-verify or repair quickly if a source changes. Last verified: 2026-07-17 on th
   weekly + per-model windows) come back on their own. The statusline file now MERGES
   buckets (per-bucket capturedAt; a seven_day seen once survives five_hour-only payloads).
 
+## Claude — auto-refresh (added 2026-07-17, keeps the OAuth path real-time)
+
+- **Problem this solves**: the Keychain access token (service `Claude Code-credentials`)
+  only gets refreshed when the official `claude` CLI runs, and this app is never allowed
+  to refresh it itself. Without something running `claude` periodically, the token
+  expires (8-hour life) and the oauth_api source above goes dark until Anthony happens to
+  use Terminal — leaving the statusline fallback as the only live data for hours at a time.
+- **Fix**: `scripts/refresh-claude-auth.sh`, installed as LaunchAgent
+  `com.anthony.ai-usage-claude-refresh` (`scripts/launchd/com.anthony.ai-usage-claude-refresh.plist.template`,
+  `StartInterval` 4 hours + `RunAtLoad`) by `scripts/install.sh` (now sets up three
+  LaunchAgents total). The script reads `expiresAt` from the Keychain entry; if more than
+  5 hours remain it does nothing; otherwise it runs `claude -p "ok" --model haiku` — a
+  throwaway one-word prompt whose only real purpose is to make the CLI use its refresh
+  token to mint a fresh access token. **This means a tiny Haiku request shows up in
+  Claude's own per-model usage roughly every 4 hours** — expected and harmless (a few
+  tokens), not a bug if you notice a small recurring Haiku entry in the token breakdowns.
+- **Collector-side kick**: `collector/lib/claude-auto-refresh.js` — when the collector's
+  own Claude poll hits an auth failure, it also asks launchd to kickstart the same
+  LaunchAgent immediately (`launchctl kickstart gui/<uid>/com.anthony.ai-usage-claude-refresh`),
+  capped to once per `cooldownMin` (config, default 60) so a genuinely revoked login
+  can't cause a kickstart loop on every ~180s poll. The collector still never touches the
+  Keychain or the refresh token directly — it only ever triggers the one tool allowed to.
+- **Kill-switch**: `providers.claude.autoRefresh.enabled` in `config/config.json`
+  (`{enabled, intervalHours: 4, cooldownMin: 60}`). Set `enabled: false` to fully disable
+  both the schedule and the collector-triggered kickstart without touching code.
+- **Net effect**: with the token refreshed roughly every 4 hours against its 8-hour life,
+  Claude's official numbers should now stay live continuously with zero manual action —
+  the old advice to "run `claude` once in Terminal" is now a fallback for if things still
+  look stuck after several hours, not the routine fix.
+
 ## Claude — per-model / per-project token detail (measured locally)
 
 - Files: `~/.claude/projects/<project-slug>/<session-uuid>.jsonl` and
@@ -138,8 +168,23 @@ Two sources, tried in order by `collector/providers/antigravity.js`:
    base64 → wrapper protobuf → an inner base64 string → the UserStatus protobuf:
    field 33 = model container, its repeated field 1 = models, per model field 1 = label,
    field 15 = quota `{field 1: float32 remainingFraction, field 2: Timestamp{seconds}}`.
-   Only as fresh as the IDE's last sync — `meta.capturedAt` = the file's mtime, and the
-   existing expired-window logic renders past resets as "–%" honestly.
+   **Live finding (2026-07-17): the on-disk nesting got deeper.** A newer Antigravity
+   build wraps the base64 UserStatus payload inside extra plain-protobuf envelope layers
+   before you even get to the base64 string — `findUserStatusFields()` in
+   `antigravity.js` now recursively descends into any wire-2 field that itself parses as
+   protobuf (not just fields that decode as base64 text), so it can reach the payload
+   regardless of how many envelope layers the IDE currently uses. Older on-disk layouts
+   (payload at the top level) still work too — nothing about the old path was removed.
+   **Live finding (2026-07-17): a closed-IDE snapshot is not "stale," it's the truth.**
+   Antigravity's quota only changes while the IDE is actually running, so a cached
+   snapshot from a closed IDE is still the accurate current value — it isn't out of date
+   just because its mtime is old. `lastSuccessAt` therefore reflects when the collector
+   *read* the file (so the app doesn't wrongly flag it stale), while a separate
+   `meta.snapshotAt` carries the file's real mtime, shown to Anthony as an honest "as of
+   &lt;time&gt;" caption in the menu-bar tooltip. Any individual window whose `resetTime`
+   has actually passed since the snapshot was taken is still correctly shown "–%"
+   (expired) by the existing expired-window logic — this fix only stops a fresh-but-old
+   snapshot from being mislabeled, it doesn't change how expiry itself is detected.
    **SECURITY: state.vscdb also stores OAuth refresh tokens under other keys. The
    provider reads ONLY the userStatus key and never logs token material.**
 
@@ -149,6 +194,14 @@ dashboard can show which models share each bar. Resets are ~5-hour rolling windo
 Google AI Pro; NO weekly window exists in the payload (nothing invented). There is no
 per-request token stream, so `collectEvents` returns empty — the quota bars are the
 authoritative measure.
+
+**Gemini-first ordering (added 2026-07-17):** `bucketWindows()` used to sort the two
+pools alphabetically by key, which put `claude_gpt_bucket` before `gemini_bucket` — the
+opposite of what Anthony wants surfaced. It now uses an explicit rank
+(`gemini_bucket` → 0, `claude_gpt_bucket` → 1, any other mixed bucket → numeric order
+after that) so the Gemini pool always sorts first. This is also what the menu bar's
+Antigravity "A %" figure and the dashboard's Overview card now display by default —
+previously they showed whichever pool had the higher max utilization.
 
 Monthly credit pools (added 2026-07-17, audit finding): the RPC response also carries
 `planStatus.planInfo.monthlyPromptCredits` / `planStatus.availablePromptCredits` (and the

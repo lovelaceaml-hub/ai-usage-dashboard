@@ -4,8 +4,11 @@
  * Data-source provider for Claude Code / claude.ai usage. See collector/providers/INTERFACE.md
  * for the contract and docs/DATA-SOURCES.md for where every field comes from.
  *
- * Never imports another provider or dashboard code. Never logs secrets. Never refreshes
- * OAuth tokens — Claude Code owns that; we go stale and wait.
+ * Never imports another provider or dashboard code. Never logs secrets. The daemon never
+ * refreshes OAuth tokens itself and never spawns `claude` or writes the Keychain — the
+ * official Claude Code CLI owns refresh. When the token is expired the daemon may only ask
+ * launchd to run the refresh LaunchAgent (com.anthony.ai-usage-claude-refresh), which runs
+ * that CLI; otherwise it just goes stale and waits.
  */
 import { glob, readdir, readFile, stat } from "node:fs/promises";
 import os from "node:os";

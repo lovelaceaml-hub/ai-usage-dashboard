@@ -97,6 +97,7 @@ export function formatCountdown(iso, now = new Date()) {
   if (diffMs <= 0) return null;
   const hours = Math.floor(diffMs / 3600000);
   const mins = Math.floor((diffMs % 3600000) / 60000);
+  if (hours >= 24) return `in ${Math.floor(hours / 24)}d ${hours % 24}h`;
   if (hours > 0) return `in ${hours}h ${mins}m`;
   return `in ${mins}m`;
 }
@@ -212,11 +213,14 @@ export function limitGaugeBar({ label, pct, resetsAt, stale, expired, suspect, m
   const pctText = pct == null ? '–%' : `${Math.round(pct)}%`;
   const width = pct == null ? 0 : Math.max(0, Math.min(100, pct));
   const resetAbs = formatResetAbsolute(resetsAt);
-  const countdown = formatCountdown(resetsAt);
+  // The countdown chip only ever shows for a genuinely live window — never
+  // fabricated for expired, suspect (frozen-official-number), or stale
+  // (couldn't reach the provider) windows.
+  const countdown = !isExpired && !isSuspect && !stale ? formatCountdown(resetsAt) : null;
   const resetText = isExpired
     ? (resetAbs ? `Window reset ${resetAbs}` : 'Window reset')
     : resetAbs
-    ? `${stale ? 'As of' : 'Resets'} ${resetAbs}${countdown ? ` &middot; ${countdown}` : ''}`
+    ? `${stale ? 'As of' : 'Resets'} ${resetAbs}`
     : (stale ? 'No recent read' : 'No reset time yet');
   const note = isExpired
     ? 'Awaiting a fresh reading'
@@ -228,10 +232,16 @@ export function limitGaugeBar({ label, pct, resetsAt, stale, expired, suspect, m
   const modelsHtml = Array.isArray(models) && models.length
     ? `<div class="lg-bar__models">${models.map((m) => `<span class="lg-bar__model-chip">${escapeHtml(m)}</span>`).join('')}</div>`
     : '';
+  const countdownChipHtml = countdown
+    ? `<span class="lg-bar__countdown-chip">${escapeHtml(`Resets ${countdown}`)}</span>`
+    : '';
   return `<div class="lg-bar" data-status="${status}"${stale ? ' data-stale="true"' : ''}>
     <div class="lg-bar__row">
       <span class="lg-bar__label">${escapeHtml(label)}</span>
-      <span class="lg-bar__value">${pctText}</span>
+      <div class="lg-bar__value-group">
+        <span class="lg-bar__value">${pctText}</span>
+        ${countdownChipHtml}
+      </div>
     </div>
     <div class="lg-bar__track"><div class="lg-bar__fill" style="width:${width}%"></div></div>
     <div class="lg-bar__footer">

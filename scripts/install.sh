@@ -5,9 +5,10 @@
 # something looks stuck). It will:
 #   1. Build the menu bar / dashboard app
 #   2. Copy it to /Applications (or ~/Applications if that fails)
-#   3. Install two LaunchAgents:
-#        com.anthony.ai-usage-collector  — keeps the data collector running 24/7
-#        com.anthony.ai-usage-app        — opens the app at login
+#   3. Install three LaunchAgents:
+#        com.anthony.ai-usage-collector       — keeps the data collector running 24/7
+#        com.anthony.ai-usage-app             — opens the app at login
+#        com.anthony.ai-usage-claude-refresh  — refreshes the Claude token every 4h
 #   4. Start both and verify they are alive
 #   5. If the iPhone Scriptable iCloud folder exists, copy the widget there
 set -euo pipefail
@@ -17,6 +18,7 @@ AGENTS_DIR="$HOME/Library/LaunchAgents"
 GUI_DOMAIN="gui/$(id -u)"
 COLLECTOR_LABEL="com.anthony.ai-usage-collector"
 APP_LABEL="com.anthony.ai-usage-app"
+CLAUDE_REFRESH_LABEL="com.anthony.ai-usage-claude-refresh"
 
 log() { printf '\033[1m[install]\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31m[install] ERROR:\033[0m %s\n' "$*" >&2; exit 1; }
@@ -62,14 +64,19 @@ render() { # template dest
       -e "s|__APP_BINARY__|$APP_BINARY|g" \
       "$1" > "$2"
 }
-render "$PROJECT/scripts/launchd/$COLLECTOR_LABEL.plist.template" "$AGENTS_DIR/$COLLECTOR_LABEL.plist"
-render "$PROJECT/scripts/launchd/$APP_LABEL.plist.template"       "$AGENTS_DIR/$APP_LABEL.plist"
+render "$PROJECT/scripts/launchd/$COLLECTOR_LABEL.plist.template"      "$AGENTS_DIR/$COLLECTOR_LABEL.plist"
+render "$PROJECT/scripts/launchd/$APP_LABEL.plist.template"            "$AGENTS_DIR/$APP_LABEL.plist"
+render "$PROJECT/scripts/launchd/$CLAUDE_REFRESH_LABEL.plist.template" "$AGENTS_DIR/$CLAUDE_REFRESH_LABEL.plist"
 plutil -lint "$AGENTS_DIR/$COLLECTOR_LABEL.plist" >/dev/null
 plutil -lint "$AGENTS_DIR/$APP_LABEL.plist" >/dev/null
+plutil -lint "$AGENTS_DIR/$CLAUDE_REFRESH_LABEL.plist" >/dev/null
+# The refresh script must be executable (launchd runs it directly).
+chmod +x "$PROJECT/scripts/refresh-claude-auth.sh"
 
 # --- 5. Stop stray manually-started collectors (they hold port 8990) --------
 launchctl bootout "$GUI_DOMAIN/$COLLECTOR_LABEL" 2>/dev/null || true
 launchctl bootout "$GUI_DOMAIN/$APP_LABEL" 2>/dev/null || true
+launchctl bootout "$GUI_DOMAIN/$CLAUDE_REFRESH_LABEL" 2>/dev/null || true
 STRAYS="$(pgrep -f 'collector/main\.js' || true)"
 if [ -n "$STRAYS" ]; then
   log "Stopping manually-started collector (pid $STRAYS)…"
@@ -80,8 +87,10 @@ fi
 # --- 6. Load and start both agents -------------------------------------------
 launchctl bootstrap "$GUI_DOMAIN" "$AGENTS_DIR/$COLLECTOR_LABEL.plist"
 launchctl bootstrap "$GUI_DOMAIN" "$AGENTS_DIR/$APP_LABEL.plist"
+launchctl bootstrap "$GUI_DOMAIN" "$AGENTS_DIR/$CLAUDE_REFRESH_LABEL.plist"
 launchctl kickstart "$GUI_DOMAIN/$COLLECTOR_LABEL" 2>/dev/null || true
 launchctl kickstart "$GUI_DOMAIN/$APP_LABEL" 2>/dev/null || true
+# The refresh agent's own skip-if-fresh guard makes RunAtLoad cheap; no kickstart needed here.
 
 # --- 7. Verify ----------------------------------------------------------------
 log "Verifying…"

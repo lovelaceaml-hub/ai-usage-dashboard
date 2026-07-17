@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.anthony.ai-usage-claude-refresh</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__PROJECT__/scripts/refresh-claude-auth.sh</string>
+  </array>
+  <key>WorkingDirectory</key><string>__PROJECT__</string>
+  <key>RunAtLoad</key><true/>
+  <!-- Every 4 hours (token lives 8h; this keeps it comfortably ahead of expiry). -->
+  <key>StartInterval</key><integer>14400</integer>
+  <key>ProcessType</key><string>Background</string>
+  <key>StandardOutPath</key><string>__PROJECT__/data/launchd-claude-refresh.log</string>
+  <key>StandardErrorPath</key><string>__PROJECT__/data/launchd-claude-refresh.log</string>
+</dict>
+</plist>

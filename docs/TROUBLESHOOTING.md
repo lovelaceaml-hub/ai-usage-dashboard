@@ -36,7 +36,15 @@ sometimes it goes over an hour between updates, and occasionally it stops updati
 altogether until something refreshes its internal login token. This is a known quirk of
 how the desktop app shares data, not something wrong with this tool or your account.
 
-**Fix:** open **Terminal** and simply run:
+**As of 2026-07-17, this now mostly fixes itself.** A background helper quietly runs
+your Claude login every 4 hours (and immediately if it notices the login has expired),
+so this should clear up on its own within a few minutes without you doing anything. If
+you want to confirm it's working, there's a log at `data/claude-refresh.log` inside the
+project folder — a new Claude session can check it for you.
+
+**If it's still stuck after several hours anyway** (the automatic helper is disabled, or
+something's gone wrong with it), the manual fix still works: open **Terminal** and simply
+run:
 
 ```
 claude
@@ -46,6 +54,11 @@ Just typing `claude` and letting it start up (you don't need to ask it anything)
 enough — this refreshes the login token behind the scenes, and within moments the real,
 current numbers (including the weekly and per-model limits) come back on their own. You
 can then close that Terminal window.
+
+**If you'd rather turn the automatic helper off entirely** (not recommended — it's what
+keeps Claude's numbers live without you having to think about it), a new Claude session
+can flip `providers.claude.autoRefresh.enabled` to `false` in `config/config.json` for
+you.
 
 ## Codex's number seems too high or too low
 

@@ -87,9 +87,9 @@ Terminal to stop it when you're done testing.
 
 ## 4. Installing it as a permanent, always-on service
 
-Rather than needing Terminal open all the time, the app installs itself as two background
-services (Apple calls these "LaunchAgents") that start automatically at login and restart
-themselves if they ever crash.
+Rather than needing Terminal open all the time, the app installs itself as three
+background services (Apple calls these "LaunchAgents") that start automatically at login
+and restart themselves if they ever crash.
 
 ### What `scripts/install.sh` does
 
@@ -102,7 +102,7 @@ exactly what it does, step by step:
 2. Builds the menu bar app (calls `build-menubar.sh`, described below).
 3. Copies the built app to `/Applications/AI Usage.app` (or to your personal
    `~/Applications` folder if it doesn't have permission for the main one).
-4. Writes two service definition files ("plists") into
+4. Writes three service definition files ("plists") into
    `~/Library/LaunchAgents/`:
    - `com.anthony.ai-usage-collector.plist` — runs the collector program
      (`collector/main.js`) permanently in the background, with "KeepAlive" turned on,
@@ -110,10 +110,15 @@ exactly what it does, step by step:
    - `com.anthony.ai-usage-app.plist` — opens the menu bar app once at login (no
      KeepAlive, so if you quit it from its own menu, it stays quit until you log in
      again).
+   - `com.anthony.ai-usage-claude-refresh.plist` (added 2026-07-17) — runs
+     `scripts/refresh-claude-auth.sh` every 4 hours plus once at login. This is the
+     background helper that keeps Claude's login token fresh automatically, so you no
+     longer need to run `claude` in Terminal yourself to keep its numbers current (see
+     section 6 below).
 5. Stops any old/stray copies that might already be running (so there's no conflict over
    the network port the dashboard uses).
-6. Starts both services and waits up to 20 seconds to confirm the dashboard answers at
-   `http://127.0.0.1:8990`.
+6. Starts all three services and waits up to 20 seconds to confirm the dashboard answers
+   at `http://127.0.0.1:8990`.
 7. If you have the Scriptable app's iCloud folder on this Mac (used for an optional iPhone
    widget), it copies the widget file there too. If that folder isn't found, it just says
    so — it's not an error.
@@ -138,9 +143,10 @@ bash scripts/install.sh
 
 ### The manual alternative (copying the service files by hand)
 
-If you ever want to skip the script and do it by hand, the two template files are at
-`scripts/launchd/com.anthony.ai-usage-collector.plist.template` and
-`scripts/launchd/com.anthony.ai-usage-app.plist.template`. Each has placeholders
+If you ever want to skip the script and do it by hand, the template files are at
+`scripts/launchd/com.anthony.ai-usage-collector.plist.template`,
+`scripts/launchd/com.anthony.ai-usage-app.plist.template`, and (added 2026-07-17)
+`scripts/launchd/com.anthony.ai-usage-claude-refresh.plist.template`. Each has placeholders
 (`__NODE__`, `__PROJECT__`, `__APP_BINARY__`) that need to be replaced with real paths,
 then copied into `~/Library/LaunchAgents/` and loaded with
 `launchctl bootstrap gui/$(id -u) <path-to-plist>`. This is fiddly — the script is the
@@ -148,12 +154,15 @@ easier and recommended path; this is just documented here so it's not a mystery.
 
 ### On this Mac specifically
 
-As of today, both services are already installed and confirmed running:
+As of today, all three services are already installed and confirmed running:
 
 - **`com.anthony.ai-usage-collector`** — running with `KeepAlive`, using
   `/usr/local/bin/node` against `/Users/anthony/Projects/ai-usage-dashboard/collector/main.js`.
 - **`com.anthony.ai-usage-app`** — set to launch
   `/Applications/AI Usage.app/Contents/MacOS/AIUsageMenuBar` at login.
+- **`com.anthony.ai-usage-claude-refresh`** (added 2026-07-17) — runs
+  `scripts/refresh-claude-auth.sh` every 4 hours and at login, keeping Claude's login
+  token fresh automatically.
 
 You do not need to run `install.sh` again unless something breaks or you rebuild the app.
 
@@ -183,13 +192,33 @@ service is installed (see above), it starts automatically every time you log in.
 
 ---
 
-## 6. The Claude Code "statusline" hook
+## 6. Keeping Claude's login token fresh automatically
 
-This app needs a little extra help getting Claude's own usage numbers, because Claude's
-desktop app doesn't always expose them reliably. The fix is a small hook already set up in
-`~/.claude/settings.json` (Claude Code's own settings file) that runs a script —
-`scripts/claude-statusline.js` — every time Claude Code renders its status line during a
-session.
+Claude's official usage numbers depend on a login token that only refreshes when the
+`claude` command actually runs — and this app is never allowed to refresh it itself. As
+of 2026-07-17, this is handled automatically: the `com.anthony.ai-usage-claude-refresh`
+LaunchAgent (installed by `install.sh`, see section 4) runs `scripts/refresh-claude-auth.sh`
+every 4 hours (and once at login). That script checks whether the token still has a
+few hours of life left, and if not, quietly runs the real `claude` CLI with a one-word
+throwaway prompt just to trigger its own token refresh — nothing is asked or answered,
+it's purely to keep the login alive. **You don't need to do anything for this to work**;
+it runs on its own. If you ever want to turn it off, set
+`providers.claude.autoRefresh.enabled` to `false` in `config/config.json`.
+
+Its log file is `data/claude-refresh.log`, and it can be restarted/tested the same way as
+the collector:
+
+```
+launchctl kickstart -k gui/$UID/com.anthony.ai-usage-claude-refresh
+```
+
+## 7. The Claude Code "statusline" hook
+
+This app also has a second, older piece of help for getting Claude's usage numbers, for
+moments when even the auto-refreshed token's official endpoint isn't reachable. The fix
+is a small hook already set up in `~/.claude/settings.json` (Claude Code's own settings
+file) that runs a script — `scripts/claude-statusline.js` — every time Claude Code
+renders its status line during a session.
 
 What it does: every time you're actively using Claude Code, this script quietly saves a
 snapshot of your current usage percentages to a file
@@ -205,7 +234,7 @@ official endpoint happens to be reachable) but nothing else breaks.
 
 ---
 
-## 7. Verifying it all works
+## 8. Verifying it all works
 
 1. **Menu bar:** look at the top-right of your screen. Within about a minute of logging
    in (or running `install.sh`), you should see letters and percentages like
@@ -222,7 +251,7 @@ If neither shows up, check the log files inside the project's `data/` folder
 
 ---
 
-## 8. What each provider needs (and what happens if it's missing)
+## 9. What each provider needs (and what happens if it's missing)
 
 Each of these is **optional** — the dashboard simply won't show a provider (or will show
 an honest error for it) if its requirement isn't met. Nothing crashes.
@@ -241,7 +270,7 @@ an honest error for it) if its requirement isn't met. Nothing crashes.
 
 ---
 
-## 9. Uninstalling
+## 10. Uninstalling
 
 To remove the background services and the app (but keep all your collected history and
 the project folder itself):
@@ -251,8 +280,9 @@ cd ~/Projects/ai-usage-dashboard
 bash scripts/uninstall.sh
 ```
 
-This stops and removes both LaunchAgents (`com.anthony.ai-usage-collector` and
-`com.anthony.ai-usage-app`), quits the menu bar app if it's running, and deletes
+This stops and removes all three LaunchAgents (`com.anthony.ai-usage-collector`,
+`com.anthony.ai-usage-app`, and `com.anthony.ai-usage-claude-refresh`), quits the menu bar
+app if it's running, and deletes
 `AI Usage.app` from `/Applications` (or `~/Applications`). It explicitly does **not**
 touch anything inside the project's `data/` folder or any Keychain secrets — your usage
 history is preserved in case you reinstall later.
