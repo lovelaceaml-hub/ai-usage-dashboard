@@ -213,6 +213,36 @@ g1-pro tier at ship time (may be a vestigial Windsurf-lineage field) — the UI 
 caution sentence until a live decrement is observed; community reference:
 skainguyen1412/antigravity-usage `used = monthly - available`.
 
+## Weekly per-model token breakdown (added 2026-07-17)
+
+The right-click detail card's "This week by model" list (`providers.<name>.weeklyModels`
+in `status.json`) is measured locally, not an official per-model quota figure.
+
+- **Source table**: `daily_rollups` (same table the History tab's 90-day chart reads),
+  queried by the new `weeklyModelTotals(db, provider, sinceDay)` in `collector/lib/db.js`
+  — `SUM(input) + SUM(output)` per model, for rows on or after a given local calendar
+  day. Cache tokens (`cacheRead`/`cacheCreation`) are deliberately excluded, matching how
+  `today`'s totals are described elsewhere in this file.
+- **Weekly cutoff logic** (`weeklyWindowCutoffDay` in `collector/lib/status-writer.js`):
+  the cutoff day is that provider's own weekly limit window's `resetsAt` minus 7 days
+  (Claude's `seven_day` window key, Codex's `secondary` window key) — so "this week"
+  always lines up with the provider's real weekly reset, not the calendar. Falls back to
+  a rolling 7-days-ago from `now` when no weekly window with a live `resetsAt` exists
+  (e.g. Claude on the statusline-fallback source, which can report a null `resetsAt`).
+- **Per-provider availability**:
+  - **Claude and Codex**: populated. Codex always lists the four named model slugs
+    (`gpt-5.6-sol/terra/luna/mini`) with 0 tokens when unused this week, plus any other
+    Codex model slug folded into one `"Other"` row (only when its total is > 0). Claude
+    lists whatever models have rows, biggest-first.
+  - **Antigravity**: always `[]` — it has no `daily_rollups` rows because it has no
+    per-request token stream (`collectEvents` returns empty, as noted above), so there is
+    nothing to break down by model. This is a data-availability limit, not a bug.
+- Model names use a copy of the dashboard's `formatModelName` ported into
+  `status-writer.js`, kept in sync by hand — if the dashboard's naming logic changes,
+  update both.
+- New `tests/weekly-models.test.js` covers the Codex named-set/Other-folding, the
+  Claude sort behavior, the cutoff-day math, and the Antigravity-empty/no-db cases.
+
 ## Reset notifications (added 2026-07-17)
 
 Separate from the 80%/95% threshold alerts (which fire as usage climbs), this is a

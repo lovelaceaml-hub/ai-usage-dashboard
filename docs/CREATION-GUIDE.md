@@ -228,6 +228,48 @@ left,' not 'how much have I burned'":
   touching code. New `tests/notify.test.js` (213 lines) covers the arm/clear/fire logic;
   total test count is now **178**.
 
+### Right-click card gains "This week by model" (commit `3a267b0`, 2026-07-17)
+
+The right-click detail card now shows, below its limit bars, each model's token usage
+for the current weekly period:
+
+- **`collector/lib/db.js`** gained `weeklyModelTotals(db, provider, sinceDay)` — a small
+  SQL query over the existing `daily_rollups` table (`SUM(input)+SUM(output)` grouped by
+  `model`, for rows on or after a given local day), mirroring the style of the other
+  history queries already in that file.
+- **`collector/lib/status-writer.js`** gained `computeWeeklyModels(db, name, state, now)`,
+  called from `buildStatus` to fill a new `providers.<name>.weeklyModels` array. It first
+  works out the cutoff day via `weeklyWindowCutoffDay` — the provider's own weekly limit
+  window's `resetsAt` minus 7 days (Claude's `seven_day` window, Codex's `secondary`
+  window), so "this week" always lines up with that provider's real weekly reset rather
+  than a plain rolling week. If no weekly window with a `resetsAt` exists (for example
+  Claude's statusline-fallback source, which can report windows with a null `resetsAt`),
+  it falls back to a rolling 7-days-ago from now.
+  - For **Codex**, the four named model slugs (`gpt-5.6-sol/terra/luna/mini`, constant
+    `CODEX_NAMED_MODELS`) are always included, 0 tokens when unused this week, sorted
+    tokens-descending; any other Codex model slug (e.g. `codex-auto-review`) is summed
+    into one `"Other"` row appended last, only when its total is > 0.
+  - For **Claude**, whatever models actually have rows are listed, biggest-first.
+  - **Antigravity** has no `daily_rollups` rows (no per-request stream), so this is
+    always `[]` — same as any db error, which is swallowed defensively so a broken
+    per-model breakdown can never block `status.json` from being written.
+  - Model names are formatted with a ported copy of the dashboard's `formatModelName`
+    (`claude-opus-4-8` → "Opus 4.8", etc.) so the menu bar shows the same friendly names
+    the dashboard does.
+- **Swift side**: `StatusModel.swift`'s `Provider` struct gained `weeklyModels:
+  [WeeklyModel]` (decoded straight off the new JSON field), and
+  `MenuRowViews.swift`'s `ProviderCardView` renders a new "This week by model" section
+  underneath the existing limit-window bars — one small usage bar plus a token count
+  (via `StatusHelpers.formatTokens`) per model, in whatever order the array arrives in
+  (already sorted server-side).
+- **`docs/STATUS-CONTRACT.md`** got a new `weeklyModels` row in the per-provider fields
+  table, and `tests/status-contract.test.js` asserts it's always an array (and `[]` when
+  no db is passed in, which is the shape test's own setup).
+- New `tests/weekly-models.test.js` covers the Codex named-set/Other-folding/sort
+  behavior, the Claude friendly-name/sort behavior, the weekly-cutoff-day logic
+  (including honoring an explicit `resetsAt`), Antigravity's empty array, and the
+  no-db-provided case. Total test count: **184** (up from 178).
+
 ### `data/` — everything the app collects, all local
 
 `usage.db` (a SQLite database file — every individual usage event plus the daily/hourly
@@ -238,9 +280,9 @@ history, not code — losing it would only cost history, not functionality.
 
 ### `tests/`
 
-Test files under `tests/*.test.js` (178 tests total as of the last verified run — up from
-172 the prior session, with new coverage this session for the reset-notification
-arm/clear/fire logic in `tests/notify.test.js`) covering the providers, the database layer, the
+Test files under `tests/*.test.js` (184 tests total as of the last verified run — up from
+178 the prior session, with new coverage this session for the weekly per-model breakdown
+in `tests/weekly-models.test.js`) covering the providers, the database layer, the
 status-writer's honesty logic, the statusline hook, the advisor, and the dashboard's
 static-file serving. Run them with:
 

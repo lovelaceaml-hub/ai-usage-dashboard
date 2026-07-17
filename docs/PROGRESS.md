@@ -1,4 +1,33 @@
-# Project status — updated 2026-07-17 (tenth session): rings drain, Claude tracks 5-hour, maxed countdown, reset pop-ups
+# Project status — updated 2026-07-17 (eleventh session): right-click card gains per-model weekly usage
+
+## Eleventh session (2026-07-17): "This week by model" on the right-click card (commit `3a267b0`)
+
+The right-click detail card now shows, below its limit bars, a per-model breakdown of
+token usage for the current weekly period (aligned to that provider's weekly reset, not
+the calendar):
+
+- New `collector/lib/db.js` function `weeklyModelTotals(db, provider, sinceDay)` sums
+  `input+output` from `daily_rollups`, grouped by model.
+- New `collector/lib/status-writer.js` function `computeWeeklyModels` fills a new
+  `providers.<name>.weeklyModels` field in `status.json`, using a ported copy of the
+  dashboard's `formatModelName` for friendly names.
+- **Codex** always lists Sol/Terra/Luna/Mini (0 when unused this week) plus an "Other"
+  row folding in anything else (e.g. its auto-review model). **Claude** lists whichever
+  models it used, biggest first. **Antigravity** stays empty — no per-request stream to
+  break down by model, so its card is unchanged.
+- Swift side: `StatusModel.swift`'s `Provider` gained `weeklyModels`, and
+  `MenuRowViews.swift`'s `ProviderCardView` renders the new section.
+- `docs/STATUS-CONTRACT.md` already documents the new field (added by the implementing
+  agent, verified accurate this session — no changes needed).
+- New `tests/weekly-models.test.js`. Test count 178 → **184**.
+
+Full plain-English detail in `docs/USER-MANUAL.md` (right-click section), architecture
+detail in `docs/CREATION-GUIDE.md`, and the source/cutoff-logic detail in
+`docs/DATA-SOURCES.md`.
+
+Next session: read `docs/HANDOFF.md` first, as always.
+
+# Prior status (tenth session): rings drain, Claude tracks 5-hour, maxed countdown, reset pop-ups
 
 ## Tenth session (2026-07-17): Rings show remaining, Claude ring = 5-hour, maxed countdown, reset pop-ups (commit `bc2c32b`)
 

@@ -69,6 +69,24 @@ buttons at the bottom — **Open Dashboard** (⌘D) opens the full dashboard in 
 **Refresh now** forces an immediate check, and **Quit AI Usage** (⌘Q) closes the whole
 tool (all three menu bar items disappear together, since they're one app under the hood).
 
+**New: "This week by model."** Below the limit bars, the same right-click card now shows
+a small list of each model that provider used this week, with a small usage bar and a
+token count next to each one. "This week" always lines up with that provider's weekly
+reset — the count starts over the moment the weekly limit resets, not on a fixed calendar
+day. These are token counts measured locally on this Mac (how much text was read and
+written), not official percentages — they're for seeing which model is eating your week,
+not for judging exactly how much room is left (the bars above stay the trustworthy answer
+to that).
+
+- **Codex** always lists the same four models — **Sol, Terra, Luna, and Mini** — even if
+  one wasn't used at all this week (it just shows 0), so you can compare week to week
+  without the list jumping around. Anything else Codex used (for example, its automatic
+  review model) gets folded into one extra **"Other"** row at the bottom.
+- **Claude** lists whichever models it actually used this week, biggest usage first.
+- **Antigravity has no such list.** Its card is unchanged — Antigravity doesn't hand over
+  usage figures per individual request, so there's nothing to break down by model here,
+  same as the "by model" note on its dashboard tab.
+
 **Want them in a different order?** Hold the ⌘ (Command) key and drag one of the three
 items left or right in your menu bar, just like rearranging any other menu bar icon on
 a Mac.

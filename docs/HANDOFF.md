@@ -1,4 +1,4 @@
-# Handoff — read this first (updated 2026-07-17, end of tenth session)
+# Handoff — read this first (updated 2026-07-17, end of eleventh session)
 
 > **Fastest correct picture:** this file for the briefing → `docs/PROGRESS.md` for the
 > full session-by-session history and gotchas → `docs/DATA-SOURCES.md` for exactly where
@@ -12,13 +12,25 @@ A Mac menu bar widget + local web dashboard showing Anthony's AI subscription us
 **three providers: Claude ("C"), Codex ("X"), and Antigravity ("A")** — limit percentages,
 reset times, per-model detail, history, alerts, and a model advisor. Collector daemon
 (Node, zero deps) → `data/status.json` + `data/usage.db` → Swift menu bar app (three
-separate menu-bar items, one per provider, each with a ring gauge) + dashboard at
+separate menu-bar items, one per provider, each with a ring gauge, and a right-click
+card that now also shows a weekly per-model usage breakdown) + dashboard at
 http://127.0.0.1:8990 (six tabs: Overview, Claude, Codex, Antigravity, History,
-Advisor). **178 tests** (`npm test`, Swift not covered). Private GitHub:
+Advisor). **184 tests** (`npm test`, Swift not covered). Private GitHub:
 `lovelaceaml-hub/ai-usage-dashboard`.
 
 ## Current state (all live and verified on this Mac)
 
+- **Eleventh session (2026-07-17, commit `3a267b0`): right-click card gains "This week
+  by model."** Below each provider's limit bars, the detail card now shows a small usage
+  bar + token count per model for the current weekly period (aligned to that provider's
+  weekly reset). Codex always lists Sol/Terra/Luna/Mini (0 when unused this week) plus an
+  "Other" row for anything else; Claude lists whichever models it used, biggest first;
+  Antigravity's card is unchanged (no per-request stream to break down by model). New
+  `status.json` field `providers.<name>.weeklyModels`; new
+  `collector/lib/db.js` `weeklyModelTotals` + `status-writer.js` `computeWeeklyModels`;
+  Swift `Provider.weeklyModels` + `ProviderCardView` rendering. New
+  `tests/weekly-models.test.js`; test count 178 → 184. Full detail in
+  `docs/CREATION-GUIDE.md` and `docs/DATA-SOURCES.md`.
 - **Phases 0–4 done** (collector, menu bar, design system, dashboard, advisor).
 - **Antigravity provider live** (sixth session): reads the IDE's own local language-server
   RPC (`GetUserStatus`; port+csrf discovered via ps/lsof, prefer `--app_data_dir
