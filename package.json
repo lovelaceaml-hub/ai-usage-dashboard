@@ -4,6 +4,9 @@
   "version": "0.1.0",
   "type": "module",
   "description": "Local AI subscription usage dashboard and menu bar widget",
+  "engines": {
+    "node": ">=22.5.0"
+  },
   "scripts": {
     "start": "node collector/main.js",
     "test": "node --test 'tests/**/*.test.js'"
