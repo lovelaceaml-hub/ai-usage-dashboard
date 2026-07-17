@@ -92,6 +92,28 @@
   color: var(--status-critical-text);
 }
 
+/* Model chips — lists which models share a window's quota (e.g. Antigravity,
+   whose windows are pooled across several models with no per-request token
+   stream of their own). Optional: only rendered when a window carries a
+   `models` list. Same visual language as session-row's .sr-model-tag, so a
+   model name reads the same wherever it appears in the dashboard. */
+.lg-bar__models {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.lg-bar__model-chip {
+  font-size: var(--text-2xs-size);
+  padding: 1px 7px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
 /* Stale — no live read since staleAfterMin elapsed. A neutral dim state,
    distinct from any status color so it never reads as "fine" or "critical". */
 .lg-bar[data-stale="true"] .lg-bar__label,
@@ -113,6 +135,10 @@
   color: var(--text-muted);
   font-weight: var(--weight-regular);
   font-style: italic;
+}
+
+.lg-bar[data-stale="true"] .lg-bar__model-chip {
+  color: var(--text-muted);
 }
 
 /* ---------------------------------------------------------------------

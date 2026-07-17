@@ -1,5 +1,5 @@
 /* Tabs — the dashboard's top-level navigation: Overview / Claude / Codex /
-   History / Advisor. Markup follows the standard ARIA tabs pattern
+   Antigravity / History / Advisor. Markup follows the standard ARIA tabs pattern
    (role="tablist" / role="tab" / aria-selected) so keyboard and
    screen-reader users get the same affordance sighted users do. The active
    tab is carried by an underline AND a weight/color change — never the

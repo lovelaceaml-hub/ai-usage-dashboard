@@ -4,6 +4,7 @@
   "pollIntervals": {
     "claudeLimitsSec": 180,
     "codexLimitsSec": 60,
+    "antigravityLimitsSec": 60,
     "transcriptIngestSec": 120,
     "statusWriteSec": 30
   },
@@ -11,7 +12,8 @@
   "providers": {
     "claude": { "enabled": true, "staleAfterMin": 60 },
     "codex": { "enabled": true, "networkFallback": true, "staleAfterMin": 120 },
-    "gemini": { "enabled": false, "staleAfterMin": 120 }
+    "gemini": { "enabled": false, "staleAfterMin": 120 },
+    "antigravity": { "enabled": true, "staleAfterMin": 30 }
   },
   "modelWeights": {
     "comment": "Estimates of how heavily each model counts against subscription limits, relative to a baseline of 1.0. Tunable without code changes.",
@@ -43,6 +45,6 @@
   },
   "menubar": {
     "refreshSec": 30,
-    "providerLabels": { "claude": "C", "codex": "X", "gemini": "G" }
+    "providerLabels": { "claude": "C", "codex": "X", "gemini": "G", "antigravity": "A" }
   }
 }

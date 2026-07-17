@@ -8,6 +8,10 @@ subscription usage in one place:
   and per-project token detail from Claude Code's local records.
 - **Codex (ChatGPT Plus)** — limit percentage, window, and reset time read straight from
   Codex's local session files, with per-model (Sol/Terra/Luna/mini/…) token detail.
+- **Antigravity (Google AI Pro)** — live quota bars for each model pool (Gemini models
+  share one pool; Claude + GPT models share another) with exact reset times, read from
+  the Antigravity IDE's own local status endpoint — chips under each bar show exactly
+  which models it covers.
 - **History kept forever** with trend charts, per-project breakdowns, a **peak-hours
   heatmap** showing which days and hours of the week burn the most tokens, Mac
   notifications before a limit is hit, and a "model advisor" that explains when a cheaper
@@ -22,7 +26,7 @@ subscription usage in one place:
 - `collector/` — a small always-running program (Node.js, zero dependencies) that gathers
   the data, stores it in `data/usage.db` (SQLite), writes `data/status.json`, serves the
   dashboard at http://127.0.0.1:8990, and fires notifications.
-- `menubar/` — a tiny native Mac menu bar app (Swift) that shows e.g. `C 63% · X 56%`.
+- `menubar/` — a tiny native Mac menu bar app (Swift) that shows e.g. `C 63% · X 56% · A 23%`.
 - `dashboard/` — the web dashboard the menu bar opens.
 - `design/` — the visual design system, kept in sync with the "AI Usage Dashboard" project
   on claude.ai/design.

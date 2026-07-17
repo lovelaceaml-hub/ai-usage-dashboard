@@ -1,4 +1,46 @@
-# Project status — updated 2026-07-16 (fifth session): stale-data honesty + daemon responsiveness fixes
+# Project status — updated 2026-07-16 (sixth session): Antigravity provider LIVE
+
+## Sixth session (2026-07-16 evening): Anti-Gravity added as the third provider
+
+Anthony asked for Anti-Gravity (Google's Antigravity IDE) in the dashboard + menu bar with
+all models' usage and resets as visual bars, real-time. Phase 6's "Antigravity eval"
+resolved: fully feasible, now SHIPPED and verified live.
+
+- **Provider `collector/providers/antigravity.js`**: reads the IDE's own local
+  language-server RPC (GetUserStatus; port+csrf discovered via ps/lsof, cached) with a
+  `state.vscdb` protobuf fallback for when the IDE is closed (hand-rolled zero-dep
+  protobuf walker). Full details in docs/DATA-SOURCES.md. KEY FACT verified three ways:
+  `remainingFraction` = fraction REMAINING (utilization = 1 − remaining; an earlier
+  research pass had guessed "used" from a miscorrelated log line — the log was the OLD
+  daily-build process). NO weekly window exists in Antigravity's payload.
+- **Quota buckets, not per-model meters**: all Gemini variants share one pool; Claude +
+  GPT-OSS share another. Windows now carry an optional `models: []` list (INTERFACE.md
+  updated; status-writer passes it through) and the dashboard renders model chips under
+  each bar. No event stream exists → collectEvents empty, Antigravity tab shows an
+  honest "quota bars are the authoritative measure" note instead of token sections.
+- **Dashboard**: new Antigravity tab; Overview now renders whatever providers are in
+  status.json (hardcoded ['claude','codex'] removed); purple provider color in
+  tokens.css (both themes); Codex copy sharpened (limits are account-wide). Verified in
+  browser, Light+Dark, zero console errors.
+- **Menu bar**: "C · X · A" — the A segment needed zero Swift changes (labels come from
+  config.menubar.providerLabels); rebuilt the app once anyway to slot antigravity into
+  the dropdown ordering (StatusModel.swift priority map). Reinstalled to /Applications.
+- **Config**: providers.antigravity enabled (staleAfterMin 30, poll 60s). Gemini stays
+  disabled — Antigravity covers the Google side with a verified source.
+- **Tests: 114/114 pass** (28 new provider tests + 3 status-writer tests). Live checks:
+  /api/status ok, no csrf token anywhere in logs, and the honesty features were observed
+  working in real time (the Claude/GPT bucket reset mid-verification: bar dropped
+  79% → fresh window; Claude showed "–%" on an expired window).
+- Watched a real reset + real usage climb live — the 30s polling loop is genuinely
+  real-time for Anthony's purposes.
+- NOTE (process): the Haiku test subagent committed mid-session (f08aeaa) with
+  `git add -A`, sweeping in-progress dashboard edits; harmless (contents verified), but
+  a brief "Codex is interfering again" scare followed until the co-author trailer proved
+  it was our own subagent. code_mode_host running ≠ Codex touching this repo.
+- Remaining as before: Phase 5 verification (notify.js live fire, install scripts,
+  plain-English manuals) — see "What is NOT started".
+
+# Prior status (fifth session): stale-data honesty + daemon responsiveness fixes
 
 ## Fifth session (2026-07-16 afternoon): "the data is wrong" investigation
 

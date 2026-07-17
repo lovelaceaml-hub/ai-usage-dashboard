@@ -163,7 +163,7 @@ export function escapeHtml(str) {
   }[c]));
 }
 
-export const PROVIDER_LABELS = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };
+export const PROVIDER_LABELS = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', antigravity: 'Antigravity' };
 export const PLAN_LABELS = { max: 'Max', plus: 'Plus', pro: 'Pro' };
 
 /** A provider-chip <span>, matching design/components/provider-chip. */
@@ -197,8 +197,11 @@ export function isExpiredWindow(resetsAt, expiredFlag) {
   return !Number.isNaN(t) && t <= Date.now();
 }
 
-/** One .lg-bar (full-width gauge) block. */
-export function limitGaugeBar({ label, pct, resetsAt, stale, expired }) {
+/** One .lg-bar (full-width gauge) block. `models`, when present and
+ * non-empty, renders a row of chips underneath naming which models share
+ * this window's quota (e.g. Antigravity's pooled buckets) — omitted
+ * entirely for providers that don't send it (Claude, Codex). */
+export function limitGaugeBar({ label, pct, resetsAt, stale, expired, models }) {
   const isExpired = isExpiredWindow(resetsAt, expired);
   if (isExpired) pct = null;
   const status = statusFor(pct);
@@ -216,6 +219,9 @@ export function limitGaugeBar({ label, pct, resetsAt, stale, expired }) {
     : stale
     ? "Couldn't reach just now"
     : noteForStatus(status);
+  const modelsHtml = Array.isArray(models) && models.length
+    ? `<div class="lg-bar__models">${models.map((m) => `<span class="lg-bar__model-chip">${escapeHtml(m)}</span>`).join('')}</div>`
+    : '';
   return `<div class="lg-bar" data-status="${status}"${stale ? ' data-stale="true"' : ''}>
     <div class="lg-bar__row">
       <span class="lg-bar__label">${escapeHtml(label)}</span>
@@ -226,6 +232,7 @@ export function limitGaugeBar({ label, pct, resetsAt, stale, expired }) {
       <span class="lg-bar__reset">${resetText}</span>
       <span class="lg-bar__note">${escapeHtml(note)}</span>
     </div>
+    ${modelsHtml}
   </div>`;
 }
 

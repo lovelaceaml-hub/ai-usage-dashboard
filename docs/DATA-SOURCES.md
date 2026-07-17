@@ -85,14 +85,56 @@ re-verify or repair quickly if a source changes. Last verified: 2026-07-15 on th
   current model. `session_meta.payload` carries the session `cwd` for per-project attribution.
 - `sub_agent_activity` events mark subagent work.
 
+## Antigravity — quota percentages + resets (authoritative, verified live 2026-07-16)
+
+Two sources, tried in order by `collector/providers/antigravity.js`:
+
+1. **Local language-server RPC (`local_rpc`, primary — live, no login needed).**
+   The running Antigravity IDE ships its own background "language server" process that
+   answers quota questions on localhost. Discovery each poll (cached until it fails):
+   - `ps -axww -o pid=,command=` → the line containing `language_server_macos` AND
+     `--app_data_dir antigravity-ide` (an old daily build registers as plain
+     `antigravity` — only used if no `-ide` process exists). Extract pid + the
+     `--csrf_token` value (NEVER logged or persisted).
+   - `lsof -nP -iTCP -sTCP:LISTEN -a -p <pid>` → candidate ports. One port is
+     HTTPS-only and rejects plain HTTP with a 400 — the provider just tries the next.
+   - `POST http://127.0.0.1:<port>/exa.language_server_pb.LanguageServerService/GetUserStatus`
+     headers `Connect-Protocol-Version: 1`, `Content-Type: application/json`,
+     `X-Codeium-Csrf-Token: <csrf>`, body `{}`.
+   - Response: `userStatus.cascadeModelConfigData.clientModelConfigs[]`, each
+     `{label, quotaInfo: {remainingFraction, resetTime}}`, plus
+     `userStatus.userTier.description` ("Google AI Pro").
+     **`remainingFraction` is the fraction REMAINING** — utilization = (1 − remaining) × 100.
+     Proto3 JSON omits zeros: quotaInfo with a resetTime but NO remainingFraction means
+     0 remaining (100% used). Verified against a live capture and the cached protobuf's
+     field numbers (field 1 = remainingFraction, field 2 = resetTime).
+2. **Cached snapshot in `state.vscdb` (`state_vscdb`, fallback when the IDE is closed).**
+   `~/Library/Application Support/Antigravity IDE/User/globalStorage/state.vscdb`
+   (SQLite), ItemTable key `antigravityUnifiedStateSync.userStatus`. Value decodes as
+   base64 → wrapper protobuf → an inner base64 string → the UserStatus protobuf:
+   field 33 = model container, its repeated field 1 = models, per model field 1 = label,
+   field 15 = quota `{field 1: float32 remainingFraction, field 2: Timestamp{seconds}}`.
+   Only as fresh as the IDE's last sync — `meta.capturedAt` = the file's mtime, and the
+   existing expired-window logic renders past resets as "–%" honestly.
+   **SECURITY: state.vscdb also stores OAuth refresh tokens under other keys. The
+   provider reads ONLY the userStatus key and never logs token material.**
+
+Quota buckets (verified live): all Gemini variants share ONE pool; Claude Sonnet/Opus
+(Thinking) + GPT-OSS share a SECOND pool. Windows carry a `models: [...]` list so the
+dashboard can show which models share each bar. Resets are ~5-hour rolling windows on
+Google AI Pro; NO weekly window exists in the payload (nothing invented). There is no
+per-request token stream, so `collectEvents` returns empty — the quota bars are the
+authoritative measure.
+
 ## Gemini (stretch, not yet enabled)
 
 - `POST https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota` with Bearer from
   `~/.gemini/oauth_creds.json`; buckets `{remainingFraction, resetTime, modelId}`.
   May require `v1internal:loadCodeAssist` (`metadata.ideType: "GEMINI_CLI"`) first.
-- Antigravity: no stable source; experimental local language-server probe only
-  (reference: github.com/n2ns/antigravity-panel).
+- Left disabled: Antigravity now covers the Google side with a verified local source.
 
 ## Reference implementations consulted
 
 steipete/CodexBar, robinebers/openusage, tddworks/ClaudeBar, ryoppippi/ccusage (+@ccusage/codex).
+Antigravity: skainguyen1412/antigravity-usage (local-RPC dual fetch), wusimpl/AntigravityQuotaWatcher,
+n2ns/antigravity-panel.

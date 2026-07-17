@@ -8,6 +8,7 @@ import { fetchJson } from './lib.js';
 import { renderOverview } from './tabs/overview.js';
 import { renderClaude } from './tabs/claude.js';
 import { renderCodex } from './tabs/codex.js';
+import { renderAntigravity } from './tabs/antigravity.js';
 import { renderHistory } from './tabs/history.js';
 import { renderAdvisor } from './tabs/advisor.js';
 
@@ -15,6 +16,7 @@ const TABS = [
   { key: 'overview', label: 'Overview', render: renderOverview },
   { key: 'claude', label: 'Claude', provider: 'claude', render: renderClaude },
   { key: 'codex', label: 'Codex', provider: 'codex', render: renderCodex },
+  { key: 'antigravity', label: 'Antigravity', provider: 'antigravity', render: renderAntigravity },
   { key: 'history', label: 'History', render: renderHistory },
   { key: 'advisor', label: 'Advisor', render: renderAdvisor },
 ];

@@ -49,7 +49,7 @@ enum StatusHelpers {
     /// (alphabetical for stability).
     static func orderedProviderNames(_ providers: [String: Provider]?) -> [String] {
         guard let providers else { return [] }
-        let priority: [String: Int] = ["claude": 0, "codex": 1]
+        let priority: [String: Int] = ["claude": 0, "codex": 1, "antigravity": 2]
         return providers.keys.sorted { a, b in
             let pa = priority[a] ?? 100
             let pb = priority[b] ?? 100

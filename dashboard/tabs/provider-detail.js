@@ -1,12 +1,14 @@
 // @ts-check
 /**
- * Shared renderer for the Claude and Codex tabs — same shape for both:
+ * Shared renderer for every per-provider tab (Claude, Codex, Antigravity, …):
  * limit gauges for every window, today's per-model breakdown, a "last 30
  * days" per-model breakdown, and a per-project table. Today's numbers come
  * straight from /api/status (today.byModel); the 30-day breakdown and the
  * project table come from /api/history daily rollups filtered to this
  * provider. All token counts here are local sums — the gauges above are the
- * only authoritative percentage.
+ * only authoritative percentage. Providers with no per-request event stream
+ * (Antigravity) skip the breakdown sections entirely — see `noEventStream`
+ * below — since there's nothing but permanent zeros to show there.
  */
 import {
   fetchJsonCached, providerChip, limitGaugeBar, modelBarList, emptyState,
@@ -45,12 +47,26 @@ export function renderProviderTab(panel, state, provider, tabKey) {
   const windows = Array.isArray(data.windows) ? data.windows : [];
   const todayByModel = (data.today && data.today.byModel) || {};
 
+  // Antigravity has no per-request token event stream — its `today.byModel`
+  // is empty forever and there's nothing meaningful in /api/history either.
+  // The quota bars above are the only authoritative measure, so the
+  // model/project breakdown sections are replaced with one honest note
+  // instead of showing permanently-empty tables.
+  const noEventStream = provider === 'antigravity';
+
   const gaugesHtml = windows.length
-    ? windows.map((w) => limitGaugeBar({ label: w.label, pct: w.utilization, resetsAt: w.resetsAt, stale: !!data.stale, expired: !!w.expired })).join('')
+    ? windows.map((w) => limitGaugeBar({ label: w.label, pct: w.utilization, resetsAt: w.resetsAt, stale: !!data.stale, expired: !!w.expired, models: w.models })).join('')
     : emptyState('No data yet', `Haven't seen a usage reading for ${label} yet.`);
 
   const errorNoticeHtml = !data.ok && data.error
     ? emptyState("Couldn't check usage", `The last request failed: ${data.error}. Numbers below are the most recent we have.`)
+    : '';
+
+  // Codex's 5-hour/weekly windows are account-wide (shared by every model),
+  // unlike the per-model token breakdowns further down — spell that out so
+  // the two don't read as the same measurement.
+  const codexNoteHtml = provider === 'codex'
+    ? `<p class="dash-note">The 5-hour and weekly limits above are account-wide — every Codex model you use draws from the same pool. The breakdowns below are token counts measured locally on this Mac, not a slice of those limits.</p>`
     : '';
 
   const todayRows = Object.entries(todayByModel).map(([model, m]) => ({
@@ -62,6 +78,29 @@ export function renderProviderTab(panel, state, provider, tabKey) {
     ? modelBarList(todayRows)
     : emptyState('No usage yet today', `${label} hasn't logged any tokens today.`);
 
+  const breakdownHtml = noEventStream
+    ? `<div class="dash-section">
+        <div class="dash-card">${emptyState('No per-request usage to show', "Antigravity doesn't report per-request token usage — the quota bars above are the authoritative measure of what's left.")}</div>
+      </div>`
+    : `<div class="dash-grid--2">
+        <div class="dash-section">
+          <h2 class="dash-section__title">Today by model</h2>
+          <p class="dash-section__desc">Input + output tokens, measured locally.</p>
+          <div class="dash-card">${todayHtml}</div>
+        </div>
+        <div class="dash-section">
+          <h2 class="dash-section__title">Last ${HISTORY_DAYS} days by model</h2>
+          <p class="dash-section__desc">Measured locally from your session history.</p>
+          <div class="dash-card" id="dash-history-models-${provider}">${loadingRow()}</div>
+        </div>
+      </div>
+
+      <div class="dash-section">
+        <h2 class="dash-section__title">By project — last ${HISTORY_DAYS} days</h2>
+        <p class="dash-section__desc">Measured locally from your session history, not an official total.</p>
+        <div class="dash-card" id="dash-history-projects-${provider}">${loadingRow()}</div>
+      </div>`;
+
   panel.innerHTML = `
     <div class="dash-section">
       <div class="wc-card" data-provider="${provider}"${!data.ok ? ' data-state="error"' : ''}>
@@ -71,32 +110,16 @@ export function renderProviderTab(panel, state, provider, tabKey) {
         <div class="wc-card__body dash-stack">
           ${errorNoticeHtml}
           ${gaugesHtml}
+          ${codexNoteHtml}
         </div>
         <div class="wc-card__footer"><span>${data.ok && !data.stale ? `Updated ${formatAgo(data.lastSuccessAt)}` : `Last successful check: ${data.lastSuccessAt ? formatAgo(data.lastSuccessAt) : 'never'}`}</span></div>
       </div>
     </div>
 
-    <div class="dash-grid--2">
-      <div class="dash-section">
-        <h2 class="dash-section__title">Today by model</h2>
-        <p class="dash-section__desc">Input + output tokens, measured locally.</p>
-        <div class="dash-card">${todayHtml}</div>
-      </div>
-      <div class="dash-section">
-        <h2 class="dash-section__title">Last ${HISTORY_DAYS} days by model</h2>
-        <p class="dash-section__desc">Measured locally from your session history.</p>
-        <div class="dash-card" id="dash-history-models-${provider}">${loadingRow()}</div>
-      </div>
-    </div>
-
-    <div class="dash-section">
-      <h2 class="dash-section__title">By project — last ${HISTORY_DAYS} days</h2>
-      <p class="dash-section__desc">Measured locally from your session history, not an official total.</p>
-      <div class="dash-card" id="dash-history-projects-${provider}">${loadingRow()}</div>
-    </div>
+    ${breakdownHtml}
   `;
 
-  loadHistorySections(panel, provider, tabKey);
+  if (!noEventStream) loadHistorySections(panel, provider, tabKey);
 }
 
 function loadingRow() {

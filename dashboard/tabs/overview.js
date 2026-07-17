@@ -10,7 +10,22 @@ import {
   formatAgo, PROVIDER_LABELS, PLAN_LABELS,
 } from '../lib.js';
 
-const PROVIDERS = ['claude', 'codex'];
+// Preferred display order, then anything else (new/unlisted providers)
+// alphabetically — so the grid never silently drops a provider the
+// collector starts reporting.
+const PROVIDER_ORDER = ['claude', 'codex', 'antigravity', 'gemini'];
+
+function orderedProviders(providers) {
+  const keys = Object.keys(providers || {});
+  return keys.sort((a, b) => {
+    const ia = PROVIDER_ORDER.indexOf(a);
+    const ib = PROVIDER_ORDER.indexOf(b);
+    if (ia !== -1 && ib !== -1) return ia - ib;
+    if (ia !== -1) return -1;
+    if (ib !== -1) return 1;
+    return a.localeCompare(b);
+  });
+}
 
 export function renderOverview(panel, state) {
   if (!state.status && state.statusError) {
@@ -41,14 +56,14 @@ export function renderOverview(panel, state) {
     : '';
 
   const cardsHtml = `<div class="dash-grid">
-    ${PROVIDERS.map((p) => renderProviderCard(p, providers[p])).join('')}
+    ${orderedProviders(providers).map((p) => renderProviderCard(p, providers[p])).join('')}
   </div>`;
 
   panel.innerHTML = `
     ${alertsHtml}
     <div class="dash-section">
       <h2 class="dash-section__title">At a glance</h2>
-      <p class="dash-section__desc">How full each limit window is right now. The percentage is straight from ${PROVIDER_LABELS.claude}'s and ${PROVIDER_LABELS.codex}'s own usage APIs — never a local estimate.</p>
+      <p class="dash-section__desc">How full each limit window is right now, straight from each provider's own usage data — never a local estimate.</p>
       ${cardsHtml}
     </div>
   `;
