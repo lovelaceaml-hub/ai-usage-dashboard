@@ -63,9 +63,10 @@ export function renderProviderTab(panel, state, provider, tabKey) {
     : '';
 
   // A plain-English action hint from the collector (e.g. Claude's statusline fallback
-  // telling Anthony to re-run `claude` in Terminal) — mildest/informational banner.
+  // telling Anthony to re-run `claude` in Terminal) — warning banner if auth failed.
+  const isAuthError = Boolean(data.authFailed || (data.hint && data.hint.includes('claude login')));
   const hintHtml = data.hint
-    ? alertBanner({ level: 'info', label: 'Action needed', message: data.hint })
+    ? alertBanner({ level: isAuthError ? 'warning' : 'info', label: 'Action needed', message: data.hint })
     : '';
 
   // Codex's 5-hour/weekly windows are account-wide (shared by every model),

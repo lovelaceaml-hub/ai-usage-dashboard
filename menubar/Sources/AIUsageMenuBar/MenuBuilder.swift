@@ -245,14 +245,14 @@ final class MenuController: NSObject, NSMenuDelegate {
         if stale {
             detailMenu.addItem(disabledItem("Collector not running — open dashboard for help"))
             detailMenu.addItem(.separator())
-            addActionItems()
+            addActionItems(name: name)
             return
         }
 
         guard let p = status?.providers?[name] else {
             detailMenu.addItem(disabledItem("\(StatusHelpers.displayName(name)) — no data yet"))
             detailMenu.addItem(.separator())
-            addActionItems()
+            addActionItems(name: name)
             return
         }
 
@@ -262,10 +262,16 @@ final class MenuController: NSObject, NSMenuDelegate {
         detailMenu.addItem(item)
 
         detailMenu.addItem(.separator())
-        addActionItems()
+        addActionItems(name: name)
     }
 
-    private func addActionItems() {
+    private func addActionItems(name: String? = nil) {
+        if name == "claude" {
+            let reauth = NSMenuItem(title: "Re-authenticate Claude...", action: #selector(reauthenticateClaude), keyEquivalent: "")
+            reauth.target = self
+            detailMenu.addItem(reauth)
+        }
+
         let open = NSMenuItem(title: "Open Dashboard", action: #selector(openDashboard), keyEquivalent: "d")
         open.target = self
         detailMenu.addItem(open)
@@ -289,6 +295,14 @@ final class MenuController: NSObject, NSMenuDelegate {
     }
 
     // MARK: - Actions
+
+    @objc private func reauthenticateClaude() {
+        let script = "tell application \"Terminal\" to do script \"~/.local/bin/claude auth login\""
+        var error: NSDictionary?
+        if let appleScript = NSAppleScript(source: script) {
+            appleScript.executeAndReturnError(&error)
+        }
+    }
 
     @objc private func openDashboard() {
         let urlStr = lastStatus?.dashboardUrl ?? fallbackDashboardURL

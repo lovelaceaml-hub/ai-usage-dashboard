@@ -69,14 +69,14 @@ fi
 
 EXPIRES_AT=""
 if [ -n "$NODE_BIN" ] && [ -x "$NODE_BIN" ]; then
-  # Parse only the numeric expiresAt; print nothing else, never the token.
+  # Parse only positive numeric expiresAt; print nothing else, never the token.
   EXPIRES_AT="$(printf '%s' "$RAW" | "$NODE_BIN" -e '
     let s = "";
     process.stdin.on("data", d => s += d);
     process.stdin.on("end", () => {
       try {
         const v = JSON.parse(s)?.claudeAiOauth?.expiresAt;
-        if (typeof v === "number" && Number.isFinite(v)) process.stdout.write(String(v));
+        if (typeof v === "number" && Number.isFinite(v) && v > 0) process.stdout.write(String(v));
       } catch { /* print nothing on parse failure */ }
     });
   ' 2>/dev/null || true)"
@@ -156,16 +156,19 @@ run_with_timeout() {
   return "$rc"
 }
 
-# Discard the CLI's stdout/stderr — it could echo prompt text; we only want the
-# refresh side effect, never token/output content in our log.
+STATE_FILE="$DATA_DIR/claude-auth-state.json"
+
 if run_with_timeout "$REFRESH_TIMEOUT_SECS" "$CLAUDE_BIN" -p "ok" --model haiku >/dev/null 2>&1; then
   log "[info] refresh completed (claude CLI exited 0)"
+  rm -f "$STATE_FILE" 2>/dev/null || true
 else
   rc=$?
   if [ "$rc" -eq 124 ]; then
     log "[warn] refresh timed out after ${REFRESH_TIMEOUT_SECS}s"
+    printf '{"authenticated":false,"reason":"Refresh timed out","updatedAt":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATE_FILE" 2>/dev/null || true
   else
     log "[warn] claude CLI exited $rc during refresh (token may still be renewed; will retry next cycle)"
+    printf '{"authenticated":false,"reason":"OAuth session expired and could not be refreshed","updatedAt":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATE_FILE" 2>/dev/null || true
   fi
 fi
 

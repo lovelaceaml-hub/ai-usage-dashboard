@@ -96,7 +96,7 @@ export async function collectLimits(ctx) {
     return await collectLimitsViaOAuth(ctx);
   } catch (err) {
     if (err instanceof ProviderError && err.kind === "auth") {
-      const fallback = await tryStatuslineFallback(ctx);
+      const fallback = await tryStatuslineFallback(ctx, err);
       if (fallback) return fallback;
     }
     throw err;
@@ -215,7 +215,7 @@ async function collectLimitsViaOAuth(ctx) {
  * render. Used only when the OAuth endpoint is unreachable because the Keychain token is
  * expired (this daemon is never allowed to refresh it itself).
  */
-async function tryStatuslineFallback(ctx) {
+async function tryStatuslineFallback(ctx, authError) {
   const filePath = resolveStatuslineFilePath(ctx);
 
   let raw;
@@ -281,10 +281,24 @@ async function tryStatuslineFallback(ctx) {
 
   const capturedAt = Number.isFinite(maxCapturedMs) ? new Date(maxCapturedMs).toISOString() : data.capturedAt ?? null;
 
+  let authFailed = false;
+  let authErrorMsg = authError?.message || null;
+  const authStatePath = path.join(path.dirname(filePath), "claude-auth-state.json");
+  try {
+    const rawState = await readFile(authStatePath, "utf8");
+    const st = JSON.parse(rawState);
+    if (st && st.authenticated === false) {
+      authFailed = true;
+      if (st.reason) authErrorMsg = st.reason;
+    }
+  } catch {
+    if (authErrorMsg) authFailed = true;
+  }
+
   return {
     windows,
     // capturedAt lets the caller decide staleness; we never refuse to return old data here.
-    meta: { plan: "max", extraUsage: null, capturedAt, bucketCapturedAt },
+    meta: { plan: "max", extraUsage: null, capturedAt, bucketCapturedAt, authFailed, authError: authErrorMsg },
     source: "statusline_file",
   };
 }

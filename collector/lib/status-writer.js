@@ -100,11 +100,20 @@ export function detectSuspectWindows(db, providerName, state, config, now) {
  * @returns {string|null}
  */
 function providerHint(name, state, suspectSet) {
-  if (name === 'claude' && state.source === CLAUDE_STATUSLINE_SOURCE) {
-    return (
-      `Claude's official numbers are coming from a local snapshot${suspectSet.size ? ' and look stuck' : ''}. ` +
-      `The dashboard refreshes the login automatically; if numbers look stuck for several hours, open Terminal and run claude once.`
-    );
+  const meta = state.meta || {};
+  if (name === 'claude') {
+    if (meta.authFailed || (state.source === CLAUDE_STATUSLINE_SOURCE && state.stale)) {
+      return (
+        `Claude OAuth session expired and could not be refreshed. ` +
+        `Open Terminal and run 'claude login' to re-authenticate.`
+      );
+    }
+    if (state.source === CLAUDE_STATUSLINE_SOURCE) {
+      return (
+        `Claude's official numbers are coming from a local snapshot${suspectSet.size ? ' and look stuck' : ''}. ` +
+        `The dashboard refreshes the login automatically; if numbers look stuck for several hours, open Terminal and run claude once.`
+      );
+    }
   }
   return null;
 }
@@ -316,6 +325,8 @@ function buildMenubar(config, providerStates, generatedAt, suspectSets = {}) {
         );
       } else if (!state.stale && rawMax && suspectSet.has(rawMax.key)) {
         tooltipClauses.push(`${dName} – (official number looks stuck; run claude in Terminal to refresh)`);
+      } else if (name === 'claude' && (state.meta?.authFailed || state.stale)) {
+        tooltipClauses.push(`${dName} – (OAuth session expired; run 'claude login' in Terminal)`);
       } else {
         const asOf = formatFriendly(state.lastSuccessAt, now);
         tooltipClauses.push(
@@ -511,7 +522,8 @@ export function buildStatus({ config, providerStates, db, alerts }) {
       // when the underlying numbers were actually captured (may be well before lastSuccessAt,
       // which is now the read time so a closed IDE isn't wrongly flagged stale).
       snapshotAt: meta.snapshotAt ?? null,
-      error: state.error || null,
+      error: state.error || meta.authError || null,
+      authFailed: Boolean(meta.authFailed),
       parseErrors: state.parseErrors || 0,
       windows: (state.windows || []).map((w) => {
         /** @type {LimitWindow & {expired?: boolean}} */
