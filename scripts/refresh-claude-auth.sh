@@ -130,6 +130,18 @@ if [ -n "$NODE_BIN" ] && [ -x "$NODE_BIN" ]; then
   export PATH="$(dirname "$NODE_BIN"):$PATH"
 fi
 
+# --- Concurrency guard ------------------------------------------------------
+# Claude's OAuth refresh token is SINGLE-USE: every renewal invalidates the old
+# refresh token and issues a new one. If this script renews at the same moment
+# another `claude` process does (an interactive session, The Room, any headless
+# run), one of the two burns a dead refresh token and Anthropic kills the whole
+# session — that is the recurring "run /login" logout. Any live claude process
+# will renew the token itself when needed, so when one exists we simply skip.
+if pgrep -x claude >/dev/null 2>&1; then
+  log "[info] another claude process is running — it owns the refresh; skipping"
+  exit 0
+fi
+
 log "[info] token near/at expiry — refreshing via $CLAUDE_BIN"
 
 # --- Run the refresh, bounded by a timeout ----------------------------------
