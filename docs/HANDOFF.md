@@ -178,12 +178,16 @@ for the Swift architecture (`MenuBuilder.swift` + new `MenuRowViews.swift`). Com
 
 1. **Phase 5 tail**: re-verify install.sh/uninstall.sh line-by-line (machine-written,
    lightly reviewed; SETUP-GUIDE documents what they do — now with a third LaunchAgent to
-   check too). *(Notification scope changed July 30, 2026: Anthony wants ONLY the "limit
-   has reset" ping, so `notifications.notifyOnThreshold` is `false` and the 80%/95%
-   threshold alerts never fire. The live-fire item now applies only to the reset ping —
-   and it can't use `POST /api/test-notification`, which returns `{"error":"not built
-   yet"}` because no `hooks.onTestNotification` is passed to `http-server.js:497`. Either
-   wire that hook up or wait for a real maxed-then-reset window.)*
+   check too). *(Notification scope changed July 30, 2026: Anthony wants ONLY "limit has
+   reset" pings, for Claude's 5-hour + weekly and Codex's weekly, on every rollover.
+   `notifyOnThreshold: false`, `resetPingMode: "every"`,
+   `resetPingProviders: ["claude","codex"]`. New per-window state table
+   `reset_arm_window` — see PROGRESS.md for why the old `reset_arm` couldn't do this and
+   why reset instants must be compared with a tolerance. **Still unconfirmed: that a real
+   ping reaches Anthony's screen.** `POST /api/test-notification` returns `{"error":"not
+   built yet"}` — the route is at `http-server.js:497` but no `hooks.onTestNotification`
+   is passed to it. Wiring that hook up is the cheapest way to close this out; otherwise
+   the next Claude 5-hour rollover is the live test.)*
 2. **Confirm the Claude auto-refresh LaunchAgent actually fires and works** on a real
    schedule over the next several hours/days: check `data/claude-refresh.log` shows
    periodic "still fresh" / "refresh completed" lines, and confirm Claude's official

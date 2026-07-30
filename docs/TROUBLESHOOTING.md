@@ -83,12 +83,29 @@ will pick up fresh numbers.
 
 ## I'm not getting the "limit has reset" pop-ups
 
-**First, confirm the switches.** As of July 30, 2026 the reset ping is the *only*
-notification you should ever see, on purpose: `config/config.json` has
-`"enabled": true`, `"notifyOnReset": true`, and `"notifyOnThreshold": false` (that last
-one deliberately silences the 80%/95% warnings — those going quiet is not a bug). If the
-reset ping itself isn't arriving while those three are set that way, the cause is on the
-macOS side — keep reading.
+**First, confirm the switches.** As of July 30, 2026 reset pings are the *only*
+notifications you should ever see, on purpose: `config/config.json` has
+`"enabled": true`, `"notifyOnReset": true`, `"notifyOnThreshold": false` (that last one
+deliberately silences the 80%/95% warnings — those going quiet is not a bug), and
+`"resetPingMode": "every"`.
+
+**Expecting a Codex 5-hour ping? There isn't one, and that's not a fault.** Codex reports
+a single *weekly* window to this tool — 15 days of stored history, every reading a 7-day
+window, `secondary` always null. Nothing to ping on. Claude reports both a 5-hour and a
+weekly window, and both ping.
+
+**No 5-hour Claude pings on a quiet day is also normal** — that window only starts when
+you begin a session, so if you didn't use Claude it never rolls over.
+
+If a ping that *should* arrive isn't arriving, the cause is on the macOS side — keep
+reading. You can also check what the collector is tracking right now:
+
+```
+sqlite3 -header -column ~/Projects/ai-usage-dashboard/data/usage.db "SELECT * FROM reset_arm_window;"
+```
+
+That should list `claude/five_hour`, `claude/seven_day`, and `codex/primary` with the
+reset time each is currently waiting on.
 
 When a maxed-out limit resets and frees up, this tool is supposed to show a Mac
 notification like "Claude's Weekly limit has reset — you're good to go." If you never see

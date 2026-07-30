@@ -129,6 +129,18 @@ CREATE TABLE IF NOT EXISTS reset_arm (
   armed_resets_at TEXT                        -- the binding window's resetsAt when armed
 );
 
+-- "every reset" mode (notifications.resetPingMode = "every"): remembers the
+-- reset boundary last seen for EVERY tracked window, so a rollover can be
+-- detected per window rather than one-per-provider. Deliberately a separate
+-- table from reset_arm: that one is keyed by provider alone and is still used
+-- by the older maxed-only mode.
+CREATE TABLE IF NOT EXISTS reset_arm_window (
+  provider        TEXT NOT NULL,
+  window_key      TEXT NOT NULL,
+  armed_resets_at TEXT NOT NULL,              -- the boundary in effect when last seen
+  PRIMARY KEY (provider, window_key)
+);
+
 CREATE TABLE IF NOT EXISTS file_cursors (
   path       TEXT PRIMARY KEY,
   inode      INTEGER,

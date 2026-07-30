@@ -211,3 +211,135 @@ test('checkResetNotifications: re-arms on a new period (resetsAt advances while 
     assert.strictEqual(armed.armed_resets_at, resetsAt2, 're-armed to the new period');
   });
 });
+
+// ---------------------------------------------------------------------------------------
+// resetPingMode: "every" — ping on every rollover of every tracked window,
+// regardless of utilization, with 5-hour and weekly tracked independently.
+// ---------------------------------------------------------------------------------------
+
+const EVERY_CONFIG = {
+  notifications: {
+    notifyOnReset: true,
+    resetPingMode: 'every',
+    resetPingProviders: ['claude', 'codex'],
+  },
+};
+
+/** Build a provider state for Claude's two windows. */
+function claudeState(fiveHourResetsAt, weeklyResetsAt, util = 20) {
+  return {
+    claude: {
+      windows: [
+        { key: 'five_hour', label: '5-hour', utilization: util, resetsAt: fiveHourResetsAt },
+        { key: 'seven_day', label: 'Weekly', utilization: util, resetsAt: weeklyResetsAt },
+      ],
+    },
+  };
+}
+
+test('every-mode: first sighting arms silently, then fires on rollover at low utilization', () => {
+  withDb((db) => {
+    const { calls, fire } = fireCollector();
+    const weekly = '2026-08-05T06:00:00.000Z';
+
+    // First poll: nothing to compare against, so no ping.
+    checkResetNotifications(db, claudeState('2026-07-30T21:30:00.100Z', weekly), EVERY_CONFIG, () => {}, { fire });
+    assert.deepEqual(calls, []);
+
+    // 5-hour window rolls over (utilization is only 20% — still pings).
+    checkResetNotifications(db, claudeState('2026-07-31T02:30:00.900Z', weekly), EVERY_CONFIG, () => {}, { fire });
+    assert.deepEqual(calls, ["Claude's 5-hour limit has reset — you're good to go."]);
+  });
+});
+
+test('every-mode: sub-second jitter in resets_at is not a rollover', () => {
+  withDb((db) => {
+    const { calls, fire } = fireCollector();
+    const weekly = '2026-08-05T06:00:00.000Z';
+
+    // These are real observed values: the reported instant wobbles either side
+    // of the minute boundary on every poll.
+    checkResetNotifications(db, claudeState('2026-07-30T21:30:00.865986Z', weekly), EVERY_CONFIG, () => {}, { fire });
+    checkResetNotifications(db, claudeState('2026-07-30T21:30:00.121346Z', weekly), EVERY_CONFIG, () => {}, { fire });
+    checkResetNotifications(db, claudeState('2026-07-30T21:29:59.385640Z', weekly), EVERY_CONFIG, () => {}, { fire });
+    checkResetNotifications(db, claudeState('2026-07-30T21:30:00.744379Z', weekly), EVERY_CONFIG, () => {}, { fire });
+
+    assert.deepEqual(calls, []);
+  });
+});
+
+test('every-mode: 5-hour and weekly are tracked independently and both can fire', () => {
+  withDb((db) => {
+    const { calls, fire } = fireCollector();
+
+    checkResetNotifications(db, claudeState('2026-07-30T21:30:00Z', '2026-07-29T06:00:00Z'), EVERY_CONFIG, () => {}, { fire });
+    assert.deepEqual(calls, []);
+
+    // Both windows roll over in the same poll — the old one-row-per-provider
+    // table could only ever have reported one of these.
+    checkResetNotifications(db, claudeState('2026-07-31T02:30:00Z', '2026-08-05T06:00:00Z'), EVERY_CONFIG, () => {}, { fire });
+    assert.deepEqual(calls, [
+      "Claude's 5-hour limit has reset — you're good to go.",
+      "Claude's Weekly limit has reset — you're good to go.",
+    ]);
+  });
+});
+
+test('every-mode: fires once per rollover, not once per poll', () => {
+  withDb((db) => {
+    const { calls, fire } = fireCollector();
+    const weekly = '2026-08-05T06:00:00Z';
+
+    checkResetNotifications(db, claudeState('2026-07-30T21:30:00Z', weekly), EVERY_CONFIG, () => {}, { fire });
+    checkResetNotifications(db, claudeState('2026-07-31T02:30:00Z', weekly), EVERY_CONFIG, () => {}, { fire });
+    for (let i = 0; i < 10; i++) {
+      checkResetNotifications(db, claudeState('2026-07-31T02:30:00Z', weekly), EVERY_CONFIG, () => {}, { fire });
+    }
+
+    assert.equal(calls.length, 1);
+  });
+});
+
+test('every-mode: codex weekly rollover pings; untracked providers stay silent', () => {
+  withDb((db) => {
+    const { calls, fire } = fireCollector();
+    const state = (resetsAt) => ({
+      codex: { windows: [{ key: 'primary', label: 'Weekly', utilization: 100, resetsAt }] },
+      antigravity: {
+        windows: [{ key: 'gemini_bucket', label: 'Gemini models', utilization: 5, resetsAt: '2026-07-30T03:50:00Z' }],
+      },
+    });
+
+    checkResetNotifications(db, state('2026-07-29T05:24:52Z'), EVERY_CONFIG, () => {}, { fire });
+    checkResetNotifications(db, state('2026-08-05T05:24:53Z'), EVERY_CONFIG, () => {}, { fire });
+
+    assert.deepEqual(calls, ["Codex's Weekly limit has reset — you're good to go."]);
+  });
+});
+
+test('every-mode: a boundary moving backwards is never reported as a reset', () => {
+  withDb((db) => {
+    const { calls, fire } = fireCollector();
+    const weekly = '2026-08-05T06:00:00Z';
+
+    checkResetNotifications(db, claudeState('2026-07-31T02:30:00Z', weekly), EVERY_CONFIG, () => {}, { fire });
+    checkResetNotifications(db, claudeState('2026-07-30T21:30:00Z', weekly), EVERY_CONFIG, () => {}, { fire });
+
+    assert.deepEqual(calls, []);
+  });
+});
+
+test('every-mode: notifyOnReset:false and enabled:false both still silence it', () => {
+  withDb((db) => {
+    const { calls, fire } = fireCollector();
+    const off = { notifications: { ...EVERY_CONFIG.notifications, notifyOnReset: false } };
+    const master = { notifications: { ...EVERY_CONFIG.notifications, enabled: false } };
+
+    for (const cfg of [off, master]) {
+      checkResetNotifications(db, claudeState('2026-07-30T21:30:00Z', '2026-07-29T06:00:00Z'), cfg, () => {}, { fire });
+      checkResetNotifications(db, claudeState('2026-07-31T02:30:00Z', '2026-08-05T06:00:00Z'), cfg, () => {}, { fire });
+    }
+
+    assert.deepEqual(calls, []);
+  });
+});

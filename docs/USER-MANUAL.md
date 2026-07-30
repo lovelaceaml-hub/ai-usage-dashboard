@@ -209,13 +209,34 @@ Troubleshooting).
 
 **As of July 30, 2026 you get exactly one kind of pop-up: "limit has reset."** The
 80%/95% "you're getting close" warnings are turned off — the dashboard and menu bar still
-show those numbers, they just don't interrupt you. Three switches under `"notifications"`
-in `config/config.json` control this, and a new Claude session can flip any of them for
-you:
+show those numbers, they just don't interrupt you.
+
+You'll get a ping every time one of these rolls over, whether or not you'd used it up:
+
+| Ping | How often, based on your last 15 days |
+| --- | --- |
+| Claude's 5-hour limit reset | About 5 a day on a working day, fewer on a quiet one |
+| Claude's weekly limit reset | Once a week (Tuesdays, ~11:00 PM Pacific) |
+| Codex's weekly limit reset | Once a week (Tuesdays, ~10:25 PM Pacific) |
+
+**There is no Codex 5-hour ping, because your Codex plan doesn't have a 5-hour limit.**
+Codex reports a single weekly window to this tool and always has — 15 days of history,
+every reading a 7-day window. If your plan ever gains a 5-hour limit, it will start
+pinging on its own with no code change.
+
+Claude's 5-hour window only starts counting when you begin a session, so on days you
+don't use Claude you won't get 5-hour pings at all.
+
+The switches under `"notifications"` in `config/config.json` — a new Claude session can
+flip any of them for you:
 
 - `"enabled": true` — the master switch. Set to `false` to silence everything at once.
 - `"notifyOnThreshold": false` — the 80%/95% warnings. **Currently off.**
-- `"notifyOnReset": true` — the "you're good to go" ping. **Currently on.**
+- `"notifyOnReset": true` — the "you're good to go" pings. **Currently on.**
+- `"resetPingMode": "every"` — ping on every rollover. Change to `"maxed"` to only get
+  pinged when a limit you'd actually run out of frees up.
+- `"resetPingProviders": ["claude", "codex"]` — which services ping. Antigravity is left
+  out on purpose; its limits aren't 5-hour or weekly.
 
 The rest of this section describes how the warnings behave if you ever switch them on.
 

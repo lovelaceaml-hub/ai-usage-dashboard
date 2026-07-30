@@ -10,10 +10,12 @@
   },
   "alertThresholds": [80, 95],
   "notifications": {
-    "comment": "Anthony wants ONLY the 'limit has reset' ping. enabled=false would silence everything; notifyOnThreshold controls the 80%/95% warnings; notifyOnReset controls the 'you're good to go' ping.",
+    "comment": "Anthony wants ONLY 'limit has reset' pings, on every rollover of Claude's 5-hour and weekly windows and Codex's weekly window. enabled=false silences everything; notifyOnThreshold controls the 80%/95% warnings; resetPingMode 'every' pings on every rollover, 'maxed' only after a limit actually hit 100%.",
     "enabled": true,
     "notifyOnThreshold": false,
-    "notifyOnReset": true
+    "notifyOnReset": true,
+    "resetPingMode": "every",
+    "resetPingProviders": ["claude", "codex"]
   },
   "providers": {
     "claude": { "enabled": true, "staleAfterMin": 60, "frozenAfterHours": 6, "autoRefresh": { "enabled": true, "intervalHours": 4, "cooldownMin": 60 } },

@@ -1,6 +1,6 @@
-# Project status — updated 2026-07-30: only the "limit has reset" ping remains
+# Project status — updated 2026-07-30: reset pings only, now per-window
 
-## Twelfth session (2026-07-30): 80%/95% alerts off, reset ping kept
+## Twelfth session (2026-07-30): 80%/95% alerts off, reset pings per window
 
 Anthony first asked to get rid of the notification script, then narrowed it: he wants
 **only** the "limit has reset" ping. No code was deleted — notifications are now gated by
@@ -18,6 +18,44 @@ exactly one path is live. Collector restarted via `launchctl kickstart -k`.
 `osascript` delivery was exercised directly (exit 0) since **`POST /api/test-notification`
 returns `{"error":"not built yet"}`** — the route exists in `http-server.js:497` but no
 `hooks.onTestNotification` is ever passed. Worth wiring up if a self-test is wanted.
+
+### Then: reset pings for every window, not just maxed ones
+
+Anthony wants to be told about **Claude's 5-hour, Claude's weekly, and Codex's weekly**
+resets. Two blockers, both fixed:
+
+1. **`reset_arm` is keyed by provider alone** (`provider TEXT PRIMARY KEY`), so Claude
+   could only ever track ONE window — 5-hour and weekly could not both be armed. New
+   table `reset_arm_window`, keyed `(provider, window_key)`. The old table and the old
+   maxed-only code path are untouched and still reachable via `resetPingMode: "maxed"`.
+2. **`resetsAt` jitters sub-second on every poll** — Claude reports `21:30:00.865986`
+   then `21:30:00.121346`; Codex alternates `05:24:52`/`05:24:53`. The old
+   `currentSameKey.resetsAt !== armedResetsAt` string comparison reads that as a
+   rollover. New path compares instants with a 5-minute tolerance
+   (`RESET_ADVANCE_TOLERANCE_MS`) and only counts *forward* jumps. There is a regression
+   test built from the real observed values.
+
+New `checkEveryWindowResets` in `notify.js`, selected by `notifications.resetPingMode =
+"every"` (default remains `"maxed"`, so all pre-existing tests are untouched). Scoped to
+`resetPingProviders: ["claude","codex"]` — Antigravity's buckets are neither 5-hour nor
+weekly. First sighting of a window arms silently, so enabling this never causes a burst.
+7 new tests; suite 184 → 191, all passing. Verified live after `launchctl kickstart -k`:
+`reset_arm_window` holds exactly `claude/five_hour`, `claude/seven_day`, `codex/primary`.
+
+**Measured frequency** (from `limit_snapshots`, 15 days) — note that counting distinct
+`substr(resets_at,1,16)` values *overstates* this 2× because of the jitter straddling
+minute boundaries; Jul 29's "10" is really 5 windows (01:00, 06:00, 11:30, 17:20, 23:30):
+
+- Claude 5-hour: ~5 rollovers on a working day, fewer when idle (window starts on first
+  message, so no session = no rollover).
+- Claude weekly: 1/week, Tuesdays ~11:00 PM Pacific.
+- Codex weekly: 1/week, Tuesdays ~10:25 PM Pacific.
+
+**Codex has no 5-hour window on Anthony's plan.** `rate_limits.primary` carries
+`window_minutes: 10080` (7 days) and `secondary` is null in every recent rollout file;
+`limit_snapshots` has only ever recorded `codex/primary` across 2,545 readings. The
+collector already reads `secondary`, so if the plan ever gains one it pings with no code
+change. Do not "fix" this by inventing a 5-hour Codex window.
 
 ## Eleventh session (2026-07-17): "This week by model" on the right-click card (commit `3a267b0`)
 

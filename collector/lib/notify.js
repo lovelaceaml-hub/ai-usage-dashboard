@@ -127,6 +127,92 @@ function friendlyLabel(key) {
 }
 
 /**
+ * Providers whose window rollovers produce a reset ping in "every" mode.
+ * Anthony asked for Claude and Codex only; Antigravity's buckets are neither
+ * 5-hour nor weekly, so pinging on them would be noise.
+ */
+const DEFAULT_RESET_PING_PROVIDERS = ['claude', 'codex'];
+
+/**
+ * How far apart two resetsAt values must be before we treat them as different
+ * windows. Both providers jitter their reported reset instant by a fraction of
+ * a second on every poll (Claude reports 21:30:00.865986 then 21:30:00.121346;
+ * Codex alternates 05:24:52 / 05:24:53), so a strict !== comparison would read
+ * as a rollover on nearly every poll. A genuine rollover jumps by hours.
+ */
+const RESET_ADVANCE_TOLERANCE_MS = 5 * 60 * 1000;
+
+/**
+ * Ping once for EVERY window rollover on the tracked providers, whatever the
+ * utilization was. A rollover is detected by the window's reset boundary
+ * advancing past the one we last recorded for that same window.
+ *
+ * Unlike the maxed-only path this keys state by (provider, window_key), so a
+ * provider's 5-hour and weekly windows are tracked independently and both can
+ * ping. A window seen for the first time is recorded silently — with no prior
+ * boundary there is no rollover to report.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {Record<string, {windows: Array<{key:string, label?:string, utilization:number|null, resetsAt:string|null}>}>} providerStates
+ * @param {any} config
+ * @param {(level:string, msg:string) => void} log
+ * @param {{now?: Date, fire?: (message:string, log:(level:string,msg:string)=>void) => void}} [opts]
+ */
+function checkEveryWindowResets(db, providerStates, config, log, opts) {
+  const fire = (opts && opts.fire) || fireNotification;
+  const tracked =
+    config?.notifications?.resetPingProviders || DEFAULT_RESET_PING_PROVIDERS;
+
+  const getArm = db.prepare(
+    'SELECT armed_resets_at FROM reset_arm_window WHERE provider = ? AND window_key = ?'
+  );
+  const setArm = db.prepare(
+    `INSERT OR REPLACE INTO reset_arm_window (provider, window_key, armed_resets_at)
+       VALUES (?, ?, ?)`
+  );
+
+  for (const provider of Object.keys(providerStates || {})) {
+    if (!tracked.includes(provider)) continue;
+    for (const window of (providerStates[provider] || {}).windows || []) {
+      try {
+        if (!window || !window.key || !window.resetsAt) continue;
+        const currentMs = new Date(window.resetsAt).getTime();
+        if (!Number.isFinite(currentMs)) continue;
+
+        const existing = getArm.get(provider, window.key);
+        if (!existing) {
+          setArm.run(provider, window.key, window.resetsAt); // first sighting
+          continue;
+        }
+
+        const armedMs = new Date(existing.armed_resets_at).getTime();
+        if (!Number.isFinite(armedMs)) {
+          setArm.run(provider, window.key, window.resetsAt);
+          continue;
+        }
+
+        // Only a forward jump beyond the jitter tolerance counts as a rollover.
+        if (currentMs - armedMs <= RESET_ADVANCE_TOLERANCE_MS) continue;
+
+        const providerName = PROVIDER_NAMES[provider] || provider;
+        const windowLabel = window.label || friendlyLabel(window.key);
+        fire(`${providerName}'s ${windowLabel} limit has reset — you're good to go.`, log);
+        setArm.run(provider, window.key, window.resetsAt);
+      } catch (err) {
+        try {
+          log(
+            'warn',
+            `notify: every-reset check failed for ${provider}/${window && window.key}: ${(err && err.message) || err}`
+          );
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+}
+
+/**
  * Check each provider's windows for a MAXED -> RESET transition and fire a
  * one-time "limit has reset" notification. Distinct from checkAndNotify's
  * 80/95% threshold alerts. Uses the reset_arm table to remember which window
@@ -145,6 +231,13 @@ export function checkResetNotifications(db, providerStates, config, log, opts) {
   if (config?.notifications?.enabled === false) return;
   const notifyOnReset = config?.notifications?.notifyOnReset !== false;
   if (!notifyOnReset) return;
+
+  // "every" mode pings on every window rollover regardless of utilization, and
+  // tracks each window separately. Default stays "maxed" (the original
+  // behaviour: one window per provider, only after it hit 100%).
+  if (config?.notifications?.resetPingMode === 'every') {
+    return checkEveryWindowResets(db, providerStates, config, log, opts);
+  }
 
   const now = (opts && opts.now) || new Date();
   const fire = (opts && opts.fire) || fireNotification;
