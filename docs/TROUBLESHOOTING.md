@@ -83,11 +83,12 @@ will pick up fresh numbers.
 
 ## I'm not getting the "limit has reset" pop-ups
 
-**First: as of July 30, 2026 all notifications are deliberately turned off** —
-`config/config.json` has `"notifications": { "enabled": false }`, which silences both the
-80%/95% warnings and the reset ping. Nothing is broken; that's the setting. Set `enabled`
-back to `true` (and `notifyOnReset` to `true`) and restart the collector if you want them
-again. Only then does the rest of this section apply.
+**First, confirm the switches.** As of July 30, 2026 the reset ping is the *only*
+notification you should ever see, on purpose: `config/config.json` has
+`"enabled": true`, `"notifyOnReset": true`, and `"notifyOnThreshold": false` (that last
+one deliberately silences the 80%/95% warnings — those going quiet is not a bug). If the
+reset ping itself isn't arriving while those three are set that way, the cause is on the
+macOS side — keep reading.
 
 When a maxed-out limit resets and frees up, this tool is supposed to show a Mac
 notification like "Claude's Weekly limit has reset — you're good to go." If you never see
@@ -113,11 +114,13 @@ If a banner pops up, notifications are working fine and the issue is something e
 below). If nothing appears, that confirms macOS is blocking it — go fix the Notifications
 setting above.
 
-**Also check the on/off switch:** this notification has its own kill-switch, separate
-from the 80%/95% usage warnings. If `config/config.json` has
-`"notifications": { "notifyOnReset": false }`, the pop-up is intentionally turned off. A
-new Claude session can check this file and flip it to `true` for you if you'd like it
-back on.
+**Also check the on/off switches:** each kind of pop-up has its own kill-switch in
+`config/config.json` — `notifyOnReset` for this one, `notifyOnThreshold` for the 80%/95%
+warnings, and `enabled` as the master. If any of them is `false`, that pop-up is
+intentionally turned off. A new Claude session can check the file and flip them for you.
+
+Note that `POST /api/test-notification` is **not wired up** — it answers
+`{"error":"not built yet"}`. Use the `osascript` line above to test delivery instead.
 
 **One more thing to know:** this pop-up only fires when a limit that was actually maxed
 out (100% used) resets — it won't fire for an ordinary reset of a window that still had

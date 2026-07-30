@@ -178,10 +178,12 @@ for the Swift architecture (`MenuBuilder.swift` + new `MenuRowViews.swift`). Com
 
 1. **Phase 5 tail**: re-verify install.sh/uninstall.sh line-by-line (machine-written,
    lightly reviewed; SETUP-GUIDE documents what they do — now with a third LaunchAgent to
-   check too). *(The notify.js live-fire item is dropped — Anthony turned notifications
-   off on July 30, 2026 via `"notifications": { "enabled": false }` in
-   `config/config.json`. The code is still there and still tested; it is simply gated off,
-   so there is nothing to live-fire unless he re-enables it.)*
+   check too). *(Notification scope changed July 30, 2026: Anthony wants ONLY the "limit
+   has reset" ping, so `notifications.notifyOnThreshold` is `false` and the 80%/95%
+   threshold alerts never fire. The live-fire item now applies only to the reset ping —
+   and it can't use `POST /api/test-notification`, which returns `{"error":"not built
+   yet"}` because no `hooks.onTestNotification` is passed to `http-server.js:497`. Either
+   wire that hook up or wait for a real maxed-then-reset window.)*
 2. **Confirm the Claude auto-refresh LaunchAgent actually fires and works** on a real
    schedule over the next several hours/days: check `data/claude-refresh.log` shows
    periodic "still fresh" / "refresh completed" lines, and confirm Claude's official

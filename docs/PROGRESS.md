@@ -1,17 +1,23 @@
-# Project status — updated 2026-07-30: Mac notifications turned OFF
+# Project status — updated 2026-07-30: only the "limit has reset" ping remains
 
-## Twelfth session (2026-07-30): notifications silenced
+## Twelfth session (2026-07-30): 80%/95% alerts off, reset ping kept
 
-Anthony asked to get rid of the notification script. Rather than delete working, tested
-code, both notification paths are now gated behind one master switch:
-`"notifications": { "enabled": false }` in `config/config.json`. `checkAndNotify` (the
-80%/95% threshold alerts) and `checkResetNotifications` (the "limit has reset" ping) each
-return immediately when it is false, so `osascript` is never invoked. `notifyOnReset` was
-also set to `false`. Default when the key is absent is still ON, so `tests/notify.test.js`
-(6/6 passing) is unaffected. Collector restarted via `launchctl kickstart -k` and verified
-healthy (status.json refreshing). USER-MANUAL, TROUBLESHOOTING, and HANDOFF updated; the
-"live-fire notify.js" remaining-work item is dropped. To re-enable: set both keys to
-`true` and restart the collector.
+Anthony first asked to get rid of the notification script, then narrowed it: he wants
+**only** the "limit has reset" ping. No code was deleted — notifications are now gated by
+three config keys under `notifications` in `config/config.json`:
+
+- `enabled` (master, `true`) — `false` silences everything.
+- `notifyOnThreshold` (**`false`**) — gates `checkAndNotify`, the 80%/95% warnings.
+- `notifyOnReset` (`true`) — gates `checkResetNotifications`, the "you're good to go" ping.
+
+Each key defaults to ON when absent, so `tests/notify.test.js` and the rest of the suite
+are unaffected (184/184 passing). Verified by calling both functions with `db = null`:
+`checkAndNotify` returns at the gate, `checkResetNotifications` proceeds to the DB — i.e.
+exactly one path is live. Collector restarted via `launchctl kickstart -k`.
+
+`osascript` delivery was exercised directly (exit 0) since **`POST /api/test-notification`
+returns `{"error":"not built yet"}`** — the route exists in `http-server.js:497` but no
+`hooks.onTestNotification` is ever passed. Worth wiring up if a self-test is wanted.
 
 ## Eleventh session (2026-07-17): "This week by model" on the right-click card (commit `3a267b0`)
 

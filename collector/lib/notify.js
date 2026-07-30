@@ -56,6 +56,9 @@ const PROVIDER_NAMES = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', ant
 export function checkAndNotify(db, alerts, providerStates, config, log) {
   // Master off switch: notifications.enabled=false silences every Mac alert.
   if (config?.notifications?.enabled === false) return;
+  // Per-kind switch: Anthony wants ONLY the "limit has reset" ping, so the
+  // 80%/95% threshold alerts are off via notifications.notifyOnThreshold.
+  if (config?.notifications?.notifyOnThreshold === false) return;
   if (!Array.isArray(alerts) || alerts.length === 0) return;
 
   const getState = db.prepare(
