@@ -17,7 +17,16 @@ final class MenuController: NSObject, NSMenuDelegate {
         "antigravity": "com.google.antigravity",
     ]
 
-    private var statusItems: [String: NSStatusItem] = [:]
+    /// The initial drawn inside each provider's ring in the merged menu-bar item.
+    private let providerLetters: [String: String] = [
+        "claude": "C",
+        "codex": "X",
+        "antigravity": "A",
+    ]
+
+    /// ONE status item holding all three rings. Three separate items cost about
+    /// three times the width, which matters on a notched MacBook.
+    private var statusItem: NSStatusItem?
     private let detailMenu = NSMenu()
     private var timer: Timer?
     private let statusPath: String
@@ -34,14 +43,9 @@ final class MenuController: NSObject, NSMenuDelegate {
         detailMenu.delegate = self
         detailMenu.autoenablesItems = false
 
-        // Create the items in reverse so the first provider (Claude) ends up
-        // left-most in the menu bar. macOS inserts each new status item to the
-        // left of the app's previous ones. (The user can ⌘-drag to reorder.)
-        for name in providerOrder.reversed() {
-            let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-            configureButton(item, name: name)
-            statusItems[name] = item
-        }
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        configureButton(item)
+        statusItem = item
 
         refresh()
 
@@ -51,17 +55,15 @@ final class MenuController: NSObject, NSMenuDelegate {
         timer = t
     }
 
-    private func configureButton(_ item: NSStatusItem, name: String) {
+    private func configureButton(_ item: NSStatusItem) {
         guard let b = item.button else { return }
         b.font = titleFont
-        b.imagePosition = .imageRight
-        b.imageHugsTitle = true
+        b.imagePosition = .imageOnly
         b.target = self
         b.action = #selector(statusClicked(_:))
         // Fire our action on BOTH mouse buttons so we can tell open-app (left)
         // from show-details (right) inside the handler.
         b.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        b.tag = providerOrder.firstIndex(of: name) ?? 0
     }
 
     // MARK: - Loading
@@ -80,23 +82,48 @@ final class MenuController: NSObject, NSMenuDelegate {
     // MARK: - Menu-bar items (name + ring)
 
     private func updateStatusItems(_ status: Status?) {
+        guard let b = statusItem?.button else { return }
         let stale = status == nil || StatusHelpers.isStale(generatedAt: status?.generatedAt)
+
+        var specs: [RingGauge.Spec] = []
+        var tooltipLines: [String] = []
+
         for name in providerOrder {
-            guard let item = statusItems[name], let b = item.button else { continue }
             let display = StatusHelpers.displayName(name)
             let provider = stale ? nil : status?.providers?[name]
             let gauge = providerGauge(name: name, provider: provider)
-
-            var titlePrefix = display + " "
-            if let binding = bindingMaxedWindow(provider: provider),
-               let compact = compactCountdown(binding.resetsAt) {
-                titlePrefix = display + " " + compact + " "
-            }
-            b.title = titlePrefix
-            b.image = RingGauge.image(fraction: gauge.fraction, color: gauge.color, hasData: gauge.hasData)
-            b.imagePosition = .imageRight
-            b.toolTip = tooltip(name: name, display: display, provider: provider, stale: stale)
+            specs.append(RingGauge.Spec(
+                letter: providerLetters[name] ?? "?",
+                fraction: gauge.fraction,
+                color: gauge.color,
+                hasData: gauge.hasData
+            ))
+            tooltipLines.append(shortTooltipLine(name: name, display: display, provider: provider, stale: stale))
         }
+
+        b.title = ""
+        b.image = RingGauge.compositeImage(specs: specs)
+        b.imagePosition = .imageOnly
+        b.toolTip = tooltipLines.joined(separator: "\n")
+            + "\nClick a ring to open it · right-click for details"
+    }
+
+    /// One line per provider for the merged item's tooltip. With the names no
+    /// longer drawn in the bar, this is where the detail moved to — including
+    /// the countdown that used to sit in the title.
+    private func shortTooltipLine(name: String, display: String, provider p: Provider?, stale: Bool) -> String {
+        let letter = providerLetters[name] ?? "?"
+        if stale || p == nil { return "\(letter) \(display) — collector not running" }
+        guard let w = primaryWindow(name: name, provider: p), let u = w.utilization else {
+            return "\(letter) \(display) — no data yet"
+        }
+        let remaining = Int(max(0, min(100, 100 - u)).rounded())
+        var line = "\(letter) \(display) — \(remaining)% left"
+        if let binding = bindingMaxedWindow(provider: p),
+           let compact = compactCountdown(binding.resetsAt) {
+            line += " · maxed, resets in \(compact)"
+        }
+        return line
     }
 
     /// The representative "how much headroom is LEFT" value for a provider's
@@ -201,9 +228,27 @@ final class MenuController: NSObject, NSMenuDelegate {
 
     // MARK: - Clicks
 
+    /// Which provider's ring sits under a click. The three rings now share one
+    /// status item, so the provider comes from the click's x-position inside the
+    /// button rather than from a per-item tag. The image is centred in the
+    /// button, so we subtract that leading inset before dividing by the stride.
+    private func provider(at point: NSPoint, in button: NSStatusBarButton) -> String {
+        let imageWidth = RingGauge.compositeWidth(count: providerOrder.count)
+        let leadingInset = max(0, (button.bounds.width - imageWidth) / 2)
+        let x = point.x - leadingInset
+        guard x >= 0, RingGauge.compositeStride > 0 else { return providerOrder[0] }
+        let index = Int(x / RingGauge.compositeStride)
+        guard providerOrder.indices.contains(index) else {
+            return providerOrder[providerOrder.count - 1]
+        }
+        return providerOrder[index]
+    }
+
     @objc private func statusClicked(_ sender: NSStatusBarButton) {
-        let name = providerOrder.indices.contains(sender.tag) ? providerOrder[sender.tag] : providerOrder[0]
         let event = NSApp.currentEvent
+        let local = event.map { sender.convert($0.locationInWindow, from: nil) }
+            ?? NSPoint(x: sender.bounds.midX, y: sender.bounds.midY)
+        let name = provider(at: local, in: sender)
         let isRight = event?.type == .rightMouseUp
             || (event?.modifierFlags.contains(.control) ?? false)
         if isRight {

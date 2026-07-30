@@ -86,6 +86,90 @@ enum RingGauge {
         image.isTemplate = false   // keep the green/amber/red colour
         return image
     }
+
+    /// One ring's worth of drawing instructions for the composite menu-bar image.
+    struct Spec {
+        let letter: String       // "C", "X", "A" — which provider this ring is
+        let fraction: CGFloat
+        let color: NSColor
+        let hasData: Bool
+    }
+
+    /// Layout constants for the composite image. `MenuController` reuses these to
+    /// map a click's x-position back to the provider whose ring was hit, so the
+    /// two must stay in sync — hence they live here rather than being duplicated.
+    static let compositeDiameter: CGFloat = 15
+    static let compositeGap: CGFloat = 3
+
+    /// Horizontal advance from one ring's left edge to the next.
+    static var compositeStride: CGFloat { compositeDiameter + compositeGap }
+
+    static func compositeWidth(count: Int) -> CGFloat {
+        guard count > 0 else { return 0 }
+        return CGFloat(count) * compositeDiameter + CGFloat(count - 1) * compositeGap
+    }
+
+    /// Draws all providers as a single image: one lettered ring each, evenly
+    /// spaced, in a fixed left-to-right order. Replaces the old one-status-item-
+    /// per-provider layout, which cost roughly three times the menu-bar width —
+    /// expensive on a notched MacBook where the usable strip is only 772 pt.
+    static func compositeImage(specs: [Spec]) -> NSImage {
+        let d = compositeDiameter
+        let size = NSSize(width: compositeWidth(count: specs.count), height: d)
+        guard size.width > 0 else { return NSImage(size: NSSize(width: 1, height: 1)) }
+
+        let image = NSImage(size: size, flipped: false) { _ in
+            for (i, spec) in specs.enumerated() {
+                let originX = CGFloat(i) * compositeStride
+                let rect = NSRect(x: originX, y: 0, width: d, height: d)
+                drawRing(in: rect, spec: spec)
+            }
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }
+
+    /// A single lettered ring: grey track, coloured progress arc, and the
+    /// provider's initial in the middle so the rings stay distinguishable
+    /// without relying on colour or remembered position.
+    private static func drawRing(in rect: NSRect, spec: Spec) {
+        let lineWidth: CGFloat = 2.0
+        let inset = lineWidth / 2 + 0.5
+        let center = NSPoint(x: rect.midX, y: rect.midY)
+        let radius = (rect.width - inset * 2) / 2
+
+        let track = NSBezierPath()
+        track.appendArc(withCenter: center, radius: radius, startAngle: 0, endAngle: 360)
+        track.lineWidth = lineWidth
+        NSColor(white: 0.5, alpha: 0.4).setStroke()
+        track.stroke()
+
+        let f = max(0, min(1, spec.fraction))
+        if spec.hasData && f > 0 {
+            let start: CGFloat = 90
+            let arc = NSBezierPath()
+            arc.appendArc(withCenter: center, radius: radius,
+                          startAngle: start, endAngle: start - 360 * f, clockwise: true)
+            arc.lineWidth = lineWidth
+            arc.lineCapStyle = .round
+            spec.color.setStroke()
+            arc.stroke()
+        }
+
+        // Provider initial, centred in the ring's hole.
+        let letterColor = spec.hasData ? spec.color : NSColor.systemGray
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 8, weight: .semibold),
+            .foregroundColor: letterColor,
+        ]
+        let text = spec.letter as NSString
+        let textSize = text.size(withAttributes: attrs)
+        text.draw(
+            at: NSPoint(x: center.x - textSize.width / 2, y: center.y - textSize.height / 2),
+            withAttributes: attrs
+        )
+    }
 }
 
 // MARK: - Small reusable pieces
