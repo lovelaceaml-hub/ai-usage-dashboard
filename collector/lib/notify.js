@@ -11,6 +11,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
+import { enqueueNotification } from './notify-queue.js';
 
 /**
  * Format a reset time as a short human-readable string.
@@ -95,7 +96,7 @@ export function checkAndNotify(db, alerts, providerStates, config, log) {
       const resetStr = formatReset(currentResetsAt);
       const message = `${providerName} ${windowLabel} usage is at ${utilPct}% — ${resetStr}`;
 
-      fireNotification(message, log);
+      fireNotification(message, log, config);
 
       // Record that we fired.
       setState.run(key, new Date().toISOString(), currentResetsAt);
@@ -196,7 +197,7 @@ function checkEveryWindowResets(db, providerStates, config, log, opts) {
 
         const providerName = PROVIDER_NAMES[provider] || provider;
         const windowLabel = window.label || friendlyLabel(window.key);
-        fire(`${providerName}'s ${windowLabel} limit has reset — you're good to go.`, log);
+        fire(`${providerName}'s ${windowLabel} limit has reset — you're good to go.`, log, config);
         setArm.run(provider, window.key, window.resetsAt);
       } catch (err) {
         try {
@@ -285,7 +286,7 @@ export function checkResetNotifications(db, providerStates, config, log, opts) {
           const providerName = PROVIDER_NAMES[provider] || provider;
           const windowLabel = (currentSameKey && currentSameKey.label) || friendlyLabel(armedKey);
           const message = `${providerName}'s ${windowLabel} limit has reset — you're good to go.`;
-          fire(message, log);
+          fire(message, log, config);
           deleteArm.run(provider);
         }
       }
@@ -314,11 +315,36 @@ export function checkResetNotifications(db, providerStates, config, log, opts) {
 }
 
 /**
- * Fire a macOS notification via osascript.
+ * Deliver a notification.
+ *
+ * Default delivery is `"app"`: the message is queued for the "AI Usage"
+ * menu-bar app, which posts it from its own bundle so macOS shows it as
+ * "AI Usage". Set `notifications.delivery` to `"osascript"` to go back to
+ * `display notification`, which macOS attributes to **Script Editor** instead
+ * — same banner, wrong name, and controlled by Script Editor's switch in
+ * System Settings.
+ *
+ * @param {string} message
+ * @param {(level:string, msg:string) => void} log
+ * @param {any} [config]
+ */
+function fireNotification(message, log, config) {
+  const delivery = config?.notifications?.delivery || 'app';
+  if (delivery === 'app') {
+    if (enqueueNotification(message, log, config)) return;
+    // Queueing failed (unwritable data dir): fall through to osascript rather
+    // than drop the ping entirely.
+    log('warn', 'notify: falling back to osascript delivery');
+  }
+  fireViaOsascript(message, log);
+}
+
+/**
+ * Fire a macOS notification via osascript. Attributed to Script Editor.
  * @param {string} message
  * @param {(level:string, msg:string) => void} log
  */
-function fireNotification(message, log) {
+function fireViaOsascript(message, log) {
   try {
     execFileSync('osascript', [
       '-e',

@@ -111,33 +111,47 @@ When a maxed-out limit resets and frees up, this tool is supposed to show a Mac
 notification like "Claude's Weekly limit has reset — you're good to go." If you never see
 these, here's what to check.
 
-**Most likely cause: macOS is blocking the notification.** These pop-ups are delivered
-through a small helper tool called `osascript`, and macOS attributes the notification to
-whichever program is actually sending it — sometimes that shows up as "Script Editor"
-rather than "AI Usage" in your notification settings, which can mean it's silently
-switched off there.
+**Where the pop-up comes from (changed July 30, 2026).** It is posted by the **AI Usage**
+menu-bar app itself, so that's the name and icon on the banner, and that's the entry to
+look for in **System Settings › Notifications**. It used to be sent with `osascript`,
+which made macOS label the banner **Script Editor** — if you remember seeing that name,
+this is why. Nothing routes through Script Editor any more.
 
-**Fix:** open **System Settings → Notifications**, look for **Script Editor** (or
-"osascript") in the list of apps, and make sure notifications are allowed for it.
+**Fix #1 — check the app is allowed:** System Settings › Notifications › **AI Usage** →
+Allow Notifications on, style Banners or Alerts.
 
-**Quick test:** to check whether pop-ups work at all on this Mac, open **Terminal** and
-run this one line:
+**Fix #2 — if "AI Usage" isn't in that list at all**, macOS doesn't know the app exists.
+`install.sh` copies the bundle with `ditto` and the LaunchAgent starts the executable
+inside it directly, so nothing ever tells LaunchServices about it — and an unregistered
+bundle is *refused* notification permission outright (the app log shows "Notifications
+are not allowed for this application"). Register it and restart the app:
 
+```bash
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "/Applications/AI Usage.app" && launchctl kickstart -k gui/$(id -u)/com.anthony.ai-usage-app
 ```
-osascript -e 'display notification "test" with title "AI Usage"'
+
+`install.sh` now does this automatically, so this is only needed on an installation made
+before July 30, 2026.
+
+**Quick test — send yourself a real ping** through the actual delivery path:
+
+```bash
+node ~/Projects/ai-usage-dashboard/scripts/send-test-notification.js
 ```
 
-If a banner pops up, notifications are working fine and the issue is something else (see
-below). If nothing appears, that confirms macOS is blocking it — go fix the Notifications
-setting above.
+A banner titled **AI Usage** should appear within 30 seconds (the app checks the queue on
+its normal refresh). If it doesn't, look at `data/launchd-app.log` — the app writes any
+notification error there.
 
 **Also check the on/off switches:** each kind of pop-up has its own kill-switch in
 `config/config.json` — `notifyOnReset` for this one, `notifyOnThreshold` for the 80%/95%
 warnings, and `enabled` as the master. If any of them is `false`, that pop-up is
-intentionally turned off. A new Claude session can check the file and flip them for you.
+intentionally turned off. `delivery` chooses the mechanism: `"app"` (the default, shows
+as AI Usage) or `"osascript"` (shows as Script Editor). A new Claude session can check the
+file and flip any of them for you.
 
 Note that `POST /api/test-notification` is **not wired up** — it answers
-`{"error":"not built yet"}`. Use the `osascript` line above to test delivery instead.
+`{"error":"not built yet"}`. Use the command above to test delivery instead.
 
 **One more thing to know:** this pop-up only fires when a limit that was actually maxed
 out (100% used) resets — it won't fire for an ordinary reset of a window that still had

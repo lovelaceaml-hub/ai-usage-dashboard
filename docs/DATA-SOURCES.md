@@ -262,9 +262,10 @@ usable again.
   no-longer-maxed, the arm is cleared and exactly one notification fires for that
   reset — the table is what makes the notification "fire once per reset" rather than
   repeating every poll cycle.
-- **Delivery**: a native macOS notification via `osascript` (same delivery mechanism as
-  the existing threshold alerts), with the text "‹Provider›'s ‹Window› limit has
-  reset — you're good to go."
+- **Delivery**: a native macOS notification with the text "‹Provider›'s ‹Window› limit has
+  reset — you're good to go." *(Changed 2026-07-30: delivery is now the "AI Usage" app via
+  `notify-queue.json`, not `osascript` — macOS attributes osascript banners to Script
+  Editor. `notifications.delivery` selects between them; see PROGRESS.md.)*
 - **Kill-switch**: `notifications.notifyOnReset` in `config/config.json` (default
   `true`). Set to `false` to disable this notification entirely without touching code;
   the 80%/95% threshold alerts are unaffected either way, since they're a separate code

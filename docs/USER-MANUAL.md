@@ -227,6 +227,17 @@ pinging on its own with no code change.
 Claude's 5-hour window only starts counting when you begin a session, so on days you
 don't use Claude you won't get 5-hour pings at all.
 
+**The banner says "AI Usage" now.** It's posted by the menu-bar app itself, so that's the
+name and icon you'll see, and that's the entry under **System Settings › Notifications**
+where you can change its style or turn it off. It used to come through `osascript`, which
+made macOS label it **Script Editor** — that's gone.
+
+To send yourself a test banner at any time:
+
+```bash
+node ~/Projects/ai-usage-dashboard/scripts/send-test-notification.js
+```
+
 The switches under `"notifications"` in `config/config.json` — a new Claude session can
 flip any of them for you:
 
@@ -237,6 +248,8 @@ flip any of them for you:
   pinged when a limit you'd actually run out of frees up.
 - `"resetPingProviders": ["claude", "codex"]` — which services ping. Antigravity is left
   out on purpose; its limits aren't 5-hour or weekly.
+- `"delivery": "app"` — banners come from the AI Usage app. `"osascript"` is the old way
+  and shows up as Script Editor; there's no reason to go back to it.
 
 The rest of this section describes how the warnings behave if you ever switch them on.
 

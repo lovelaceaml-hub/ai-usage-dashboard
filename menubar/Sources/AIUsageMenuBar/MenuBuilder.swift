@@ -31,6 +31,7 @@ final class MenuController: NSObject, NSMenuDelegate {
     private var timer: Timer?
     private let statusPath: String
     private var lastStatus: Status?
+    private let notifications: NotificationBridge
 
     private let titleFont = NSFont.systemFont(ofSize: 13, weight: .regular)
     private let fallbackDashboardURL = "http://127.0.0.1:8990"
@@ -38,7 +39,12 @@ final class MenuController: NSObject, NSMenuDelegate {
     override init() {
         statusPath = ProcessInfo.processInfo.environment["AI_USAGE_STATUS_PATH"]
             ?? "/Users/anthony/Projects/ai-usage-dashboard/data/status.json"
+        // The collector queues notifications beside status.json.
+        notifications = NotificationBridge(
+            queuePath: (statusPath as NSString).deletingLastPathComponent + "/notify-queue.json"
+        )
         super.init()
+        notifications.requestAuthorization()
 
         detailMenu.delegate = self
         detailMenu.autoenablesItems = false
@@ -77,6 +83,7 @@ final class MenuController: NSObject, NSMenuDelegate {
         let status = loadStatus()
         lastStatus = status
         updateStatusItems(status)
+        notifications.drainQueue()
     }
 
     // MARK: - Menu-bar items (name + ring)

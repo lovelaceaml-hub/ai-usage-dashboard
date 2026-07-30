@@ -56,6 +56,20 @@ else
 fi
 APP_BINARY="$APP_DEST/Contents/MacOS/AIUsageMenuBar"
 
+# Register the bundle with LaunchServices. REQUIRED, not cosmetic: `ditto`
+# copies the bundle without telling LaunchServices it exists, and the
+# LaunchAgent below starts the executable inside it directly rather than going
+# through `open`. An unregistered bundle cannot get notification permission —
+# requestAuthorization fails outright with "Notifications are not allowed for
+# this application", and every reset ping is silently dropped. Registering here
+# is what makes "AI Usage" appear in System Settings › Notifications.
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+if [ -x "$LSREGISTER" ]; then
+  "$LSREGISTER" -f "$APP_DEST" && log "Registered $APP_DEST with LaunchServices"
+else
+  log "WARNING: lsregister not found — notifications may not be permitted"
+fi
+
 # --- 4. Render LaunchAgent plists -------------------------------------------
 mkdir -p "$AGENTS_DIR" "$PROJECT/data"
 render() { # template dest

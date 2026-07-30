@@ -51,6 +51,43 @@ minute boundaries; Jul 29's "10" is really 5 windows (01:00, 06:00, 11:30, 17:20
 - Claude weekly: 1/week, Tuesdays ~11:00 PM Pacific.
 - Codex weekly: 1/week, Tuesdays ~10:25 PM Pacific.
 
+### Then: notifications now come from the app, not osascript
+
+Anthony got no banner from the osascript test, and said he used to see these attributed to
+**Script Editor** but wants them to read **AI Usage**. Both are the same root cause:
+`osascript -e 'display notification'` is delivered by the Script Editor process, so that
+is the name, the icon, and the only System Settings switch that governs it.
+
+Notifications are now posted by the menu-bar app (`com.anthony.ai-usage-menubar`, display
+name "AI Usage"):
+
+- `collector/lib/notify-queue.js` appends to `data/notify-queue.json` (temp file + rename,
+  capped at 25 entries, ids never reused).
+- `menubar/.../NotificationBridge.swift` requests authorization at launch and drains the
+  queue on the app's existing 30-second refresh, posting via `UNUserNotificationCenter`.
+  It remembers the highest id posted in `UserDefaults`, and skips entries older than an
+  hour so a spell with the app closed can't dump a pile of stale banners.
+- `notifications.delivery` picks the mechanism; `"app"` is the default, `"osascript"`
+  keeps the old behaviour.
+
+**The blocker, and the thing to not lose:** the first attempt failed with
+`Notifications are not allowed for this application`. The cause is that `install.sh`
+copies the bundle with `ditto` and the LaunchAgent runs the executable *inside* the
+bundle directly — so LaunchServices was never told the app exists, and an unregistered
+bundle is refused notification permission outright. `lsregister -f "/Applications/AI
+Usage.app"` fixed it immediately, and `install.sh` now does this as a required step. If
+notifications ever go silent after a reinstall, check this first.
+
+Verified end to end, not just unit-tested: rewound `reset_arm_window` for Claude's 5-hour
+window a day into the past, and the running collector detected the rollover, queued the
+ping, and the launchd-managed app posted it with no error in `data/launchd-app.log`.
+`scripts/send-test-notification.js` sends one down the same path on demand.
+`tests/notify-queue.test.js` adds 5 tests (191 → 196).
+
+Note `~/Library/Preferences/com.apple.ncprefs.plist` is unreadable without Full Disk
+Access — `plutil` on it returns nothing at all, so "the bundle id isn't in ncprefs" is not
+evidence of anything. Use the app's own error log instead.
+
 **Codex has no 5-hour window on Anthony's plan.** `rate_limits.primary` carries
 `window_minutes: 10080` (7 days) and `secondary` is null in every recent rollout file;
 `limit_snapshots` has only ever recorded `codex/primary` across 2,545 readings. The

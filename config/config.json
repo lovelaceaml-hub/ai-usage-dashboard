@@ -15,7 +15,8 @@
     "notifyOnThreshold": false,
     "notifyOnReset": true,
     "resetPingMode": "every",
-    "resetPingProviders": ["claude", "codex"]
+    "resetPingProviders": ["claude", "codex"],
+    "delivery": "app"
   },
   "providers": {
     "claude": { "enabled": true, "staleAfterMin": 60, "frozenAfterHours": 6, "autoRefresh": { "enabled": true, "intervalHours": 4, "cooldownMin": 60 } },

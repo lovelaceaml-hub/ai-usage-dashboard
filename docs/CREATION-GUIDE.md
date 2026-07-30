@@ -85,9 +85,11 @@ unaffected.
     changing it safely — is written down in **`docs/STATUS-CONTRACT.md`** (added
     2026-07-17), backed by `tests/status-contract.test.js` so a breaking rename fails
     `npm test` instead of quietly breaking the Swift app.
-  - `notify.js` — fires native Mac notifications (via `osascript`) when a window crosses
-    a configured threshold (default 80% and 95%), remembering per-window/per-threshold
-    state so the same notification doesn't repeat until the window actually resets.
+  - `notify.js` — fires native Mac notifications when a window crosses a configured
+    threshold (default 80% and 95%), remembering per-window/per-threshold state so the
+    same notification doesn't repeat until the window actually resets. *(2026-07-30: those
+    threshold alerts are switched off at Anthony's request, and delivery moved from
+    `osascript` to the menu-bar app via `notify-queue.js`.)*
   - `http-server.js` — a small dependency-free web server (using Node's built-in `http`
     module) that answers the dashboard's API calls and serves the dashboard's and design
     system's static files. It binds only to `127.0.0.1` — it is not reachable from any
@@ -220,8 +222,12 @@ left,' not 'how much have I burned'":
   table, `reset_arm` (added to `collector/lib/schema.sql`): a row is written ("armed") the
   moment a provider's binding window becomes maxed, and when that same window is later
   seen no-longer-maxed (i.e. it actually reset), the arm is cleared and a one-time macOS
-  notification fires via `osascript` — "‹Provider›'s ‹Window› limit has reset — you're
-  good to go." Keying off the *binding* window (not just any window resetting) means a
+  notification fires — "‹Provider›'s ‹Window› limit has reset — you're good to go."
+  *(Superseded 2026-07-30: Anthony wants a ping on EVERY rollover of Claude's 5-hour and
+  weekly and Codex's weekly, not only maxed ones. That path is `checkEveryWindowResets`
+  with the per-window `reset_arm_window` table, selected by
+  `notifications.resetPingMode: "every"`. The maxed-only behaviour described here is
+  still available as `"maxed"`.)* Keying off the *binding* window (not just any window resetting) means a
   5-hour reset while the Weekly limit is still maxed correctly does NOT fire a pop-up,
   since the provider still isn't usable. The whole feature is gated by a new config key,
   `notifications.notifyOnReset` (`config/config.json`) — set to `false` to disable without

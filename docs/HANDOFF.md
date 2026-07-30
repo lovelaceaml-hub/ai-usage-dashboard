@@ -183,11 +183,13 @@ for the Swift architecture (`MenuBuilder.swift` + new `MenuRowViews.swift`). Com
    `notifyOnThreshold: false`, `resetPingMode: "every"`,
    `resetPingProviders: ["claude","codex"]`. New per-window state table
    `reset_arm_window` — see PROGRESS.md for why the old `reset_arm` couldn't do this and
-   why reset instants must be compared with a tolerance. **Still unconfirmed: that a real
-   ping reaches Anthony's screen.** `POST /api/test-notification` returns `{"error":"not
-   built yet"}` — the route is at `http-server.js:497` but no `hooks.onTestNotification`
-   is passed to it. Wiring that hook up is the cheapest way to close this out; otherwise
-   the next Claude 5-hour rollover is the live test.)*
+   why reset instants must be compared with a tolerance. Delivery moved off `osascript`
+   (which macOS attributes to Script Editor) onto the menu-bar app via
+   `notify-queue.json` + `NotificationBridge.swift`; this REQUIRES the bundle be
+   registered with `lsregister`, now a step in `install.sh`. Verified end to end against
+   the running collector. `POST /api/test-notification` is still unwired
+   (`http-server.js:497`, no `hooks.onTestNotification`) — use
+   `scripts/send-test-notification.js` instead, or wire the hook to call it.)*
 2. **Confirm the Claude auto-refresh LaunchAgent actually fires and works** on a real
    schedule over the next several hours/days: check `data/claude-refresh.log` shows
    periodic "still fresh" / "refresh completed" lines, and confirm Claude's official
