@@ -54,6 +54,8 @@ const PROVIDER_NAMES = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', ant
  * @param {(level:string, msg:string) => void} log
  */
 export function checkAndNotify(db, alerts, providerStates, config, log) {
+  // Master off switch: notifications.enabled=false silences every Mac alert.
+  if (config?.notifications?.enabled === false) return;
   if (!Array.isArray(alerts) || alerts.length === 0) return;
 
   const getState = db.prepare(
@@ -136,6 +138,8 @@ function friendlyLabel(key) {
  * @param {{now?: Date, fire?: (message:string, log:(level:string,msg:string)=>void) => void}} [opts]
  */
 export function checkResetNotifications(db, providerStates, config, log, opts) {
+  // Master off switch: notifications.enabled=false silences every Mac alert.
+  if (config?.notifications?.enabled === false) return;
   const notifyOnReset = config?.notifications?.notifyOnReset !== false;
   if (!notifyOnReset) return;
 

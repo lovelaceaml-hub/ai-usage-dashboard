@@ -176,10 +176,12 @@ for the Swift architecture (`MenuBuilder.swift` + new `MenuRowViews.swift`). Com
 
 ## Remaining work (in order)
 
-1. **Phase 5 tail**: live-fire notify.js (`POST /api/test-notification`) and confirm a
-   real threshold notification renders; re-verify install.sh/uninstall.sh line-by-line
-   (machine-written, lightly reviewed; SETUP-GUIDE documents what they do — now with a
-   third LaunchAgent to check too).
+1. **Phase 5 tail**: re-verify install.sh/uninstall.sh line-by-line (machine-written,
+   lightly reviewed; SETUP-GUIDE documents what they do — now with a third LaunchAgent to
+   check too). *(The notify.js live-fire item is dropped — Anthony turned notifications
+   off on July 30, 2026 via `"notifications": { "enabled": false }` in
+   `config/config.json`. The code is still there and still tested; it is simply gated off,
+   so there is nothing to live-fire unless he re-enables it.)*
 2. **Confirm the Claude auto-refresh LaunchAgent actually fires and works** on a real
    schedule over the next several hours/days: check `data/claude-refresh.log` shows
    periodic "still fresh" / "refresh completed" lines, and confirm Claude's official

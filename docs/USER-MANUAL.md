@@ -207,6 +207,13 @@ Troubleshooting).
 
 ## Notifications
 
+**Turned OFF as of July 30, 2026.** No Mac pop-ups of any kind will appear — not the
+80%/95% warnings, not the "limit has reset" ping. The dashboard and menu bar still show
+everything; they just do it quietly. To switch them back on, change `"enabled": false` to
+`"enabled": true` under `"notifications"` in `config/config.json` (and set
+`"notifyOnReset": true` if you also want the reset ping), then restart the collector. The
+rest of this section describes how they behave when they are on.
+
 The tool can send you a normal Mac notification (the little banner that pops up in the
 corner of your screen) when a limit crosses 80% (a heads-up) or 95% (urgent — you're
 nearly out of room). Each notification only fires once per limit window, so you won't be

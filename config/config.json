@@ -10,7 +10,9 @@
   },
   "alertThresholds": [80, 95],
   "notifications": {
-    "notifyOnReset": true
+    "comment": "enabled=false silences every Mac notification (threshold alerts AND limit-reset pings). Set it back to true to turn them on again.",
+    "enabled": false,
+    "notifyOnReset": false
   },
   "providers": {
     "claude": { "enabled": true, "staleAfterMin": 60, "frozenAfterHours": 6, "autoRefresh": { "enabled": true, "intervalHours": 4, "cooldownMin": 60 } },

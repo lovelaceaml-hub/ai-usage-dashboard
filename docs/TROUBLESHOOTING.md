@@ -83,6 +83,12 @@ will pick up fresh numbers.
 
 ## I'm not getting the "limit has reset" pop-ups
 
+**First: as of July 30, 2026 all notifications are deliberately turned off** —
+`config/config.json` has `"notifications": { "enabled": false }`, which silences both the
+80%/95% warnings and the reset ping. Nothing is broken; that's the setting. Set `enabled`
+back to `true` (and `notifyOnReset` to `true`) and restart the collector if you want them
+again. Only then does the rest of this section apply.
+
 When a maxed-out limit resets and frees up, this tool is supposed to show a Mac
 notification like "Claude's Weekly limit has reset — you're good to go." If you never see
 these, here's what to check.

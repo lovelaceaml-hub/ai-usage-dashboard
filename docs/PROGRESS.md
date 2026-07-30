@@ -1,4 +1,17 @@
-# Project status — updated 2026-07-17 (eleventh session): right-click card gains per-model weekly usage
+# Project status — updated 2026-07-30: Mac notifications turned OFF
+
+## Twelfth session (2026-07-30): notifications silenced
+
+Anthony asked to get rid of the notification script. Rather than delete working, tested
+code, both notification paths are now gated behind one master switch:
+`"notifications": { "enabled": false }` in `config/config.json`. `checkAndNotify` (the
+80%/95% threshold alerts) and `checkResetNotifications` (the "limit has reset" ping) each
+return immediately when it is false, so `osascript` is never invoked. `notifyOnReset` was
+also set to `false`. Default when the key is absent is still ON, so `tests/notify.test.js`
+(6/6 passing) is unaffected. Collector restarted via `launchctl kickstart -k` and verified
+healthy (status.json refreshing). USER-MANUAL, TROUBLESHOOTING, and HANDOFF updated; the
+"live-fire notify.js" remaining-work item is dropped. To re-enable: set both keys to
+`true` and restart the collector.
 
 ## Eleventh session (2026-07-17): "This week by model" on the right-click card (commit `3a267b0`)
 
