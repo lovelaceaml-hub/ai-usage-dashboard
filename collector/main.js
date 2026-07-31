@@ -233,6 +233,32 @@ function computeStaleness(name) {
 let lastClaudeRefreshKickstartAt = null;
 
 /**
+ * Ask launchd to renew Claude's OAuth token. Cooldown-guarded inside
+ * maybeKickstartRefresh so a truly revoked login can't loop, and wrapped so a
+ * kickstart failure can never break collection.
+ *
+ * Called from BOTH auth paths: a thrown auth error, and the quieter case where
+ * the OAuth call failed but a statusline snapshot answered in its place. The
+ * second path used to skip this entirely, so an expired token was never
+ * self-healed as long as a snapshot file existed — which is always.
+ */
+function kickstartClaudeRefresh() {
+  try {
+    const now = Date.now();
+    const attempted = maybeKickstartRefresh({
+      config,
+      lastKickstartAt: lastClaudeRefreshKickstartAt,
+      now,
+      uid: typeof process.getuid === 'function' ? process.getuid() : 0,
+      log,
+    });
+    if (attempted) lastClaudeRefreshKickstartAt = now;
+  } catch (kickErr) {
+    log('warn', `claude auto-refresh kickstart error: ${(kickErr && /** @type {any} */ (kickErr).message) || kickErr}`);
+  }
+}
+
+/**
  * @param {string} name
  * @param {unknown} err
  * @param {string} source  "limits" | "events" — for log context only
@@ -244,24 +270,7 @@ function handleProviderError(name, err, source) {
       state.stale = true;
       state.error = err.message;
       // ok is left as-is: existing data just goes stale, we never refresh tokens ourselves.
-      // Self-heal: if this is Claude's limits path and auto-refresh is enabled, ask launchd
-      // to run the official CLI (which owns token refresh). Cooldown-guarded so a truly
-      // revoked login can't loop; wrapped so a kickstart failure never breaks collection.
-      if (name === 'claude' && source === 'limits') {
-        try {
-          const now = Date.now();
-          const attempted = maybeKickstartRefresh({
-            config,
-            lastKickstartAt: lastClaudeRefreshKickstartAt,
-            now,
-            uid: typeof process.getuid === 'function' ? process.getuid() : 0,
-            log,
-          });
-          if (attempted) lastClaudeRefreshKickstartAt = now;
-        } catch (kickErr) {
-          log('warn', `claude auto-refresh kickstart error: ${(kickErr && /** @type {any} */ (kickErr).message) || kickErr}`);
-        }
-      }
+      if (name === 'claude' && source === 'limits') kickstartClaudeRefresh();
     } else if (err.kind === 'rate_limited') {
       const base = (err.retryAfterSec || 300) * 1000;
       state.backoffMs = state.backoffMs ? Math.min(state.backoffMs * 2, 30 * 60 * 1000) : base;
@@ -336,6 +345,10 @@ async function collectProviderLimits(name) {
   try {
     const mod = PROVIDERS[name];
     const result = await mod.collectLimits(ctx);
+    // The provider answered, but only by falling back to a local snapshot because
+    // its token is unusable. That data is already going stale — heal the token now
+    // instead of waiting for the next scheduled refresh.
+    if (name === 'claude' && result.authRecoveryNeeded) kickstartClaudeRefresh();
     state.windows = result.windows || [];
     state.meta = result.meta || {};
     state.source = result.source ?? null;

@@ -97,7 +97,19 @@ export async function collectLimits(ctx) {
   } catch (err) {
     if (err instanceof ProviderError && err.kind === "auth") {
       const fallback = await tryStatuslineFallback(ctx, err);
-      if (fallback) return fallback;
+      if (fallback) {
+        // A successful fallback used to return silently, which hid two things:
+        // nothing appeared in the log while the numbers quietly froze, and the
+        // caller's token-refresh self-heal never fired because it only runs on a
+        // thrown auth error. Both are why the 2026-07-30 freeze ran for hours.
+        ctx.log?.(
+          "warn",
+          `claude: OAuth token unusable (${err.message}); serving statusline snapshot from ${
+            fallback.meta?.capturedAt || "unknown time"
+          }`
+        );
+        return { ...fallback, authRecoveryNeeded: true };
+      }
     }
     throw err;
   }

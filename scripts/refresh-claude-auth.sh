@@ -29,8 +29,11 @@ DATA_DIR="$PROJECT/data"
 LOG_FILE="$DATA_DIR/claude-refresh.log"
 KEYCHAIN_SERVICE="Claude Code-credentials"
 FRESH_THRESHOLD_MS=$((5 * 60 * 60 * 1000))   # > 5h remaining => skip
+LAST_RESORT_MS=$((30 * 60 * 1000))            # < 30m remaining => refresh even if a CLI is up
 REFRESH_TIMEOUT_SECS=120
 MAX_LOG_BYTES=$((100 * 1024))                 # rotate the log past ~100KB
+LOCK_DIR="$DATA_DIR/.claude-refresh.lock"
+LOCK_STALE_SECS=600
 
 mkdir -p "$DATA_DIR"
 
@@ -46,6 +49,35 @@ fi
 log() {
   printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >> "$LOG_FILE"
 }
+
+STATE_FILE="$DATA_DIR/claude-auth-state.json"
+
+# Publish the login state the dashboard reads. "ok" clears any stale failure —
+# without this a single failed refresh left authenticated:false on disk forever
+# and the dashboard kept claiming the session was expired long after it was fine.
+write_state_ok() {
+  printf '{"authenticated":true,"checkedAt":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATE_FILE" 2>/dev/null || true
+}
+write_state_failed() {
+  printf '{"authenticated":false,"reason":"%s","updatedAt":"%s"}\n' "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATE_FILE" 2>/dev/null || true
+}
+
+# --- Single-writer lock -----------------------------------------------------
+# The scheduled run and the collector's on-demand kickstart can fire together.
+# Two refreshes at once is the exact race that burns a single-use refresh token,
+# so only one copy of this script may ever be past this point.
+if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+  LOCK_AGE=$(( $(date +%s) - $(stat -f %m "$LOCK_DIR" 2>/dev/null || date +%s) ))
+  if [ "$LOCK_AGE" -gt "$LOCK_STALE_SECS" ]; then
+    log "[warn] clearing stale refresh lock (${LOCK_AGE}s old)"
+    rm -rf "$LOCK_DIR" 2>/dev/null || true
+    mkdir "$LOCK_DIR" 2>/dev/null || { log "[warn] could not take refresh lock; skipping"; exit 0; }
+  else
+    log "[info] another refresh run holds the lock; skipping"
+    exit 0
+  fi
+fi
+trap 'rm -rf "$LOCK_DIR" 2>/dev/null || true' EXIT
 
 # --- Resolve node (launchd has no PATH/nvm), same style as run-collector.sh -
 NODE_BIN=""
@@ -84,12 +116,15 @@ else
   log "[warn] no node found to parse Keychain expiresAt; proceeding to refresh attempt"
 fi
 
+REMAINING_MS=""
 if [ -n "$EXPIRES_AT" ]; then
   NOW_MS=$(( $(date +%s) * 1000 ))
   REMAINING_MS=$(( EXPIRES_AT - NOW_MS ))
   if [ "$REMAINING_MS" -gt "$FRESH_THRESHOLD_MS" ]; then
     REMAINING_MIN=$(( REMAINING_MS / 60000 ))
     log "[info] token still fresh (~${REMAINING_MIN} min left), skipping"
+    # A valid token IS proof we are logged in — clear any leftover failure state.
+    write_state_ok
     exit 0
   fi
 fi
@@ -133,13 +168,41 @@ fi
 # --- Concurrency guard ------------------------------------------------------
 # Claude's OAuth refresh token is SINGLE-USE: every renewal invalidates the old
 # refresh token and issues a new one. If this script renews at the same moment
-# another `claude` process does (an interactive session, The Room, any headless
-# run), one of the two burns a dead refresh token and Anthropic kills the whole
-# session — that is the recurring "run /login" logout. Any live claude process
-# will renew the token itself when needed, so when one exists we simply skip.
-if pgrep -x claude >/dev/null 2>&1; then
-  log "[info] another claude process is running — it owns the refresh; skipping"
-  exit 0
+# another `claude` process does, one of the two burns a dead refresh token and
+# Anthropic kills the whole session — that is the recurring "run /login" logout.
+#
+# The old guard was `pgrep -x claude`, which ALSO matched the ~20 processes the
+# Claude desktop app runs from its bundled copy at
+#   ~/Library/Application Support/Claude/claude-code/<ver>/claude.app/.../claude
+# Those do not maintain this Keychain entry (on 2026-07-30 the token sat expired
+# for over an hour while 19 of them were live), so with the app open — which is
+# all day — this script skipped EVERY cycle and the token was never renewed.
+# Count only standalone CLI processes, which are the ones that really do own it.
+count_standalone_claude() {
+  local pid pcomm n=0
+  for pid in $(pgrep -x claude 2>/dev/null); do
+    pcomm="$(ps -p "$pid" -o comm= 2>/dev/null || true)"
+    case "$pcomm" in
+      *"/Application Support/Claude/claude-code/"*) continue ;;  # desktop app's bundled CLI
+      "") continue ;;
+    esac
+    n=$((n + 1))
+  done
+  printf '%s' "$n"
+}
+
+STANDALONE_CLAUDE="$(count_standalone_claude)"
+if [ "$STANDALONE_CLAUDE" -gt 0 ]; then
+  # Deferring is right while the token still has room: a real CLI session will
+  # renew it long before it dies. But if it is nearly dead and that session
+  # STILL has not renewed it (an idle terminal left open), nobody is coming —
+  # refresh anyway rather than let the dashboard go dark again.
+  if [ -n "$REMAINING_MS" ] && [ "$REMAINING_MS" -lt "$LAST_RESORT_MS" ]; then
+    log "[warn] $STANDALONE_CLAUDE standalone claude CLI process(es) up but token has only $(( REMAINING_MS / 60000 )) min left — refreshing anyway"
+  else
+    log "[info] $STANDALONE_CLAUDE standalone claude CLI process(es) running — they own the refresh; skipping"
+    exit 0
+  fi
 fi
 
 log "[info] token near/at expiry — refreshing via $CLAUDE_BIN"
@@ -165,22 +228,62 @@ run_with_timeout() {
   wait "$cmd_pid" 2>/dev/null
   local rc=$?
   kill "$watcher_pid" 2>/dev/null || true
+  # Reap the watcher so the shell doesn't print a "Terminated: 15" job notice
+  # into the launchd log — that noise makes real problems harder to spot.
+  wait "$watcher_pid" 2>/dev/null || true
   return "$rc"
 }
 
-STATE_FILE="$DATA_DIR/claude-auth-state.json"
+# Re-read expiresAt from the Keychain so we can prove the refresh actually
+# landed. Exit code 0 from the CLI is not proof: it can answer a prompt happily
+# using a token it never renewed.
+read_expires_at() {
+  local raw
+  raw="$(security find-generic-password -s "$KEYCHAIN_SERVICE" -w 2>/dev/null || true)"
+  [ -z "$raw" ] && return 0
+  [ -z "$NODE_BIN" ] || [ ! -x "$NODE_BIN" ] && return 0
+  printf '%s' "$raw" | "$NODE_BIN" -e '
+    let s = "";
+    process.stdin.on("data", d => s += d);
+    process.stdin.on("end", () => {
+      try {
+        const v = JSON.parse(s)?.claudeAiOauth?.expiresAt;
+        if (typeof v === "number" && Number.isFinite(v) && v > 0) process.stdout.write(String(v));
+      } catch { /* print nothing on parse failure */ }
+    });
+  ' 2>/dev/null || true
+}
 
 if run_with_timeout "$REFRESH_TIMEOUT_SECS" "$CLAUDE_BIN" -p "ok" --model haiku >/dev/null 2>&1; then
-  log "[info] refresh completed (claude CLI exited 0)"
-  rm -f "$STATE_FILE" 2>/dev/null || true
+  NEW_EXPIRES_AT="$(read_expires_at)"
+  if [ -n "$NEW_EXPIRES_AT" ] && [ -n "$EXPIRES_AT" ] && [ "$NEW_EXPIRES_AT" -gt "$EXPIRES_AT" ]; then
+    NEW_REMAINING_MIN=$(( (NEW_EXPIRES_AT - $(date +%s) * 1000) / 60000 ))
+    log "[info] refresh completed and verified (token now good for ~${NEW_REMAINING_MIN} min)"
+    write_state_ok
+  elif [ -n "$NEW_EXPIRES_AT" ]; then
+    # CLI succeeded but the stored token did not move. Harmless if it still has
+    # life left; worth a loud line if it does not, because that is the shape of
+    # a refresh that silently is not happening.
+    NEW_REMAINING_MS=$(( NEW_EXPIRES_AT - $(date +%s) * 1000 ))
+    if [ "$NEW_REMAINING_MS" -gt 0 ]; then
+      log "[info] claude CLI exited 0; stored token unchanged but still valid (~$(( NEW_REMAINING_MS / 60000 )) min left)"
+      write_state_ok
+    else
+      log "[warn] claude CLI exited 0 but the stored token is still expired — login likely needs 'claude' + /login"
+      write_state_failed "Claude Code login needs renewing — open Terminal and run claude, then /login"
+    fi
+  else
+    log "[info] refresh completed (claude CLI exited 0; could not re-read Keychain to verify)"
+    write_state_ok
+  fi
 else
   rc=$?
   if [ "$rc" -eq 124 ]; then
     log "[warn] refresh timed out after ${REFRESH_TIMEOUT_SECS}s"
-    printf '{"authenticated":false,"reason":"Refresh timed out","updatedAt":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATE_FILE" 2>/dev/null || true
+    write_state_failed "Refresh timed out"
   else
     log "[warn] claude CLI exited $rc during refresh (token may still be renewed; will retry next cycle)"
-    printf '{"authenticated":false,"reason":"OAuth session expired and could not be refreshed","updatedAt":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATE_FILE" 2>/dev/null || true
+    write_state_failed "OAuth session expired and could not be refreshed"
   fi
 fi
 

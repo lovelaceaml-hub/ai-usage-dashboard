@@ -1,0 +1,244 @@
+/**
+ * Regression tests for the 2026-07-30 "Claude usage frozen at 2:11 PM" failure.
+ *
+ * Two independent bugs let an expired OAuth token go unrepaired for hours:
+ *
+ *   1. scripts/refresh-claude-auth.sh skipped whenever `pgrep -x claude` matched
+ *      anything. The Claude desktop app runs ~20 processes named exactly
+ *      "claude" from its bundled copy, so with the app open the scheduled
+ *      refresh skipped every single cycle and never renewed the token.
+ *   2. collector/providers/claude.js answered auth failures from the statusline
+ *      snapshot and returned as if nothing was wrong, so the collector's
+ *      self-heal kickstart (which only ran on a thrown auth error) never fired.
+ *
+ * These tests pin both fixes.
+ */
+import test from 'node:test';
+import assert from 'node:assert';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync, existsSync, chmodSync, copyFileSync } from 'node:fs';
+import { join } from 'node:path';
+import os from 'node:os';
+
+const DESKTOP_COMM =
+  '/Users/anthony/Library/Application Support/Claude/claude-code/2.1.219/claude.app/Contents/MacOS/claude';
+
+/**
+ * Build an isolated sandbox: a copy of the refresh script, a fake HOME holding a
+ * stub `claude`, and stub `security`/`pgrep`/`ps` on PATH. Nothing here can
+ * touch the real Keychain, the real CLI, or the real data directory.
+ *
+ * @param {{expiresInMs:number, pids:Array<{pid:number, comm:string}>, expiresAfterRefreshMs?:number}} opts
+ */
+function makeSandbox(opts) {
+  const root = mkdtempSync(join(os.tmpdir(), 'claude-refresh-'));
+  const binDir = join(root, 'bin');
+  const homeDir = join(root, 'home');
+  const dataDir = join(root, 'data');
+  mkdirSync(binDir, { recursive: true });
+  mkdirSync(join(homeDir, '.local', 'bin'), { recursive: true });
+  mkdirSync(dataDir, { recursive: true });
+  mkdirSync(join(root, 'scripts'), { recursive: true });
+
+  copyFileSync(
+    join(process.cwd(), 'scripts', 'refresh-claude-auth.sh'),
+    join(root, 'scripts', 'refresh-claude-auth.sh')
+  );
+
+  const write = (path, body) => {
+    writeFileSync(path, body, 'utf8');
+    chmodSync(path, 0o755);
+  };
+
+  const expiresAt = Date.now() + opts.expiresInMs;
+  const afterExpiresAt =
+    opts.expiresAfterRefreshMs != null ? Date.now() + opts.expiresAfterRefreshMs : expiresAt;
+
+  // `security find-generic-password -s ... -w` -> credentials JSON. The second
+  // and later calls report the post-refresh expiry so the script's verification
+  // step has something to compare against.
+  write(
+    join(binDir, 'security'),
+    `#!/bin/bash
+COUNT_FILE="${root}/security-calls"
+N=0; [ -f "$COUNT_FILE" ] && N=$(cat "$COUNT_FILE")
+N=$((N + 1)); echo "$N" > "$COUNT_FILE"
+if [ "$N" -ge 2 ]; then
+  echo '{"claudeAiOauth":{"expiresAt":${afterExpiresAt}}}'
+else
+  echo '{"claudeAiOauth":{"expiresAt":${expiresAt}}}'
+fi
+`
+  );
+
+  const pidList = opts.pids.map((p) => p.pid).join('\n');
+  write(
+    join(binDir, 'pgrep'),
+    `#!/bin/bash
+[ -z "${pidList}" ] && exit 1
+cat <<'EOF'
+${pidList}
+EOF
+`
+  );
+
+  // Only the `ps -p <pid> -o comm=` form is used by the script.
+  const psCases = opts.pids
+    .map((p) => `    ${p.pid}) echo '${p.comm}' ;;`)
+    .join('\n');
+  write(
+    join(binDir, 'ps'),
+    `#!/bin/bash
+if [ "$1" = "-p" ]; then
+  case "$2" in
+${psCases}
+    *) exit 1 ;;
+  esac
+  exit 0
+fi
+exit 1
+`
+  );
+
+  // Stub CLI: records that a refresh was actually attempted.
+  write(
+    join(homeDir, '.local', 'bin', 'claude'),
+    `#!/bin/bash
+echo "invoked $@" >> "${root}/claude-invocations"
+exit 0
+`
+  );
+
+  return { root, binDir, homeDir, dataDir };
+}
+
+/** @param {{root:string, binDir:string, homeDir:string}} sb */
+function runRefresh(sb) {
+  execFileSync('bash', [join(sb.root, 'scripts', 'refresh-claude-auth.sh')], {
+    env: {
+      PATH: `${sb.binDir}:${process.env.PATH}`,
+      HOME: sb.homeDir,
+    },
+    encoding: 'utf8',
+  });
+  const logPath = join(sb.root, 'data', 'claude-refresh.log');
+  return {
+    log: existsSync(logPath) ? readFileSync(logPath, 'utf8') : '',
+    refreshed: existsSync(join(sb.root, 'claude-invocations')),
+    state: existsSync(join(sb.root, 'data', 'claude-auth-state.json'))
+      ? JSON.parse(readFileSync(join(sb.root, 'data', 'claude-auth-state.json'), 'utf8'))
+      : null,
+  };
+}
+
+test('refresh runs when only the desktop app is up (the bug that froze usage)', (t) => {
+  const sb = makeSandbox({
+    expiresInMs: 60 * 60 * 1000, // 1h left: under the 5h threshold, refresh is due
+    expiresAfterRefreshMs: 8 * 60 * 60 * 1000,
+    pids: [
+      { pid: 3059, comm: DESKTOP_COMM },
+      { pid: 6800, comm: DESKTOP_COMM },
+      { pid: 18875, comm: DESKTOP_COMM },
+    ],
+  });
+  t.after(() => rmSync(sb.root, { recursive: true, force: true }));
+
+  const res = runRefresh(sb);
+  assert.ok(res.refreshed, 'desktop-app processes must not block the refresh');
+  assert.match(res.log, /refresh completed and verified/);
+  assert.strictEqual(res.state.authenticated, true);
+});
+
+test('refresh defers while a real standalone CLI session is running', (t) => {
+  const sb = makeSandbox({
+    expiresInMs: 60 * 60 * 1000,
+    pids: [
+      { pid: 3059, comm: DESKTOP_COMM },
+      { pid: 33364, comm: 'claude' }, // a terminal `claude` session
+    ],
+  });
+  t.after(() => rmSync(sb.root, { recursive: true, force: true }));
+
+  const res = runRefresh(sb);
+  assert.ok(!res.refreshed, 'a live CLI session owns the refresh; we must not race it');
+  assert.match(res.log, /standalone claude CLI process\(es\) running/);
+});
+
+test('refresh happens anyway when the token is nearly dead and nobody renewed it', (t) => {
+  const sb = makeSandbox({
+    expiresInMs: 5 * 60 * 1000, // 5 min left
+    expiresAfterRefreshMs: 8 * 60 * 60 * 1000,
+    pids: [{ pid: 33364, comm: 'claude' }],
+  });
+  t.after(() => rmSync(sb.root, { recursive: true, force: true }));
+
+  const res = runRefresh(sb);
+  assert.ok(res.refreshed, 'an idle CLI session must not be allowed to starve the token forever');
+  assert.match(res.log, /refreshing anyway/);
+});
+
+test('a fresh token clears a stale authenticated:false left by an earlier failure', (t) => {
+  const sb = makeSandbox({
+    expiresInMs: 7 * 60 * 60 * 1000, // plenty of life: nothing to do
+    pids: [],
+  });
+  t.after(() => rmSync(sb.root, { recursive: true, force: true }));
+
+  writeFileSync(
+    join(sb.dataDir, 'claude-auth-state.json'),
+    JSON.stringify({ authenticated: false, reason: 'OAuth session expired and could not be refreshed' }),
+    'utf8'
+  );
+
+  const res = runRefresh(sb);
+  assert.ok(!res.refreshed, 'a fresh token needs no refresh');
+  assert.match(res.log, /token still fresh/);
+  assert.strictEqual(
+    res.state.authenticated,
+    true,
+    'a valid token must clear the stale failure the dashboard was reading'
+  );
+});
+
+test('claude.collectLimits flags authRecoveryNeeded when it falls back to the snapshot', async (t) => {
+  const { collectLimits } = await import('../collector/providers/claude.js');
+
+  const tmp = mkdtempSync(join(os.tmpdir(), 'claude-fallback-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+
+  const snapshotPath = join(tmp, 'claude-ratelimits.json');
+  const capturedAt = new Date(Date.now() - 4 * 60 * 60 * 1000).toISOString();
+  writeFileSync(
+    snapshotPath,
+    JSON.stringify({
+      capturedAt,
+      rate_limits: {
+        five_hour: { used_percentage: 75, capturedAt },
+        seven_day: { used_percentage: 42, capturedAt },
+      },
+    }),
+    'utf8'
+  );
+
+  const logged = [];
+  const result = await collectLimits({
+    config: { claudeStatuslineFile: snapshotPath },
+    log: (level, msg) => logged.push(`${level}:${msg}`),
+    secrets: {
+      // An already-expired token: collectLimitsViaOAuth throws "auth" before any network call.
+      readKeychain: async () =>
+        JSON.stringify({ claudeAiOauth: { accessToken: 'x', expiresAt: Date.now() - 1000 } }),
+    },
+  });
+
+  assert.strictEqual(result.source, 'statusline_file');
+  assert.strictEqual(
+    result.authRecoveryNeeded,
+    true,
+    'the caller must be told to kickstart a token refresh, not just handed stale numbers'
+  );
+  assert.ok(
+    logged.some((l) => l.startsWith('warn:') && l.includes('statusline snapshot')),
+    'falling back must leave a trace in the log'
+  );
+});

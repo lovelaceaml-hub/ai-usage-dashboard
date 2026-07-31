@@ -42,6 +42,23 @@ so this should clear up on its own within a few minutes without you doing anythi
 you want to confirm it's working, there's a log at `data/claude-refresh.log` inside the
 project folder — a new Claude session can check it for you.
 
+**2026-07-30 — this helper was silently doing nothing, and now it works.** Two faults
+stacked up and froze Claude's numbers at 2:11 PM for most of a day:
+
+1. The helper stepped aside whenever it saw a program named `claude` running, so as not
+   to renew the login at the same moment as something else (doing both at once logs you
+   out for real). But the **Claude desktop app runs about twenty such programs of its
+   own**, so with the app open — all day, every day — the helper stepped aside every
+   single time and never renewed anything. It now recognises the desktop app's programs
+   and ignores them, and if the login is within 30 minutes of dying with nobody else
+   renewing it, it renews regardless.
+2. When the login did expire, the tool quietly served the last snapshot it had instead of
+   saying anything, which also meant it never asked for a renewal. It now says so in the
+   log and requests a renewal within about three minutes.
+
+Together those mean an expired login now repairs itself in minutes rather than sitting
+frozen. The manual fix below still works and does no harm.
+
 **If it's still stuck after several hours anyway** (the automatic helper is disabled, or
 something's gone wrong with it), the manual fix still works: open **Terminal** and simply
 run:

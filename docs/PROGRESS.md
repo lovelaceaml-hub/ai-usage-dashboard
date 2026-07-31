@@ -489,6 +489,28 @@ Anthropic reintroduces peak throttling. See the plan's peak-hours section.
 - Keychain OAuth token (`Claude Code-credentials`) refreshes ONLY when the claude CLI is
   used; the desktop app's auth is internal. Hence the statusline fallback. NEVER refresh
   the token ourselves.
+- COROLLARY, learned the hard way 2026-07-30: the desktop app runs ~20 processes named
+  exactly `claude` from `~/Library/Application Support/Claude/claude-code/<ver>/claude.app/
+  Contents/MacOS/claude`. `pgrep -x claude` therefore matches all day and is USELESS as a
+  "is a real CLI session running" test — refresh-claude-auth.sh skipped every cycle from
+  03:45 to 18:44 because of it, the token died at 17:33, and the statusline fallback
+  froze the dashboard at its 14:11 snapshot. The guard now filters on the process's
+  executable path (`ps -p <pid> -o comm=`) and only defers to standalone CLI processes.
+  A standalone session that is merely idle can no longer starve the token either: under
+  30 min of life left, the script refreshes regardless. Single-writer `mkdir` lock, plus
+  a post-refresh re-read of expiresAt so "CLI exited 0" is never mistaken for proof.
+- Second half of the same failure: `claude.js collectLimits` answered an auth error from
+  the statusline snapshot and returned normally, so `handleProviderError`'s kickstart
+  self-heal — which only fires on a THROWN auth error — never ran while a snapshot file
+  existed (i.e. never). It now logs the fallback and sets `authRecoveryNeeded`, which
+  `main.js` uses to kickstart the refresh agent. Keep those two wired together.
+- `claude-auth-state.json` was write-only-false: a single failed refresh left
+  `authenticated:false` on disk forever (15 hours, in the real case) and the dashboard
+  kept reporting an expired session long after the token was fine. Every path that
+  observes a healthy token now writes `authenticated:true`.
+- Regression coverage: `tests/claude-auth-recovery.test.js` sandboxes the shell script
+  with stub `security`/`pgrep`/`ps`/`claude` on PATH and a fake HOME. It never touches the
+  real Keychain or CLI — keep it that way.
 - macOS Python lacks SSL certs — use `node` for any scripted HTTPS tests.
 - `node -e` with require+top-level-await fails: use `node --input-type=module -e`.
 - Claude transcripts only span ~11 days (auto-cleanup) — history accumulates in our DB from
