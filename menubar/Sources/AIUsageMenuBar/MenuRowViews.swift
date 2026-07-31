@@ -8,7 +8,10 @@ import AppKit
 enum MenuTheme {
     static let width: CGFloat = 340
     static let hPad: CGFloat = 14
-    static let rowHeight: CGFloat = 28
+    /// Two bands: the gauge line (label · bar · % · countdown pill) and, under
+    /// it, the wall-clock reset line. Same shape as the dashboard's .lg-bar.
+    static let rowHeight: CGFloat = 42
+    static let rowGaugeHeight: CGFloat = 24
     static let headerHeight: CGFloat = 30
     static let padTop: CGFloat = 4
     static let padBottom: CGFloat = 10
@@ -329,7 +332,7 @@ final class ProviderCardView: NSView {
     }
 
     private func buildRow(name: String, window w: Window, atY y: CGFloat) {
-        let rh = MenuTheme.rowHeight
+        let rh = MenuTheme.rowGaugeHeight
         let labelText = w.label ?? w.key ?? "window"
         let expired = w.expired == true
         let suspect = w.suspect == true
@@ -392,6 +395,30 @@ final class ProviderCardView: NSView {
         bar.fraction = barFraction
         bar.fillColor = barColor
         addSubview(bar)
+
+        // Second line: the wall-clock time the window comes back. The pill
+        // above answers "how long"; this answers "when", which is the one you
+        // can actually plan a day around. resetsFriendly is precomputed by the
+        // collector ("today 7:29 PM", "Tue 10:59 PM"); friendlyTime covers a
+        // status.json written before that field existed.
+        let resetAbs = w.resetsFriendly ?? StatusHelpers.friendlyTime(w.resetsAt)
+        let resetText: String
+        if expired {
+            resetText = resetAbs.map { "Window reset \($0)" } ?? "Window reset"
+        } else if suspect {
+            resetText = "Official number looks stuck — awaiting fresh data"
+        } else if let resetAbs {
+            resetText = "Resets \(resetAbs)"
+        } else {
+            // Claude's statusline fallback drops fabricated reset times on
+            // purpose (providers/claude.js isFabricatedReset), so this is a
+            // normal state, not an error.
+            resetText = "No reset time yet"
+        }
+        let sub = menuLabel(resetText, size: 11, color: .tertiaryLabelColor)
+        sub.frame = NSRect(x: MenuTheme.hPad, y: y + rh,
+                           width: MenuTheme.width - MenuTheme.hPad * 2, height: 15)
+        addSubview(sub)
     }
 
     private func buildHint(_ text: String, atY y: CGFloat) {

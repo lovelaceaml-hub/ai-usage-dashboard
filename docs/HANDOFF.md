@@ -1,4 +1,20 @@
-# Handoff — read this first (updated 2026-07-17, end of eleventh session)
+# Handoff — read this first (updated 2026-07-31, end of thirteenth session)
+
+> **Newest first (2026-07-31, thirteenth session):**
+> - **Reset pings are click-OK dialogs now**, not banners. `notifications.delivery` is
+>   `"popup"`, handled by `firePopup()` in `notify.js` shelling out to
+>   `~/.local/bin/headsup` (sibling project `~/Projects/heads-up`, private repo). Falls
+>   back popup → banner queue → osascript. Set `delivery` to `"app"` to go back to banners.
+> - **Surprise-refill detection** (`checkSurpriseRefills` + `refill_arm` table) catches a
+>   quota top-up that leaves the reset boundary untouched — the rollover check is blind to
+>   those because it never reads utilization. Backtested to 0 false positives over 14 days.
+> - **The menu bar shows wall-clock reset times.** Second line per window row; the tooltip
+>   no longer waits until a window is maxed. No collector change was needed — `status.json`
+>   already carried `resetsFriendly`/`resetsCountdown`.
+> - **The dashboard flags resets under an hour** with an amber chip and an Overview banner.
+> - **Test count 228** (`npm test`), plus 12 Python tests in `~/Projects/heads-up`.
+> - Full detail in `docs/PROGRESS.md`, thirteenth session.
+
 
 > **Fastest correct picture:** this file for the briefing → `docs/PROGRESS.md` for the
 > full session-by-session history and gotchas → `docs/DATA-SOURCES.md` for exactly where

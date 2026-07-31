@@ -1,4 +1,92 @@
-# Project status — updated 2026-07-30: reset pings only, now per-window
+# Project status — updated 2026-07-31: reset pings are dialogs now, and reset times are visible
+
+## Thirteenth session (2026-07-31): click-OK dialogs, visible reset times, surprise refills
+
+Anthony asked for three things: a pop-up he has to click OK on instead of a banner that
+fades; reset **times** visible in the menu bar; and a warning in the dashboard when a reset
+is under an hour away. He also asked whether the "random resets that are just gifted to us"
+by Codex would be caught — which turned out to expose a real gap.
+
+**Test count 209 → 228** (`npm test`), plus 12 Python tests in `~/Projects/heads-up`.
+
+### 1. Reset pings are now click-OK dialogs
+
+New sibling project **`~/Projects/heads-up`** (private repo `lovelaceaml-hub/heads-up`): a
+tiny `LSUIElement` app that drains `~/Automation/alerts/pending/*.json` and shows one
+`NSAlert` per request, plus a `/usr/bin/python3` command at `~/.local/bin/headsup`. No
+LaunchAgent — it launches on demand and quits when idle. Its own docs explain why it isn't
+`osascript` (attribution to Script Editor; `-1743` from a LaunchAgent; the hand-rolled shell
+quoting in four existing notifiers).
+
+Here, `notify.js` gained `firePopup()` and a third delivery mode. `notifications.delivery`
+is now `"popup"`, and the chain falls through popup → banner queue → osascript, so a ping
+that can't be delivered loudly is still delivered quietly. `resetPing()` builds the message
+once in two shapes — one sentence for a banner, a title/body split for a dialog — and both
+reset call sites use it.
+
+**Live-fired twice end to end**, both acknowledged by Anthony: the collector detected a
+rewound `reset_arm_window` rollover, `headsup` queued it, the app showed the dialog, and
+`~/Automation/alerts/history.jsonl` recorded `"outcome":"acknowledged"`.
+
+**One bug this found, worth remembering:** `open -a` does not return until the app finishes
+launching, and Heads Up shows a modal the instant it launches — so `open` blocked for as long
+as the dialog was up, `execFileSync` hit its 5s timeout, and the collector logged "popup
+failed" and sent a **duplicate banner** for an alert already on screen. Fixed in `headsup`
+(detached `Popen`), with a regression test. Only a real end-to-end run could have caught it.
+
+### 2. Surprise ("gifted") refills — a genuine gap, now closed
+
+Tracing Anthony's question: `checkEveryWindowResets` never reads `window.utilization` at
+all. It compares reset instants, full stop. So a refill that **restarts the window** fires
+(confirmed in real history: Codex 78% → 0% with `reset_at` moving Aug 5 → Aug 6), but a
+refill that only credits quota back **inside the current window** fires nothing at all.
+
+New `checkSurpriseRefills()` + `refill_arm` table (`CREATE TABLE IF NOT EXISTS`, no
+migration). Fires only when all four hold: usage fell from ≥ `dropFrom` (50) to ≤ `dropTo`
+(5); both reset times are known; the instant is unchanged within the existing 5-minute
+tolerance; **and that instant is still in the future**.
+
+That last condition was added because three existing maxed-mode tests failed — correctly.
+A window whose usage drops to nothing *after* its boundary has passed is an ordinary
+rollover whose provider hasn't published the new boundary yet, not a gift. Without the
+condition it double-fired with the wrong wording.
+
+**Backtested against 11,109 real `limit_snapshots` rows over 14 days: 0 would-fire.** All 35
+large drops in that period were ordinary rollovers the existing check already handles. The
+detector is silent on everything observed so far, which is the intended posture.
+
+### 3. Reset times in the menu bar
+
+`status.json` already shipped `resetsFriendly` ("today 7:29 PM") and `resetsCountdown`
+("in 5d 3h") per window, and Swift already decoded both — **no collector work was needed**.
+The gaps were all render-side:
+
+- The card pill showed a countdown only. Each window row now has a second line, `Resets
+  today 8:15 PM`, mirroring the dashboard's `.lg-bar` footer. `MenuTheme.rowHeight` 28 → 42
+  with a new `rowGaugeHeight` (24) for the gauge band. A single wide pill was tried first
+  and rejected: at 340pt wide it squeezed the usage bar to ~11pt.
+- The tooltip named a reset **only when a window was ≥ 99.5% maxed**, so Claude at 97% said
+  nothing. It now always reports the ring window's reset, and calls out a *different* maxed
+  window separately.
+- Deleted the dead `tooltip(name:display:provider:stale:)` (never called; the only consumer
+  of `resetsFriendly`) and the private `compactCountdown`, which emitted one unit ("5d")
+  while the collector emitted two ("in 5d 3h") — both were live and disagreed.
+- Tooltip composition moved to `TooltipText.line` in `StatusModel.swift` so it can be
+  exercised without a status item. Verified by compiling `MenuRowViews.swift` +
+  `StatusModel.swift` against a scratch `main.swift` that renders `ProviderCardView` to PNG
+  and asserts four tooltip strings — the menu itself was never clicked, since driving
+  Anthony's mouse is off-limits.
+
+### 4. "Resets within the hour" in the dashboard
+
+`RESET_SOON_MS` (60 min) and `resetUrgency()` in `dashboard/lib.js`. The existing countdown
+chip gains `data-urgency="soon"` and switches to the warning tokens; the Overview ring's
+reset line does the same; and any window under the threshold adds an `info` banner to the
+existing `.dash-alerts` stack. A maxed window resetting in 20 minutes deliberately shows
+*both* its critical alert and the reset-soon banner — "you're out, and it's nearly over".
+
+Verified by serving the real dashboard on a scratch port against a doctored `/api/status`
+(nothing was within the hour at the time) and screenshotting light and dark.
 
 ## Twelfth session (2026-07-30): 80%/95% alerts off, reset pings per window
 

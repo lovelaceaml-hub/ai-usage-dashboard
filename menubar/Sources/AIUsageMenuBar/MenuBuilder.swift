@@ -117,20 +117,16 @@ final class MenuController: NSObject, NSMenuDelegate {
 
     /// One line per provider for the merged item's tooltip. With the names no
     /// longer drawn in the bar, this is where the detail moved to — including
-    /// the countdown that used to sit in the title.
+    /// the reset time that used to sit in the title. The composition itself
+    /// lives in TooltipText so it can be tested without a status item.
     private func shortTooltipLine(name: String, display: String, provider p: Provider?, stale: Bool) -> String {
         let letter = providerLetters[name] ?? "?"
         if stale || p == nil { return "\(letter) \(display) — collector not running" }
-        guard let w = primaryWindow(name: name, provider: p), let u = w.utilization else {
+        guard let w = primaryWindow(name: name, provider: p), w.utilization != nil else {
             return "\(letter) \(display) — no data yet"
         }
-        let remaining = Int(max(0, min(100, 100 - u)).rounded())
-        var line = "\(letter) \(display) — \(remaining)% left"
-        if let binding = bindingMaxedWindow(provider: p),
-           let compact = compactCountdown(binding.resetsAt) {
-            line += " · maxed, resets in \(compact)"
-        }
-        return line
+        return TooltipText.line(letter: letter, display: display, primary: w,
+                                binding: bindingMaxedWindow(provider: p))
     }
 
     /// The representative "how much headroom is LEFT" value for a provider's
@@ -188,49 +184,6 @@ final class MenuController: NSObject, NSMenuDelegate {
             }
             .max { $0.1 < $1.1 }
             .map { $0.0 }
-    }
-
-    /// Compact single-unit countdown for the menu-bar title, e.g. "4d", "3h",
-    /// "12m". Returns nil when resetsAt is missing, unparseable, or already past.
-    private func compactCountdown(_ resetsAt: String?) -> String? {
-        guard let target = StatusHelpers.parseISO(resetsAt) else { return nil }
-        let seconds = target.timeIntervalSinceNow
-        guard seconds > 0 else { return nil }
-        let minutes = seconds / 60
-        let hours = minutes / 60
-        let days = hours / 24
-        if hours >= 24 {
-            return "\(Int(days))d"
-        } else if minutes >= 60 {
-            return "\(Int(hours))h"
-        } else {
-            return "\(max(1, Int(minutes)))m"
-        }
-    }
-
-    private func tooltip(name: String, display: String, provider p: Provider?, stale: Bool) -> String {
-        let footer = "Click to open \(display) · right-click for details"
-        if stale || p == nil {
-            return "AI Usage — collector not running\n\(footer)"
-        }
-        guard let w = primaryWindow(name: name, provider: p), let u = w.utilization else {
-            return "\(display) — no data yet\n\(footer)"
-        }
-        let label = w.label ?? w.key ?? "usage"
-        let pct = Int(u.rounded())
-        let resets = w.resetsFriendly ?? StatusHelpers.friendlyTime(w.resetsAt)
-        var line = "\(display) · \(label) \(pct)%"
-        if let resets { line += " · resets \(resets)" }
-        if let binding = bindingMaxedWindow(provider: p) {
-            let bindingResets = binding.resetsFriendly ?? StatusHelpers.friendlyTime(binding.resetsAt)
-            let bindingLabel = binding.label ?? binding.key ?? "a window"
-            if let bindingResets {
-                line += " · \(bindingLabel) maxed, resets \(bindingResets)"
-            } else {
-                line += " · \(bindingLabel) maxed"
-            }
-        }
-        return "\(line)\n\(footer)"
     }
 
     // MARK: - Clicks

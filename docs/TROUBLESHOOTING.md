@@ -124,11 +124,45 @@ sqlite3 -header -column ~/Projects/ai-usage-dashboard/data/usage.db "SELECT * FR
 That should list `claude/five_hour`, `claude/seven_day`, and `codex/primary` with the
 reset time each is currently waiting on.
 
-When a maxed-out limit resets and frees up, this tool is supposed to show a Mac
-notification like "Claude's Weekly limit has reset — you're good to go." If you never see
-these, here's what to check.
+When a limit window rolls over, this tool is supposed to tell you so — "Claude's 5-hour
+limit has reset". If you never see these, here's what to check.
 
-**Where the pop-up comes from (changed July 30, 2026).** It is posted by the **AI Usage**
+**Where it comes from (changed again July 31, 2026).** It is now a **dialog in the middle
+of the screen that stays until you click OK**, shown by **Heads Up**
+(`~/Projects/heads-up`), not a banner. `notifications.delivery` in `config/config.json` is
+`"popup"`. Three modes exist, each falling back to the next if it fails:
+
+| `delivery` | What you get |
+|---|---|
+| `"popup"` | A Heads Up dialog. Needs no notification permission at all — it's a window. |
+| `"app"` | A banner from the AI Usage menu-bar app. Fades on its own. |
+| `"osascript"` | A banner macOS labels **Script Editor**. Legacy; avoid. |
+
+**Popup troubleshooting, in order:**
+
+1. Was it queued? `ls ~/Automation/alerts/pending/` — a file there means the collector did
+   its part and the app didn't launch. Reinstall: `bash ~/Projects/heads-up/scripts/install.sh`.
+2. Was it already shown? `tail ~/Automation/alerts/history.jsonl`. `"outcome":"expired"`
+   means it waited over 6 hours (usually the Mac was asleep) and was retired unseen.
+3. Did the collector try? `grep popup data/collector.log`. "popup failed" means it fell
+   back to a banner and the reason is on that line.
+4. Nothing anywhere? The rollover itself didn't fire — see `reset_arm_window` above.
+
+**If the dialogs are simply too frequent** (Claude's 5-hour window rolls over ~5 times on a
+working day), that's a one-line change, not a bug: set `"delivery": "app"` and
+`launchctl kickstart -k gui/$(id -u)/com.anthony.ai-usage-collector`.
+
+**A dialog *and* a banner for the same event** was a real bug, fixed July 31, 2026: `open -a`
+blocks until the app finishes launching, and Heads Up shows its dialog on launch, so the
+collector's 5-second timeout fired and it sent a banner too. If it ever comes back, check
+that `bin/headsup` still launches with a detached `Popen` and does not wait.
+
+---
+
+The rest of this section is about **banner** delivery (`"app"` mode), which is still the
+fallback path.
+
+**Where the banner comes from (changed July 30, 2026).** It is posted by the **AI Usage**
 menu-bar app itself, so that's the name and icon on the banner, and that's the entry to
 look for in **System Settings › Notifications**. It used to be sent with `osascript`,
 which made macOS label the banner **Script Editor** — if you remember seeing that name,

@@ -134,6 +134,22 @@ CREATE TABLE IF NOT EXISTS reset_arm (
 -- detected per window rather than one-per-provider. Deliberately a separate
 -- table from reset_arm: that one is keyed by provider alone and is still used
 -- by the older maxed-only mode.
+-- Surprise-refill detection: remembers the last utilization seen per window so
+-- a quota top-up that leaves resets_at untouched can still be noticed. The
+-- rollover check (reset_arm_window, below) is blind to these — it compares
+-- reset boundaries and never reads utilization at all.
+--
+-- armed_resets_at is stored alongside so a drop can be attributed correctly:
+-- if the boundary also moved, it was an ordinary rollover and the rollover
+-- check already pinged, so this one stays quiet.
+CREATE TABLE IF NOT EXISTS refill_arm (
+  provider         TEXT NOT NULL,
+  window_key       TEXT NOT NULL,
+  last_utilization REAL,
+  armed_resets_at  TEXT,
+  PRIMARY KEY (provider, window_key)
+);
+
 CREATE TABLE IF NOT EXISTS reset_arm_window (
   provider        TEXT NOT NULL,
   window_key      TEXT NOT NULL,

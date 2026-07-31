@@ -45,6 +45,25 @@ function formatReset(resetsAt) {
 const PROVIDER_NAMES = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', antigravity: 'Antigravity' };
 
 /**
+ * The "limit has reset" ping, in the two shapes delivery needs: one sentence
+ * for a banner, and a title/body split for a dialog — where a bold headline
+ * followed by the same words again just reads as stutter.
+ *
+ * @param {string} providerName
+ * @param {string} windowLabel
+ * @param {string} [verb] what happened, for wordings other than a rollover
+ */
+function resetPing(providerName, windowLabel, verb = 'has reset') {
+  return {
+    message: `${providerName}'s ${windowLabel} limit ${verb} — you're good to go.`,
+    meta: {
+      title: `${providerName}'s ${windowLabel} limit ${verb}`,
+      body: "You're good to go.",
+    },
+  };
+}
+
+/**
  * Check alerts against notify_state and fire Mac notifications for any new
  * threshold crossings.
  *
@@ -197,7 +216,8 @@ function checkEveryWindowResets(db, providerStates, config, log, opts) {
 
         const providerName = PROVIDER_NAMES[provider] || provider;
         const windowLabel = window.label || friendlyLabel(window.key);
-        fire(`${providerName}'s ${windowLabel} limit has reset — you're good to go.`, log, config);
+        const ping = resetPing(providerName, windowLabel);
+        fire(ping.message, log, config, ping.meta);
         setArm.run(provider, window.key, window.resetsAt);
       } catch (err) {
         try {
@@ -211,6 +231,137 @@ function checkEveryWindowResets(db, providerStates, config, log, opts) {
       }
     }
   }
+}
+
+/**
+ * Fire when a window's quota is topped up *without* its reset boundary moving
+ * — the "gifted" refills Codex occasionally grants.
+ *
+ * checkEveryWindowResets cannot see these. It compares reset instants and
+ * never reads utilization at all, so a refill inside the current window looks
+ * identical to nothing happening.
+ *
+ * Deliberately strict, because the cost of a false positive is a dialog in the
+ * middle of Anthony's screen. All four must hold:
+ *   1. usage fell from >= dropFrom (50%) to <= dropTo (5%) — a 45-point cliff,
+ *      not a slow decline;
+ *   2. both the old and new reset times are known;
+ *   3. the reset instant is unchanged within the same jitter tolerance the
+ *      rollover check uses;
+ *   4. that instant is still in the future.
+ *
+ * (3) keeps this quiet during an ordinary rollover — the boundary moves then,
+ * and checkEveryWindowResets has already pinged. It also rules out a provider
+ * switching data sources underneath us (Claude's statusline fallback reports a
+ * different reset instant, or none), which would otherwise read as a cliff.
+ *
+ * (4) covers the case (3) misses: a window that rolls over while the provider
+ * is still reporting the *old* boundary. Usage drops to nothing and the
+ * boundary looks steady, but it has already passed — that is a rollover with a
+ * lagging boundary, not a gift, and pinging it here would both use the wrong
+ * words and duplicate the rollover ping that lands a poll later. A quota that
+ * is genuinely topped up early is topped up inside a window still running.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {Record<string, {windows: Array<{key:string, label?:string, utilization:number|null, resetsAt:string|null}>}>} providerStates
+ * @param {any} config
+ * @param {(level:string, msg:string) => void} log
+ * @param {{fire?: (message:string, log:(level:string,msg:string)=>void, config:any, meta?:any) => void}} [opts]
+ */
+function checkSurpriseRefills(db, providerStates, config, log, opts) {
+  const cfg = config?.notifications?.surpriseRefill || {};
+  if (cfg.enabled === false) return;
+
+  const dropFrom = Number.isFinite(cfg.dropFrom) ? cfg.dropFrom : 50;
+  const dropTo = Number.isFinite(cfg.dropTo) ? cfg.dropTo : 5;
+  const now = (opts && opts.now) || new Date();
+  const fire = (opts && opts.fire) || fireNotification;
+  const tracked =
+    config?.notifications?.resetPingProviders || DEFAULT_RESET_PING_PROVIDERS;
+
+  const getArm = db.prepare(
+    'SELECT last_utilization, armed_resets_at FROM refill_arm WHERE provider = ? AND window_key = ?'
+  );
+  const setArm = db.prepare(
+    `INSERT OR REPLACE INTO refill_arm (provider, window_key, last_utilization, armed_resets_at)
+       VALUES (?, ?, ?, ?)`
+  );
+
+  for (const provider of Object.keys(providerStates || {})) {
+    if (!tracked.includes(provider)) continue;
+    for (const window of (providerStates[provider] || {}).windows || []) {
+      try {
+        if (!window || !window.key) continue;
+        const utilization = window.utilization;
+        if (!Number.isFinite(utilization)) continue;
+        const resetsAt = window.resetsAt ?? null;
+
+        const existing = getArm.get(provider, window.key);
+        if (!existing) {
+          // First sighting: record and say nothing. With no previous reading
+          // there is no drop to report.
+          setArm.run(provider, window.key, utilization, resetsAt);
+          continue;
+        }
+
+        const previous = existing.last_utilization;
+        const dropped =
+          Number.isFinite(previous) && previous >= dropFrom && utilization <= dropTo;
+
+        const stillRunning = windowStillRunning(resetsAt, now);
+
+        if (dropped && stillRunning && boundaryUnchanged(existing.armed_resets_at, resetsAt)) {
+          const providerName = PROVIDER_NAMES[provider] || provider;
+          const windowLabel = window.label || friendlyLabel(window.key);
+          const ping = resetPing(providerName, windowLabel, 'was topped up early');
+          fire(ping.message, log, config, ping.meta);
+        }
+
+        setArm.run(provider, window.key, utilization, resetsAt);
+      } catch (err) {
+        try {
+          log(
+            'warn',
+            `notify: refill check failed for ${provider}/${window && window.key}: ${(err && err.message) || err}`
+          );
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+}
+
+/**
+ * True when two reset instants are the same boundary, allowing for the
+ * sub-second jitter both providers show. Unknown on either side counts as
+ * "changed" — an unknown boundary is not evidence of a steady one.
+ *
+ * @param {string|null|undefined} armedResetsAt
+ * @param {string|null|undefined} currentResetsAt
+ */
+function boundaryUnchanged(armedResetsAt, currentResetsAt) {
+  if (!armedResetsAt || !currentResetsAt) return false;
+  const armedMs = new Date(armedResetsAt).getTime();
+  const currentMs = new Date(currentResetsAt).getTime();
+  if (!Number.isFinite(armedMs) || !Number.isFinite(currentMs)) return false;
+  return Math.abs(currentMs - armedMs) <= RESET_ADVANCE_TOLERANCE_MS;
+}
+
+/**
+ * True when a window's reset is still ahead of us — i.e. the window is running
+ * and a top-up inside it would be a genuine gift. A boundary already in the
+ * past means the window has rolled over and the provider simply hasn't
+ * published the new one yet.
+ *
+ * @param {string|null|undefined} resetsAt
+ * @param {Date} now
+ */
+function windowStillRunning(resetsAt, now) {
+  if (!resetsAt) return false;
+  const resetMs = new Date(resetsAt).getTime();
+  if (!Number.isFinite(resetMs)) return false;
+  return resetMs > now.getTime();
 }
 
 /**
@@ -232,6 +383,11 @@ export function checkResetNotifications(db, providerStates, config, log, opts) {
   if (config?.notifications?.enabled === false) return;
   const notifyOnReset = config?.notifications?.notifyOnReset !== false;
   if (!notifyOnReset) return;
+
+  // Runs in both modes: a top-up that leaves the reset boundary alone is
+  // invisible to either rollover path below, since both reason about reset
+  // instants rather than usage.
+  checkSurpriseRefills(db, providerStates, config, log, opts);
 
   // "every" mode pings on every window rollover regardless of utilization, and
   // tracks each window separately. Default stays "maxed" (the original
@@ -285,8 +441,8 @@ export function checkResetNotifications(db, providerStates, config, log, opts) {
         if ((resetPassed || resetAdvanced) && !currentlyMaxedSameKey) {
           const providerName = PROVIDER_NAMES[provider] || provider;
           const windowLabel = (currentSameKey && currentSameKey.label) || friendlyLabel(armedKey);
-          const message = `${providerName}'s ${windowLabel} limit has reset — you're good to go.`;
-          fire(message, log, config);
+          const ping = resetPing(providerName, windowLabel);
+          fire(ping.message, log, config, ping.meta);
           deleteArm.run(provider);
         }
       }
@@ -317,26 +473,84 @@ export function checkResetNotifications(db, providerStates, config, log, opts) {
 /**
  * Deliver a notification.
  *
- * Default delivery is `"app"`: the message is queued for the "AI Usage"
- * menu-bar app, which posts it from its own bundle so macOS shows it as
- * "AI Usage". Set `notifications.delivery` to `"osascript"` to go back to
- * `display notification`, which macOS attributes to **Script Editor** instead
- * — same banner, wrong name, and controlled by Script Editor's switch in
- * System Settings.
+ * Three deliveries, in decreasing forcefulness:
+ *
+ *   "popup"     — a Heads Up dialog in the middle of the screen that stays
+ *                 until it is clicked. A window, not a notification, so no
+ *                 Focus mode or System Settings switch can silence it.
+ *   "app"       — a banner queued for the "AI Usage" menu-bar app, which posts
+ *                 it from its own bundle so macOS attributes it correctly.
+ *   "osascript" — `display notification`, which macOS attributes to **Script
+ *                 Editor**: same banner, wrong name, and controlled by Script
+ *                 Editor's switch in System Settings.
+ *
+ * Each falls through to the next when it fails, because a ping that can't be
+ * delivered the loud way is still worth delivering the quiet way.
  *
  * @param {string} message
  * @param {(level:string, msg:string) => void} log
  * @param {any} [config]
+ * @param {{title?: string}} [meta]
  */
-function fireNotification(message, log, config) {
+function fireNotification(message, log, config, meta) {
   const delivery = config?.notifications?.delivery || 'app';
-  if (delivery === 'app') {
+  if (delivery === 'popup') {
+    if (firePopup(message, log, config, meta)) return;
+    log('warn', 'notify: popup failed, falling back to a banner');
+  }
+  if (delivery === 'popup' || delivery === 'app') {
     if (enqueueNotification(message, log, config)) return;
     // Queueing failed (unwritable data dir): fall through to osascript rather
     // than drop the ping entirely.
     log('warn', 'notify: falling back to osascript delivery');
   }
   fireViaOsascript(message, log);
+}
+
+/** Where the popup helper lives when config doesn't say. */
+const DEFAULT_POPUP_COMMAND = `${process.env.HOME || ''}/.local/bin/headsup`;
+
+/**
+ * Fire a click-to-dismiss dialog via the `headsup` helper (~/Projects/heads-up).
+ *
+ * Arguments go as an argv array, never through a shell — which is the whole
+ * reason this helper exists rather than another osascript string. A title with
+ * a quote or a backslash in it is just a string here.
+ *
+ * The helper returns as soon as the alert is queued; it does not wait for the
+ * click, so the collector is never blocked by a dialog nobody is looking at.
+ *
+ * @param {string} message
+ * @param {(level:string, msg:string) => void} log
+ * @param {any} [config]
+ * @param {{title?: string, body?: string}} [meta]
+ * @returns {boolean} true when the helper accepted the alert
+ */
+function firePopup(message, log, config, meta) {
+  const popup = config?.notifications?.popup || {};
+  const command = popup.command || DEFAULT_POPUP_COMMAND;
+  const args = [
+    '--title', meta?.title || 'AI Usage',
+    '--message', meta?.body || message,
+    '--source', 'ai-usage',
+  ];
+  if (popup.button) {
+    args.push('--button', popup.button);
+    if (popup.url) args.push('--url', popup.url);
+  }
+  try {
+    execFileSync(command, args, { timeout: 5000, stdio: 'ignore' });
+    return true;
+  } catch (err) {
+    // Exit 3 means "queued, but the app isn't installed" — the alert is not
+    // lost, so don't also fire a banner for the same event.
+    if (err && /** @type {any} */ (err).status === 3) {
+      log('warn', 'notify: Heads Up is not installed; alert queued for next run');
+      return true;
+    }
+    log('warn', `notify: popup helper failed: ${(err && err.message) || err}`);
+    return false;
+  }
 }
 
 /**

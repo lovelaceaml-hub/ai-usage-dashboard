@@ -159,3 +159,31 @@ enum StatusHelpers {
         return String(Int(value.rounded()))
     }
 }
+
+/// Composes the menu-bar tooltip line for one provider. A pure function of the
+/// status data — kept out of MenuController so it can be exercised headlessly,
+/// without a status item or a running app.
+enum TooltipText {
+    /// `primary` is the window the ring represents; `binding` is a window
+    /// sitting at 100% that still holds the provider back. Both reset times are
+    /// wall-clock, never a countdown: "resets 7:29 PM" is what you plan around.
+    static func line(letter: String, display: String, primary: Window, binding: Window?) -> String {
+        let u = primary.utilization ?? 0
+        let remaining = Int(max(0, min(100, 100 - u)).rounded())
+        var line = "\(letter) \(display) — \(remaining)% left"
+
+        let label = primary.label ?? primary.key ?? "window"
+        if let resets = primary.resetsFriendly ?? StatusHelpers.friendlyTime(primary.resetsAt) {
+            line += " · \(label) resets \(resets)"
+        }
+
+        // Only worth a second clause when it is a *different* window: when the
+        // ring's own window is the maxed one, the clause above already said it.
+        if let binding, binding.key != primary.key,
+           let bindingResets = binding.resetsFriendly ?? StatusHelpers.friendlyTime(binding.resetsAt) {
+            let bindingLabel = binding.label ?? binding.key ?? "another window"
+            line += " · \(bindingLabel) maxed until \(bindingResets)"
+        }
+        return line
+    }
+}

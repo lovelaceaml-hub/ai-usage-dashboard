@@ -102,6 +102,28 @@ export function formatCountdown(iso, now = new Date()) {
   return `in ${mins}m`;
 }
 
+/** How close a reset has to be before the dashboard calls it out. */
+export const RESET_SOON_MS = 60 * 60 * 1000;
+
+/** "soon" when a reset lands within RESET_SOON_MS, null when it is further
+ * out, already past, or unknown. Drives the urgency colour on the countdown
+ * chip and the Overview reset line, and the "resetting soon" banners.
+ *
+ * Deliberately returns nothing for a past reset: callers only ever render an
+ * urgency alongside a live countdown, and formatCountdown is already null by
+ * then, so a separate "expired" urgency would be unreachable styling.
+ * @param {string|null|undefined} iso
+ * @param {Date} [now]
+ */
+export function resetUrgency(iso, now = new Date()) {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const diffMs = d.getTime() - now.getTime();
+  if (diffMs <= 0 || diffMs > RESET_SOON_MS) return null;
+  return 'soon';
+}
+
 /** How long ago an ISO timestamp was, for "Updated 12s ago" footers.
  * @param {string|null|undefined} iso
  * @param {Date} [now]
@@ -232,8 +254,12 @@ export function limitGaugeBar({ label, pct, resetsAt, stale, expired, suspect, m
   const modelsHtml = Array.isArray(models) && models.length
     ? `<div class="lg-bar__models">${models.map((m) => `<span class="lg-bar__model-chip">${escapeHtml(m)}</span>`).join('')}</div>`
     : '';
+  // Within the hour the chip switches to the warning tokens — relief is close
+  // enough to plan around. Colour is never the only signal; the chip still
+  // spells out "Resets in 34m".
+  const urgency = countdown ? resetUrgency(resetsAt) : null;
   const countdownChipHtml = countdown
-    ? `<span class="lg-bar__countdown-chip">${escapeHtml(`Resets ${countdown}`)}</span>`
+    ? `<span class="lg-bar__countdown-chip"${urgency ? ` data-urgency="${urgency}"` : ''}>${escapeHtml(`Resets ${countdown}`)}</span>`
     : '';
   return `<div class="lg-bar" data-status="${status}"${stale ? ' data-stale="true"' : ''}>
     <div class="lg-bar__row">
@@ -273,6 +299,9 @@ export function limitGaugeRing({ label, pct, resetsAt, stale, expired, suspect }
     : resetAbs
     ? `${stale ? 'as of' : 'resets'} ${resetAbs}`
     : 'no data yet';
+  // Same within-the-hour emphasis as the bar variant, but only for a window
+  // whose reset time we actually trust right now.
+  const ringUrgency = !isExpired && !isSuspect && !stale ? resetUrgency(resetsAt) : null;
   return `<div class="lg-ring-group">
     <div class="lg-ring" data-status="${status}"${stale ? ' data-stale="true"' : ''}>
       <svg viewBox="0 0 64 64">
@@ -281,7 +310,7 @@ export function limitGaugeRing({ label, pct, resetsAt, stale, expired, suspect }
       </svg>
       <div class="lg-ring__value">${pctText}</div>
     </div>
-    <div class="lg-ring-meta"><span class="lg-ring-meta__label">${escapeHtml(label)}</span><span class="lg-ring-meta__reset">${escapeHtml(resetText)}</span></div>
+    <div class="lg-ring-meta"><span class="lg-ring-meta__label">${escapeHtml(label)}</span><span class="lg-ring-meta__reset"${ringUrgency ? ` data-urgency="${ringUrgency}"` : ''}>${escapeHtml(resetText)}</span></div>
   </div>`;
 }
 

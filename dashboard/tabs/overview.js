@@ -7,7 +7,8 @@
  */
 import {
   providerChip, limitGaugeRing, alertBanner, emptyState,
-  formatAgo, PROVIDER_LABELS, PLAN_LABELS,
+  formatAgo, formatCountdown, formatResetAbsolute, resetUrgency,
+  PROVIDER_LABELS, PLAN_LABELS,
 } from '../lib.js';
 
 // Preferred display order, then anything else (new/unlisted providers)
@@ -47,10 +48,16 @@ export function renderOverview(panel, state) {
   const providers = status.providers || {};
   const alerts = Array.isArray(status.alerts) ? status.alerts : [];
 
-  const alertsHtml = alerts.length
+  // Threshold alerts first (a problem), then resets landing within the hour
+  // (relief). A maxed window that resets in 20 minutes deliberately shows
+  // both — together they say "you're out, and it's nearly over".
+  const bannersHtml = alerts.map((a) => renderAlert(a, providers)).join('')
+    + renderResetSoonBanners(providers);
+
+  const alertsHtml = bannersHtml
     ? `<div class="dash-section">
         <div class="dash-alerts">
-          ${alerts.map((a) => renderAlert(a, providers)).join('')}
+          ${bannersHtml}
         </div>
       </div>`
     : '';
@@ -85,6 +92,31 @@ function renderAlert(alert, providers) {
       : `Getting close to the limit on this window — worth keeping an eye on it.`,
     time,
   });
+}
+
+/** Banners for every live window whose reset lands within the hour — the
+ * "relief is close" counterpart to the threshold alerts. Skipped for stale,
+ * expired and suspect windows, whose reset times aren't trustworthy enough to
+ * promise a time on. */
+function renderResetSoonBanners(providers) {
+  const out = [];
+  for (const provider of orderedProviders(providers)) {
+    const data = providers[provider];
+    if (!data || data.stale) continue;
+    for (const w of Array.isArray(data.windows) ? data.windows : []) {
+      if (w.expired || w.suspect) continue;
+      if (resetUrgency(w.resetsAt) !== 'soon') continue;
+      const countdown = formatCountdown(w.resetsAt);
+      if (!countdown) continue;
+      const abs = formatResetAbsolute(w.resetsAt);
+      out.push(alertBanner({
+        level: 'info',
+        label: `${PROVIDER_LABELS[provider] || provider} — ${w.label} resets soon`,
+        message: `This window resets ${countdown}${abs ? ` (${abs})` : ''}.`,
+      }));
+    }
+  }
+  return out.join('');
 }
 
 function renderProviderCard(provider, data) {

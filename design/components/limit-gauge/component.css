@@ -67,6 +67,15 @@
   white-space: nowrap;
 }
 
+/* Resetting within the hour. Swaps the neutral accent wash for the warning
+   tokens so "relief is close" is legible at a glance — the chip text still
+   names the exact countdown, so colour is reinforcement, not the message. */
+.lg-bar__countdown-chip[data-urgency="soon"] {
+  background: var(--status-warning-bg);
+  color: var(--status-warning-text);
+  font-weight: var(--weight-semibold);
+}
+
 .lg-bar__track {
   height: 12px;
   border-radius: var(--radius-full);
@@ -243,6 +252,14 @@
   line-height: var(--text-sm-lh);
   font-weight: var(--weight-medium);
   color: var(--text-primary);
+}
+
+/* Same within-the-hour emphasis as the bar variant's countdown chip. Only set
+   on windows with a trustworthy live reset time, so it never fights the stale
+   rule below. */
+.lg-ring-meta__reset[data-urgency="soon"] {
+  color: var(--status-warning-text);
+  font-weight: var(--weight-semibold);
 }
 
 .lg-ring[data-stale="true"] ~ .lg-ring-meta .lg-ring-meta__reset {

@@ -1003,6 +1003,39 @@ test('status-writer.buildStatus: past resetsAt yields null resetsCountdown but k
   assert.ok(win.resetsFriendly, 'resetsFriendly still present (absolute time is honest regardless of expiry)');
 });
 
+test('status-writer.buildStatus: null resetsAt yields null for both reset strings', (t) => {
+  // Claude's statusline fallback deliberately drops fabricated reset times
+  // (providers/claude.js isFabricatedReset), so a live window with utilization
+  // but no reset time is a normal state. The menu bar renders "No reset time
+  // yet" off the back of these nulls, so they must not become strings.
+  const providerStates = {
+    claude: {
+      ok: true,
+      stale: false,
+      lastSuccessAt: '2026-07-15T12:00:00Z',
+      error: null,
+      parseErrors: 0,
+      windows: [
+        { key: 'five_hour', label: '5-hour', utilization: 42, resetsAt: null }
+      ],
+      meta: {}
+    }
+  };
+
+  const config = {
+    ...testConfig,
+    providers: { claude: { enabled: true } },
+    menubar: { providerLabels: { claude: 'C' } }
+  };
+
+  const win = buildStatus({ config, providerStates }).providers.claude.windows[0];
+
+  assert.strictEqual(win.resetsAt, null, 'resetsAt stays null');
+  assert.strictEqual(win.resetsFriendly, null, 'no fabricated absolute time');
+  assert.strictEqual(win.resetsCountdown, null, 'no fabricated countdown');
+  assert.strictEqual(win.utilization, 42, 'the usage number is still reported');
+});
+
 test('status-writer.buildStatus menubar title segment includes a compact soonest-reset countdown', (t) => {
   const soonReset = new Date(Date.now() + (2 * 3600000 + 15 * 60000)).toISOString(); // in 2h15m
   const providerStates = {

@@ -16,7 +16,19 @@
     "notifyOnReset": true,
     "resetPingMode": "every",
     "resetPingProviders": ["claude", "codex"],
-    "delivery": "app"
+    "deliveryComment": "'popup' = a Heads Up dialog that stays until clicked (~/Projects/heads-up). 'app' = a banner that fades. 'osascript' = a banner attributed to Script Editor. Each falls back to the next if it fails. Switch to 'app' if the dialogs get tiring — Claude's 5-hour window rolls over about 5 times on a working day.",
+    "delivery": "popup",
+    "popup": {
+      "command": "/Users/anthony/.local/bin/headsup",
+      "button": "Open dashboard",
+      "url": "http://127.0.0.1:8990"
+    },
+    "surpriseRefillComment": "Catches a quota top-up that does NOT move the window's reset time — the 'gifted' refills Codex sometimes grants. The rollover check can't see those: it only ever looks at the reset boundary, never at utilization. Fires when usage falls from >= dropFrom to <= dropTo while the boundary stays put.",
+    "surpriseRefill": {
+      "enabled": true,
+      "dropFrom": 50,
+      "dropTo": 5
+    }
   },
   "providers": {
     "claude": { "enabled": true, "staleAfterMin": 60, "frozenAfterHours": 6, "autoRefresh": { "enabled": true, "intervalHours": 4, "cooldownMin": 60 } },
