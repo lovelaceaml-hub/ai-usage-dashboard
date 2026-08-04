@@ -184,6 +184,24 @@ html, body {
   grid-template-columns: 1.8fr 1.6fr 100px;
 }
 
+/* ---- per-model effort/speed table ---- */
+.perf-scroll {
+  overflow-x: auto;
+}
+
+.performance-table {
+  min-width: 760px;
+}
+
+.performance-row {
+  grid-template-columns: 1.35fr 1.1fr 1.3fr 1fr 0.9fr 0.9fr;
+}
+
+.performance-secondary {
+  color: var(--text-secondary);
+  font-size: var(--text-xs-size);
+}
+
 /* ---- charts (History tab) ---- */
 .dash-chart-wrap {
   width: 100%;

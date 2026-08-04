@@ -251,10 +251,10 @@ for the current weekly period:
   than a plain rolling week. If no weekly window with a `resetsAt` exists (for example
   Claude's statusline-fallback source, which can report windows with a null `resetsAt`),
   it falls back to a rolling 7-days-ago from now.
-  - For **Codex**, the four named model slugs (`gpt-5.6-sol/terra/luna/mini`, constant
-    `CODEX_NAMED_MODELS`) are always included, 0 tokens when unused this week, sorted
-    tokens-descending; any other Codex model slug (e.g. `codex-auto-review`) is summed
-    into one `"Other"` row appended last, only when its total is > 0.
+  - For **Codex**, the seven catalog rows (`GPT-5.6 Sol`, `GPT-5.6 Terra`, `GPT-5.6
+    Luna`, `GPT-5.5`, `GPT-5.4 Mini`, `GPT-5.3 Codex Spark`, and `Internal auto review`)
+    are always included, independently, with 0 tokens when unused this week. Unknown
+    raw ids remain separate rows; nothing is folded into `"Other"`.
   - For **Claude**, whatever models actually have rows are listed, biggest-first.
   - **Antigravity** has no `daily_rollups` rows (no per-request stream), so this is
     always `[]` — same as any db error, which is swallowed defensively so a broken
@@ -276,6 +276,28 @@ for the current weekly period:
   (including honoring an explicit `resetsAt`), Antigravity's empty array, and the
   no-db-provided case. Total test count: **184** (up from 178).
 
+### Independent model catalog and turn metrics (2026-08-03)
+
+Model names now come from `collector/lib/model-catalog.js`, which is shared by the
+collector's status writer and mirrored by `dashboard/lib.js`. Raw ids remain in
+`usage_events` and `turn_metrics`; only the display label is translated. This keeps
+historical records accurate while making the seven intended Codex rows stable in the
+dashboard and menu-bar card, including rows with zero use.
+
+The new `turn_metrics` table stores one upserted record per provider and turn. Codex
+reads effort and service tier from `turn_context`/`thread_settings_applied`, then reads
+completion time and first-token time from `task_complete`. Output tokens per second are
+calculated from output tokens and the measured generation interval. Claude contributes
+the effort, native speed mode, and output tokens present in its usage object; its local
+records currently do not expose numeric turn timings. Antigravity stays explicitly
+unsupported because it has no per-request stream.
+
+`GET /api/performance?days=30&provider=codex` returns the grouped measurements. The
+Codex and Claude provider tabs render the same data as an Effort and speed table, while
+the menu-bar tooltip adds a compact latest-turn summary. `node collector/main.js
+--backfill` replays existing local transcripts once, guarded by the
+`turn_metrics_backfill_v1` metadata key, so the maintenance command is safe to repeat.
+
 ### `data/` — everything the app collects, all local
 
 `usage.db` (a SQLite database file — every individual usage event plus the daily/hourly
@@ -286,9 +308,9 @@ history, not code — losing it would only cost history, not functionality.
 
 ### `tests/`
 
-Test files under `tests/*.test.js` (184 tests total as of the last verified run — up from
-178 the prior session, with new coverage this session for the weekly per-model breakdown
-in `tests/weekly-models.test.js`) covering the providers, the database layer, the
+Test files under `tests/*.test.js` (233 tests total as of the latest verified run — up from
+184 after adding independent catalog, performance, backfill, API, and menu-bar coverage)
+cover the providers, the database layer, the
 status-writer's honesty logic, the statusline hook, the advisor, and the dashboard's
 static-file serving. Run them with:
 

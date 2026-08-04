@@ -18,7 +18,7 @@
 
 import os from 'node:os';
 import path from 'node:path';
-import { readNewLines } from '../lib/jsonl-cursor.js';
+import { readNewLines, makeLoopYielder } from '../lib/jsonl-cursor.js';
 import {
   enumerateClaudeFiles,
   accumulateEnrichment,
@@ -46,10 +46,12 @@ export async function reenrichClaudeSessions(db, ctx) {
   /** @type {Record<string, any>} */
   const meta = {};
   let scanned = 0;
+  const maybeYield = makeLoopYielder(25);
 
   try {
     const files = await enumerateClaudeFiles(projectsDir);
     for (const file of files) {
+      await maybeYield();
       let result;
       try {
         result = readNewLines(file.path, null); // full read, cursor untouched
@@ -57,6 +59,7 @@ export async function reenrichClaudeSessions(db, ctx) {
         continue;
       }
       for (const { text } of result.lines || []) {
+        await maybeYield();
         let obj;
         try {
           obj = JSON.parse(text);

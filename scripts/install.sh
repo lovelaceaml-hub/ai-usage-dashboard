@@ -109,11 +109,15 @@ launchctl kickstart "$GUI_DOMAIN/$APP_LABEL" 2>/dev/null || true
 # --- 7. Verify ----------------------------------------------------------------
 log "Verifying…"
 ok_status=""
-for i in $(seq 1 20); do
+# A first launch may apply an index to an existing local history database before
+# the collector can answer. Later launches are normally much faster, but keep
+# the verification window long enough for that one-time local migration.
+VERIFY_TIMEOUT_SEC=120
+for i in $(seq 1 "$VERIFY_TIMEOUT_SEC"); do
   if curl -sf --max-time 2 http://127.0.0.1:8990/api/status >/dev/null 2>&1; then ok_status=yes; break; fi
   sleep 1
 done
-[ -n "$ok_status" ] || fail "Collector did not answer on http://127.0.0.1:8990 within 20s. Check $PROJECT/data/launchd-collector.log"
+[ -n "$ok_status" ] || fail "Collector did not answer on http://127.0.0.1:8990 within ${VERIFY_TIMEOUT_SEC}s. Check $PROJECT/data/launchd-collector.log"
 
 if [ -f "$PROJECT/data/status.json" ]; then
   AGE=$(( $(date +%s) - $(stat -f %m "$PROJECT/data/status.json") ))

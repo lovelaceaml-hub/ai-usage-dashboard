@@ -125,8 +125,13 @@ final class MenuController: NSObject, NSMenuDelegate {
         guard let w = primaryWindow(name: name, provider: p), w.utilization != nil else {
             return "\(letter) \(display) — no data yet"
         }
-        return TooltipText.line(letter: letter, display: display, primary: w,
-                                binding: bindingMaxedWindow(provider: p))
+        var line = TooltipText.line(letter: letter, display: display, primary: w,
+                                    binding: bindingMaxedWindow(provider: p))
+        if let latest = p?.latestTurn,
+           let summary = StatusHelpers.latestTurnSummary(latest) {
+            line += " · " + summary
+        }
+        return line
     }
 
     /// The representative "how much headroom is LEFT" value for a provider's

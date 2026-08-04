@@ -7,6 +7,7 @@
  *   node collector/main.js            run forever (scheduler + HTTP server)
  *   node collector/main.js --once     one collect round, write status.json, print it, exit 0
  *   node collector/main.js --rebuild  rebuild daily_rollups from usage_events, exit 0
+ *   node collector/main.js --backfill replay local transcripts for model labels/metrics, exit 0
  *
  * This process is meant to run unattended for months under launchd. Every
  * tick is guarded so a single provider hiccup never takes the daemon down.
@@ -20,7 +21,16 @@ import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 
-import { openDb, upsertEvents, recordSnapshots, getCursor, saveCursor, applyEnrichment } from './lib/db.js';
+import {
+  openDb,
+  upsertEvents,
+  upsertTurnMetrics,
+  recordSnapshots,
+  saveCursor,
+  getMeta,
+  setMeta,
+  applyEnrichment,
+} from './lib/db.js';
 import { applyEvents, rebuildAll } from './lib/rollups.js';
 import { ProviderError } from './lib/provider-error.js';
 import { buildStatus, writeStatus, isExpiredWindow } from './lib/status-writer.js';
@@ -194,9 +204,43 @@ for (const name of enabledProviders) {
   };
 }
 
+// A cold launch checks every Claude/Codex transcript path. Reading the cursor
+// and its line-count metadata with two SQLite statements per file made that
+// first pass unnecessarily slow, so keep the small cursor index in memory for
+// the daemon lifetime and persist changes through the existing db helper.
+const cursorCache = new Map();
+let cursorCacheLoaded = false;
+
+function loadCursorCache() {
+  if (cursorCacheLoaded) return;
+  const lineCounts = new Map();
+  for (const row of db.prepare('SELECT key, value FROM meta').all()) {
+    if (typeof row.key === 'string' && row.key.startsWith('lineCount:')) {
+      lineCounts.set(row.key.slice('lineCount:'.length), Number(row.value) || 0);
+    }
+  }
+  for (const row of db.prepare('SELECT path, inode, bytes_read, mtime FROM file_cursors').all()) {
+    cursorCache.set(row.path, {
+      inode: row.inode == null ? null : Number(row.inode),
+      bytesRead: Number(row.bytes_read) || 0,
+      mtime: row.mtime == null ? null : String(row.mtime),
+      lineCount: lineCounts.get(row.path) || 0,
+    });
+  }
+  cursorCacheLoaded = true;
+}
+
 const cursorStore = {
-  get: (/** @type {string} */ p) => getCursor(db, p),
-  save: (/** @type {string} */ p, /** @type {any} */ c) => saveCursor(db, p, c),
+  get: (/** @type {string} */ p) => {
+    loadCursorCache();
+    const cursor = cursorCache.get(p);
+    return cursor ? { ...cursor } : null;
+  },
+  save: (/** @type {string} */ p, /** @type {any} */ c) => {
+    loadCursorCache();
+    cursorCache.set(p, c ? { ...c } : null);
+    saveCursor(db, p, c);
+  },
 };
 
 /**
@@ -288,6 +332,14 @@ function handleProviderError(name, err, source) {
 }
 
 let lastStatus = null;
+let initialRoundInProgress = false;
+try {
+  // Serve the last known snapshot immediately while a cold-start database scan
+  // finishes. The collector will replace it with a fresh snapshot below.
+  lastStatus = JSON.parse(fs.readFileSync(path.join(dataDir, 'status.json'), 'utf8'));
+} catch {
+  // First run: the server will briefly return null until the first status build.
+}
 
 function refreshStatus() {
   const alerts = computeAlerts();
@@ -373,7 +425,7 @@ async function collectProviderLimits(name) {
     } catch (err) {
       log('error', `${name}: recordSnapshots failed: ${(err && /** @type {any} */ (err).message) || err}`);
     }
-    refreshStatus();
+    if (!initialRoundInProgress) refreshStatus();
   } catch (err) {
     handleProviderError(name, err, 'limits');
   } finally {
@@ -382,13 +434,16 @@ async function collectProviderLimits(name) {
 }
 
 /** @param {string} name */
-async function collectProviderEvents(name) {
+async function collectProviderEvents(name, options = {}) {
   const state = providerStates[name];
-  if (state.inFlightEvents) return;
+  if (state.inFlightEvents) return false;
   state.inFlightEvents = true;
   const mod = PROVIDERS[name];
   try {
-    const { events, sessionMeta } = await mod.collectEvents(ctx, cursorStore);
+    const { events, turnMetrics, sessionMeta } = await mod.collectEvents(ctx, cursorStore, options);
+    if (turnMetrics && turnMetrics.length) {
+      upsertTurnMetrics(db, turnMetrics);
+    }
     if (events && events.length) {
       upsertEvents(db, events);
       applyEvents(db, events, config);
@@ -414,9 +469,11 @@ async function collectProviderEvents(name) {
       }
     }
     state.error = null;
-    refreshStatus();
+    if (!initialRoundInProgress) refreshStatus();
+    return true;
   } catch (err) {
     handleProviderError(name, err, 'events');
+    return false;
   } finally {
     try {
       state.parseErrors = typeof mod.getParseErrors === 'function' ? mod.getParseErrors() : 0;
@@ -427,6 +484,31 @@ async function collectProviderEvents(name) {
   }
 }
 
+const TURN_METRICS_BACKFILL_KEY = 'turn_metrics_backfill_v1';
+
+/**
+ * Replays the source transcripts once with the richer parsers. This is
+ * deliberately guarded by a DB meta key: it repairs existing model labels and
+ * fills historical turn metrics without redoing the work on every launch.
+ */
+async function backfillHistoricalUsage() {
+  if (getMeta(db, TURN_METRICS_BACKFILL_KEY) === '1') return;
+  log('info', 'Backfilling model labels and turn metrics from local transcripts...');
+  let complete = true;
+  for (const name of enabledProviders) {
+    log('info', `Backfill starting for ${name}...`);
+    const ok = await collectProviderEvents(name, { fullScan: true });
+    log('info', `Backfill ${name} ${ok ? 'complete' : 'failed'}.`);
+    if (!ok) complete = false;
+  }
+  if (complete) {
+    setMeta(db, TURN_METRICS_BACKFILL_KEY, '1');
+    log('info', 'Historical model/turn-metric backfill complete.');
+  } else {
+    log('warn', 'Historical backfill was incomplete; it will retry on the next launch.');
+  }
+}
+
 // ---------------------------------------------------------------------------
 // DB + CLI entry
 // ---------------------------------------------------------------------------
@@ -434,8 +516,13 @@ async function collectProviderEvents(name) {
 const args = process.argv.slice(2);
 const once = args.includes('--once');
 const rebuild = args.includes('--rebuild');
+const backfill = args.includes('--backfill');
 
 const db = openDb(dbPath);
+// Keep dashboard performance reads on a separate local SQLite handle. The collector's
+// ingestion/status work can hold its primary handle during a cold scan; a read-only
+// metrics request must not queue behind that work.
+const performanceDb = backfill || rebuild || once ? null : openDb(dbPath);
 
 const timers = [];
 /** @type {import('node:http').Server|null} */
@@ -451,6 +538,11 @@ function shutdown(signal) {
   clearTimers();
   const closeDbAndExit = () => {
     try {
+      performanceDb?.close();
+    } catch (err) {
+      log('warn', `error closing performance db: ${(err && /** @type {any} */ (err).message) || err}`);
+    }
+    try {
       db.close();
     } catch (err) {
       log('warn', `error closing db: ${(err && /** @type {any} */ (err).message) || err}`);
@@ -465,16 +557,32 @@ function shutdown(signal) {
 }
 
 async function initialRound() {
-  for (const name of enabledProviders) {
-    await collectProviderLimits(name);
+  initialRoundInProgress = true;
+  try {
+    for (const name of enabledProviders) {
+      await collectProviderLimits(name);
+    }
+    for (const name of enabledProviders) {
+      await collectProviderEvents(name);
+    }
+  } finally {
+    initialRoundInProgress = false;
+    refreshStatus();
   }
-  for (const name of enabledProviders) {
-    await collectProviderEvents(name);
-  }
-  refreshStatus();
 }
 
 async function main() {
+  if (backfill) {
+    await backfillHistoricalUsage();
+    try {
+      db.close();
+    } catch {
+      // ignore
+    }
+    process.exit(0);
+    return;
+  }
+
   if (rebuild) {
     log('info', 'Rebuilding rollups from usage_events...');
     rebuildAll(db, config);
@@ -486,6 +594,38 @@ async function main() {
     }
     process.exit(0);
     return;
+  }
+
+  if (!once) {
+    // Start HTTP before the first provider round. Transcript replay and SQLite
+    // cache warm-up can be slow on a cold launch; the dashboard should still open
+    // immediately and show the last known snapshot while that work completes.
+    log(
+      'info',
+      `AI usage collector starting on port ${config.port}; enabled providers: ${enabledProviders.join(', ') || '(none)'}`
+    );
+
+    try {
+      server = await startServer({
+        config,
+        db,
+        performanceDb,
+        getStatus: () => lastStatus,
+        hooks: {},
+      });
+    } catch (err) {
+      if (err && /** @type {any} */ (err).code === 'EADDRINUSE') {
+        log(
+          'error',
+          `Port ${config.port} is already in use — another collector daemon appears to still be ` +
+            `running. launchd will restart this process, but if the old instance never exits this ` +
+            `will keep failing; check for and stop the stale process holding the port. (${(err && /** @type {any} */ (err).message) || err})`
+        );
+        process.exit(1);
+        return;
+      }
+      throw err;
+    }
   }
 
   await initialRound();
@@ -537,32 +677,6 @@ async function main() {
     }
     process.exit(0);
     return;
-  }
-
-  log(
-    'info',
-    `AI usage collector starting on port ${config.port}; enabled providers: ${enabledProviders.join(', ') || '(none)'}`
-  );
-
-  try {
-    server = await startServer({
-      config,
-      db,
-      getStatus: () => lastStatus,
-      hooks: {},
-    });
-  } catch (err) {
-    if (err && /** @type {any} */ (err).code === 'EADDRINUSE') {
-      log(
-        'error',
-        `Port ${config.port} is already in use — another collector daemon appears to still be ` +
-          `running. launchd will restart this process, but if the old instance never exits this ` +
-          `will keep failing; check for and stop the stale process holding the port. (${(err && /** @type {any} */ (err).message) || err})`
-      );
-      process.exit(1);
-      return;
-    }
-    throw err;
   }
 
   if (config.providers && config.providers.claude && config.providers.claude.enabled) {

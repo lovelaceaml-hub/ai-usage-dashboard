@@ -78,10 +78,11 @@ written), not official percentages — they're for seeing which model is eating 
 not for judging exactly how much room is left (the bars above stay the trustworthy answer
 to that).
 
-- **Codex** always lists the same four models — **Sol, Terra, Luna, and Mini** — even if
-  one wasn't used at all this week (it just shows 0), so you can compare week to week
-  without the list jumping around. Anything else Codex used (for example, its automatic
-  review model) gets folded into one extra **"Other"** row at the bottom.
+- **Codex** always lists these seven rows independently, even when a model was unused
+  this week: **GPT-5.6 Sol**, **GPT-5.6 Terra**, **GPT-5.6 Luna**, **GPT-5.5**,
+  **GPT-5.4 Mini**, **GPT-5.3 Codex Spark**, and **Internal auto review**. Each row keeps
+  its own raw model id internally; unknown future ids also get their own row instead of
+  being folded into **"Other"**.
 - **Claude** lists whichever models it actually used this week, biggest usage first.
 - **Antigravity has no such list.** Its card is unchanged — Antigravity doesn't hand over
   usage figures per individual request, so there's nothing to break down by model here,
@@ -125,7 +126,11 @@ left" — the bars above are the only trustworthy answer to that question.
 Same idea as the Claude tab: official limit bars at the top (Codex reports these as
 account-wide — every model you use through Codex draws from the same pool, there's no
 separate bar per model), and locally-counted token breakdowns by model and by project
-below.
+below. The **Effort and speed** table keeps every catalog row visible and reports the
+reasoning effort used, provider speed mode or measured output speed, average time to
+first token, and average turn duration when available. These are local measurements,
+not provider performance guarantees. Claude gets the same table; Antigravity has no
+per-request stream to measure.
 
 ### Antigravity
 

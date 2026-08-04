@@ -152,25 +152,42 @@ export function formatTokens(n) {
   return String(Math.round(n));
 }
 
-/** Turns a raw model identifier (e.g. "claude-opus-4-8", "gpt-5.6-sol") into
- * a short, human label ("Opus 4.8", "Sol") without a hardcoded model list —
- * new model names keep working automatically.
- * @param {string} key
+/**
+ * Known Codex ids use the standard full labels everywhere in the dashboard.
+ * Keep this small browser-side mirror in sync with collector/lib/model-catalog.js;
+ * status.json also carries the same labels for the menu-bar app.
  */
+export const CODEX_MODEL_CATALOG = [
+  { id: 'gpt-5.6-sol', label: 'GPT-5.6 Sol' },
+  { id: 'gpt-5.6-terra', label: 'GPT-5.6 Terra' },
+  { id: 'gpt-5.6-luna', label: 'GPT-5.6 Luna' },
+  { id: 'gpt-5.5', label: 'GPT-5.5' },
+  { id: 'gpt-5.4-mini', label: 'GPT-5.4 Mini' },
+  { id: 'gpt-5.3-codex-spark', label: 'GPT-5.3 Codex Spark' },
+  { id: 'codex-auto-review', label: 'Internal auto review' },
+];
+const CODEX_MODEL_LABELS = new Map(CODEX_MODEL_CATALOG.map((entry) => [entry.id, entry.label]));
+
+/** Turns a raw model identifier into the standard or friendly display label. */
 export function formatModelName(key) {
   if (!key || key === 'unknown') return 'Unknown model';
+  if (CODEX_MODEL_LABELS.has(key)) return CODEX_MODEL_LABELS.get(key);
   let s = key;
   if (s.startsWith('claude-')) s = s.slice('claude-'.length);
   else if (s.startsWith('codex-')) s = s.slice('codex-'.length);
-  else s = s.replace(/^gpt-[\d.]+-/, '');
+  else s = s.replace(/^gpt-/, 'GPT-');
   s = s.replace(/-\d{8,}$/, ''); // drop a trailing date-stamp suffix
+  s = s.replace(/^(GPT-\d+(?:\.\d+)?)-(.+)$/, '$1 $2');
   s = s.replace(/-(\d+)-(\d+)$/, ' $1.$2'); // "opus-4-8" -> "opus 4.8"
   s = s.replace(/-(\d+)$/, ' $1'); // "fable-5" -> "fable 5"
-  return s
+  const gptPrefix = s.match(/^GPT-\d+(?:\.\d+)?\b/)?.[0] || '';
+  const words = s
+    .replace(gptPrefix, '')
     .split(/[\s-_]+/)
     .filter(Boolean)
     .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
     .join(' ');
+  return gptPrefix ? `${gptPrefix}${words ? ` ${words}` : ''}` : words;
 }
 
 export function formatDay(dayStr) {

@@ -77,7 +77,9 @@ export async function collectLimits(ctx) {
   // an idle session's stale value beat an active session's fresh one. Files with no
   // rate_limits yet (e.g. a brand-new session) are skipped, never fatal.
   const candidates = [];
+  const maybeYield = makeLoopYielder(10);
   for (const f of candidateFiles) {
+    await maybeYield();
     const snapshot = await readLastRateLimitSnapshotCached(f.path, { mtimeMs: f.mtimeMs, size: f.size });
     if (!snapshot) continue;
     candidates.push({ snapshot, mtimeMs: f.mtimeMs });
@@ -147,7 +149,9 @@ function buildWindowsFromSnapshot(rateLimits) {
 async function recentRolloutFiles(sessionsDir, horizonMs) {
   const files = await listRolloutFiles(sessionsDir);
   const stats = [];
+  const maybeYield = makeLoopYielder(25);
   for (const f of files) {
+    await maybeYield();
     let st;
     try {
       st = await stat(f);
@@ -354,6 +358,7 @@ async function fetchWhamUsage(codexDir) {
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
       Origin: "https://chatgpt.com",
     },
+    signal: AbortSignal.timeout(5000),
   });
   if (!res.ok) throw new Error(`wham/usage returned HTTP ${res.status}`);
 
@@ -442,15 +447,22 @@ function normalizeWhamWindow(key, raw) {
  * @param {{get(path: string): any, save(path: string, cursor: any): void}} cursorStore
  * @returns {Promise<{events: object[], cursors: Record<string, any>}>}
  */
-export async function collectEvents(ctx, cursorStore) {
+export async function collectEvents(ctx, cursorStore, options = {}) {
   const codexDir = ctx.config?.codexDir ?? path.join(os.homedir(), ".codex");
   const sessionsDir = path.join(codexDir, "sessions");
 
   const files = await listRolloutFiles(sessionsDir);
   const events = [];
+  const turnMetrics = [];
   const cursors = {};
+  const fullScan = Boolean(options.fullScan);
+  // Cold starts still inspect every rollout path to compare its cursor. Yield
+  // between files as well as between parsed lines so that the local dashboard
+  // remains responsive while a large session directory is warming the DB cache.
+  const maybeYield = makeLoopYielder(25);
 
   for (const filePath of files) {
+    await maybeYield();
     let stats;
     try {
       stats = await stat(filePath);
@@ -461,8 +473,10 @@ export async function collectEvents(ctx, cursorStore) {
 
     // PERF: the jsonl-cursor module's own cursor already carries {mtime, bytesRead}; skip
     // the read entirely when neither has moved since last time (nothing new to ingest).
-    const prevCursor = cursorStore.get(filePath) ?? null;
+    const persistedCursor = cursorStore.get(filePath) ?? null;
+    const prevCursor = fullScan ? null : persistedCursor;
     if (
+      !fullScan &&
       prevCursor &&
       typeof prevCursor.bytesRead === "number" &&
       prevCursor.mtime === stats.mtime.toISOString() &&
@@ -481,7 +495,9 @@ export async function collectEvents(ctx, cursorStore) {
     // we silently replay just that already-consumed byte range through a fresh parser to
     // rebuild its state before resuming incremental reads.
     const fileBasename = path.basename(filePath);
-    const parser = await getOrRebuildParser(filePath, fileBasename, prevCursor);
+    const parser = fullScan
+      ? createRolloutParser(fileBasename)
+      : await getOrRebuildParser(filePath, fileBasename, prevCursor);
 
     let result;
     try {
@@ -491,7 +507,6 @@ export async function collectEvents(ctx, cursorStore) {
       continue;
     }
 
-    const maybeYield = makeLoopYielder();
     for (const { lineNo, text } of result.lines ?? []) {
       await maybeYield(); // keep the daemon's HTTP server responsive during big batches
       if (!text || !text.trim()) continue;
@@ -504,13 +519,16 @@ export async function collectEvents(ctx, cursorStore) {
       const ts = typeof obj.timestamp === "string" ? obj.timestamp : null;
       const event = parser.feed(obj, lineNo, ts);
       if (event) events.push(event);
+      const metrics = parser.drainTurnMetrics();
+      if (metrics.length) turnMetrics.push(...metrics);
     }
 
     cursorStore.save(filePath, result.cursor ?? null);
     cursors[filePath] = result.cursor ?? null;
+    if (fullScan) parserCache.set(filePath, parser);
   }
 
-  return { events, cursors };
+  return { events, turnMetrics, cursors };
 }
 
 // In-memory cache of live parsers, one per rollout file, valid only for this process's
@@ -568,6 +586,7 @@ async function replayForState(filePath, uptoBytes, parser) {
       continue;
     }
     parser.feed(obj, lineNo, typeof obj.timestamp === "string" ? obj.timestamp : null);
+    parser.drainTurnMetrics();
     // Return value (a UsageEvent) is intentionally discarded here - replay only exists to
     // rebuild internal state, not to re-emit events already counted in a prior process.
   }
@@ -587,10 +606,16 @@ async function replayForState(filePath, uptoBytes, parser) {
  */
 export function createRolloutParser(fileBasename = "unknown") {
   let model = null;
+  let effort = null;
+  let speedMode = null;
+  let turnId = null;
+  let turnStartedAt = null;
+  let turnOutputTokens = 0;
   let lastTotals = null;
   let subagentActive = false;
   let sessionId = null;
   let project = null;
+  const pendingTurnMetrics = [];
 
   return {
     /**
@@ -615,18 +640,56 @@ export function createRolloutParser(fileBasename = "unknown") {
 
       if (obj.type === "turn_context") {
         if (typeof payload.model === "string") model = payload.model;
+        const nextTurnId = stringOrNull(payload.turn_id ?? payload.turnId);
+        if (!nextTurnId || nextTurnId !== turnId) {
+          turnId = nextTurnId || `${sessionId ?? fileBasename}:turn:${lineNo}`;
+          turnStartedAt = ts ?? obj.timestamp ?? new Date().toISOString();
+          turnOutputTokens = 0;
+          speedMode = null;
+        }
+        effort = firstString(payload.effort, payload.reasoning_effort, payload.collaboration_mode?.settings?.reasoning_effort);
+        speedMode = firstString(payload.service_tier, payload.collaboration_mode?.settings?.service_tier) || speedMode;
         subagentActive = false;
         return null;
       }
 
       if (payload.type === "thread_settings_applied") {
-        const m = payload.thread_settings?.model;
+        const settings = payload.thread_settings ?? {};
+        const m = settings.model;
         if (typeof m === "string") model = m;
+        effort = firstString(settings.reasoning_effort, settings.effort) || effort;
+        speedMode = firstString(settings.service_tier, settings.speed_tier) || speedMode;
         return null;
       }
 
       if (payload.type === "sub_agent_activity") {
         subagentActive = true;
+        return null;
+      }
+
+      if (payload.type === "task_complete") {
+        const completedAt = isoFromEpoch(payload.completed_at ?? payload.completedAt) || ts;
+        const durationMs = nonNegativeInteger(payload.duration_ms ?? payload.durationMs);
+        const timeToFirstTokenMs = nonNegativeInteger(
+          payload.time_to_first_token_ms ?? payload.timeToFirstTokenMs
+        );
+        const turnKey = stringOrNull(payload.turn_id ?? payload.turnId) || turnId || `${sessionId ?? fileBasename}:task:${lineNo}`;
+        pendingTurnMetrics.push({
+          provider: "codex",
+          turnId: turnKey,
+          sessionId: sessionId ?? fileBasename,
+          project: project ?? "codex",
+          model: model ?? "unknown",
+          effort,
+          speedMode,
+          startedAt: turnStartedAt,
+          completedAt,
+          durationMs,
+          timeToFirstTokenMs,
+          outputTokens: turnOutputTokens,
+          outputTokensPerSec: outputTokensPerSecond(turnOutputTokens, durationMs, timeToFirstTokenMs),
+          source: "codex_rollout",
+        });
         return null;
       }
 
@@ -655,6 +718,7 @@ export function createRolloutParser(fileBasename = "unknown") {
           reasoning_output_tokens: clamp0(current.reasoning_output_tokens - prev.reasoning_output_tokens),
         };
         lastTotals = current;
+        turnOutputTokens += delta.output_tokens;
 
         const totalDelta =
           delta.input_tokens + delta.cached_input_tokens + delta.output_tokens + delta.reasoning_output_tokens;
@@ -685,17 +749,38 @@ export function createRolloutParser(fileBasename = "unknown") {
 
     /** Snapshot the accumulated state so it can be persisted via cursorStore. */
     getState() {
-      return { model, lastTotals, subagentActive, sessionId, project };
+      return {
+        model,
+        effort,
+        speedMode,
+        turnId,
+        turnStartedAt,
+        turnOutputTokens,
+        lastTotals,
+        subagentActive,
+        sessionId,
+        project,
+      };
     },
 
     /** Restore accumulated state from a prior getState() snapshot. */
     setState(state) {
       if (!state || typeof state !== "object") return;
       if (typeof state.model === "string") model = state.model;
+      if (typeof state.effort === "string") effort = state.effort;
+      if (typeof state.speedMode === "string") speedMode = state.speedMode;
+      if (typeof state.turnId === "string") turnId = state.turnId;
+      if (typeof state.turnStartedAt === "string") turnStartedAt = state.turnStartedAt;
+      if (typeof state.turnOutputTokens === "number") turnOutputTokens = state.turnOutputTokens;
       if (state.lastTotals && typeof state.lastTotals === "object") lastTotals = state.lastTotals;
       if (typeof state.subagentActive === "boolean") subagentActive = state.subagentActive;
       if (typeof state.sessionId === "string") sessionId = state.sessionId;
       if (typeof state.project === "string") project = state.project;
+    },
+
+    /** Return and clear metrics emitted since the last call. */
+    drainTurnMetrics() {
+      return pendingTurnMetrics.splice(0, pendingTurnMetrics.length);
     },
   };
 }
@@ -706,4 +791,33 @@ function numOr0(v) {
 
 function clamp0(n) {
   return n > 0 ? n : 0;
+}
+
+function stringOrNull(value) {
+  return typeof value === "string" && value.trim() ? value : null;
+}
+
+function firstString(...values) {
+  for (const value of values) {
+    const result = stringOrNull(value);
+    if (result) return result;
+  }
+  return null;
+}
+
+function nonNegativeInteger(value) {
+  return Number.isFinite(Number(value)) && Number(value) >= 0 ? Math.round(Number(value)) : null;
+}
+
+function isoFromEpoch(value) {
+  const seconds = Number(value);
+  if (!Number.isFinite(seconds) || seconds <= 0) return null;
+  const date = new Date(seconds * 1000);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
+
+function outputTokensPerSecond(outputTokens, durationMs, timeToFirstTokenMs) {
+  if (!Number.isFinite(durationMs) || durationMs <= 0 || outputTokens <= 0) return null;
+  const generationMs = Math.max(1, durationMs - (timeToFirstTokenMs || 0));
+  return outputTokens / (generationMs / 1000);
 }

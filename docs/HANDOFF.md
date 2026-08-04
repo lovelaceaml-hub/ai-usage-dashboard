@@ -1,4 +1,4 @@
-# Handoff — read this first (updated 2026-07-31, end of thirteenth session)
+# Handoff — read this first (updated 2026-08-03, model catalog and metrics pass)
 
 > **Newest first (2026-07-31, thirteenth session):**
 > - **Reset pings are click-OK dialogs now**, not banners. `notifications.delivery` is
@@ -14,6 +14,16 @@
 > - **The dashboard flags resets under an hour** with an amber chip and an Overview banner.
 > - **Test count 228** (`npm test`), plus 12 Python tests in `~/Projects/heads-up`.
 > - Full detail in `docs/PROGRESS.md`, thirteenth session.
+
+> **Current implementation (2026-08-03):** the Codex catalog is now seven independent
+> display rows — `GPT-5.6 Sol`, `GPT-5.6 Terra`, `GPT-5.6 Luna`, `GPT-5.5`, `GPT-5.4
+> Mini`, `GPT-5.3 Codex Spark`, and `Internal auto review` — with zero-use rows kept
+> visible and unknown raw ids kept separate. `turn_metrics` stores effort, native speed
+> mode, first-token time, duration, and measured output speed where the provider exposes
+> them. The dashboard exposes `/api/performance`, the Claude/Codex tabs show the table,
+> and the menu-bar tooltip shows the latest turn. Run `node collector/main.js --backfill`
+> after installing this version to replay local history; the guard makes repeat runs
+> safe.
 
 
 > **Fastest correct picture:** this file for the briefing → `docs/PROGRESS.md` for the
@@ -31,16 +41,17 @@ reset times, per-model detail, history, alerts, and a model advisor. Collector d
 separate menu-bar items, one per provider, each with a ring gauge, and a right-click
 card that now also shows a weekly per-model usage breakdown) + dashboard at
 http://127.0.0.1:8990 (six tabs: Overview, Claude, Codex, Antigravity, History,
-Advisor). **184 tests** (`npm test`, Swift not covered). Private GitHub:
+Advisor). **233 tests** (`npm test`, Swift not covered). Private GitHub:
 `lovelaceaml-hub/ai-usage-dashboard`.
 
 ## Current state (all live and verified on this Mac)
 
-- **Eleventh session (2026-07-17, commit `3a267b0`): right-click card gains "This week
-  by model."** Below each provider's limit bars, the detail card now shows a small usage
-  bar + token count per model for the current weekly period (aligned to that provider's
-  weekly reset). Codex always lists Sol/Terra/Luna/Mini (0 when unused this week) plus an
-  "Other" row for anything else; Claude lists whichever models it used, biggest first;
+- **Historical eleventh session (2026-07-17, commit `3a267b0`): right-click card gains
+  "This week by model."** Below each provider's limit bars, the detail card now shows a
+  small usage bar + token count per model for the current weekly period (aligned to that
+  provider's weekly reset). The older Sol/Terra/Luna/Mini plus "Other" behavior described
+  in that session was superseded by the seven-row independent catalog above; Claude lists
+  whichever models it used, biggest first;
   Antigravity's card is unchanged (no per-request stream to break down by model). New
   `status.json` field `providers.<name>.weeklyModels`; new
   `collector/lib/db.js` `weeklyModelTotals` + `status-writer.js` `computeWeeklyModels`;

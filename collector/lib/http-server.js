@@ -9,7 +9,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { historyDaily, historySnapshots, historyHourly } from './db.js';
+import { historyDaily, historySnapshots, historyHourly, performanceSummary } from './db.js';
 import { backfillHourlyRollups } from './rollups.js';
 import { getAdvisorSummary } from '../advisor/weekly-report.js';
 
@@ -20,8 +20,11 @@ const DASHBOARD_DIR = path.resolve(__dirname, '..', '..', 'dashboard');
 // with the same traversal guard + extension whitelist as the dashboard.
 const DESIGN_DIR = path.resolve(__dirname, '..', '..', 'design');
 
-const TIMEZONE =
-  (Intl.DateTimeFormat().resolvedOptions().timeZone) || 'America/Los_Angeles';
+// Avoid resolving the full ICU locale table while the LaunchAgent is starting.
+// The app's local-day calculations already use the process timezone, and this
+// Mac is America/Los_Angeles; an explicit TZ environment value still wins when
+// the app is run on another machine.
+const TIMEZONE = process.env.TZ || 'America/Los_Angeles';
 
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -436,10 +439,11 @@ function buildAdvisor(db, config) {
  * @param {object} deps
  * @param {object} deps.config
  * @param {import('node:sqlite').DatabaseSync} deps.db
+ * @param {import('node:sqlite').DatabaseSync|null} [deps.performanceDb]
  * @param {() => object} deps.getStatus
  * @param {{onTestNotification?: () => Promise<object>|object}} deps.hooks
  */
-function handleRequest(req, res, { config, db, getStatus, hooks }) {
+function handleRequest(req, res, { config, db, performanceDb, getStatus, hooks }) {
   const url = new URL(req.url || '/', `http://127.0.0.1:${config.port}`);
   const pathname = url.pathname;
 
@@ -456,6 +460,17 @@ function handleRequest(req, res, { config, db, getStatus, hooks }) {
         const daily = historyDaily(db, { days, provider });
         const snapshots = historySnapshots(db, { days, provider });
         return sendJson(res, 200, { daily, snapshots });
+      } catch (err) {
+        return sendJson(res, 500, { error: String((err && err.message) || err) });
+      }
+    }
+
+    if (pathname === '/api/performance' && req.method === 'GET') {
+      const daysParam = Number(url.searchParams.get('days'));
+      const days = Number.isFinite(daysParam) && daysParam > 0 ? Math.floor(daysParam) : 30;
+      const provider = url.searchParams.get('provider') || undefined;
+      try {
+        return sendJson(res, 200, performanceSummary(performanceDb || db, { days, provider }));
       } catch (err) {
         return sendJson(res, 500, { error: String((err && err.message) || err) });
       }
@@ -522,11 +537,12 @@ function handleRequest(req, res, { config, db, getStatus, hooks }) {
  * @param {object} params
  * @param {object} params.config           parsed config.json
  * @param {import('node:sqlite').DatabaseSync} params.db
+ * @param {import('node:sqlite').DatabaseSync|null} [params.performanceDb]
  * @param {() => object} params.getStatus  returns the last-built status.json object
  * @param {{onTestNotification?: () => Promise<object>|object}} [params.hooks]
  * @returns {Promise<import('node:http').Server>} resolves once listening; rejects on listen error (e.g. EADDRINUSE)
  */
-export function startServer({ config, db, getStatus, hooks = {} }) {
+export function startServer({ config, db, performanceDb = null, getStatus, hooks = {} }) {
   // One-time hourly_rollups backfill from the pre-existing usage_events history
   // (guarded by a meta key, so this is a no-op on every start after the first).
   // Runs before we accept connections so /api/peak-hours has data immediately.
@@ -540,7 +556,7 @@ export function startServer({ config, db, getStatus, hooks = {} }) {
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
       try {
-        handleRequest(req, res, { config, db, getStatus, hooks });
+        handleRequest(req, res, { config, db, performanceDb, getStatus, hooks });
       } catch (err) {
         try {
           sendJson(res, 500, { error: String((err && err.message) || err) });

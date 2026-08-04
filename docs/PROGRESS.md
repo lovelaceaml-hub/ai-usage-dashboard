@@ -1,3 +1,31 @@
+# Project status — updated 2026-08-03: independent model catalog and performance metrics
+
+## Fourteenth session (2026-08-03): standard model names and independent usage metrics
+
+The Codex usage catalog now shows every intended model independently, using the exact
+interface labels **GPT-5.6 Sol**, **GPT-5.6 Terra**, **GPT-5.6 Luna**, **GPT-5.5**,
+**GPT-5.4 Mini**, **GPT-5.3 Codex Spark**, and **Internal auto review**. Raw model ids remain
+in SQLite for historical accuracy; known ids never fall into `Other`, and zero-use catalog
+rows stay visible. Unknown future ids remain separate and are labeled as unknown.
+
+The new `turn_metrics` table records local measurements when a provider exposes them:
+reasoning effort, native speed mode, time to first token, output tokens per second, turn
+duration, and output tokens. The dashboard's provider tabs show the full table; the menu-bar
+tooltip shows a compact latest-turn summary. Claude's local records currently provide effort,
+speed mode, and output tokens but not reliable numeric turn timings, so those cells remain
+blank rather than being guessed.
+
+Existing Claude and Codex transcripts were replayed with `node collector/main.js --backfill`.
+The `turn_metrics_backfill_v1` guard makes the operation safe to repeat. The default Codex
+configuration keeps the app local-only (`networkFallback: false`).
+
+**Verification:** `npm test` passed **233/233**; the Swift release build passed; the installer
+passed and the LaunchAgents are running. Live `/api/performance` checks returned HTTP 200 for
+both Claude and Codex, with the seven independent Codex rows present and GPT-5.5/GPT-5.4 Mini
+visible at zero use.
+
+---
+
 # Project status — updated 2026-07-31: reset pings are dialogs now, and reset times are visible
 
 ## Thirteenth session (2026-07-31): click-OK dialogs, visible reset times, surprise refills

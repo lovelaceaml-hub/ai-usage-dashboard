@@ -3,7 +3,7 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseAssistantLine, getParseErrors, isFabricatedReset } from '../collector/providers/claude.js';
+import { parseAssistantLine, parseTurnMetric, getParseErrors, isFabricatedReset } from '../collector/providers/claude.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -172,6 +172,34 @@ test('claude.parseAssistantLine normalizes tokens to 0', (t) => {
   assert.strictEqual(event.output, 0, 'undefined output becomes 0');
   assert.strictEqual(event.cacheCreation, 0, 'invalid cache becomes 0');
   assert.strictEqual(event.webSearch, 0, 'NaN web_search becomes 0');
+});
+
+test('claude.parseTurnMetric keeps effort and native speed mode', () => {
+  const line = {
+    type: 'assistant',
+    model: 'claude-sonnet-5',
+    effort: 'medium',
+    message: {
+      id: 'msg-metrics',
+      usage: {
+        input_tokens: 20,
+        output_tokens: 40,
+        speed: 'standard',
+        service_tier: 'standard',
+      },
+    },
+    timestamp: '2026-08-03T12:00:00Z',
+    sessionId: 'sess-metrics',
+  };
+  const event = parseAssistantLine(line, { sessionId: 'sess-metrics', project: 'test', lineNo: 1 });
+  const metric = parseTurnMetric(line, event);
+  assert.ok(metric);
+  assert.strictEqual(metric.model, 'claude-sonnet-5');
+  assert.strictEqual(metric.effort, 'medium');
+  assert.strictEqual(metric.speedMode, 'standard');
+  assert.strictEqual(metric.outputTokens, 40);
+  assert.strictEqual(metric.durationMs, null);
+  assert.strictEqual(metric.timeToFirstTokenMs, null);
 });
 
 test('claude.getParseErrors resets counter', (t) => {

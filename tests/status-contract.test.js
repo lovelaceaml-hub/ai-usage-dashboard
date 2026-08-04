@@ -123,6 +123,17 @@ test('status-contract: full shape with every optional field populated', () => {
     assertType(p.parseErrors, 'number', `${name}.parseErrors`);
     assertNullableType(p.source, 'string', `${name}.source`);
     assertNullableType(p.hint, 'string', `${name}.hint`);
+    assertNullableType(p.latestTurn, 'object', `${name}.latestTurn`);
+    if (p.latestTurn) {
+      assertNullableType(p.latestTurn.model, 'string', `${name}.latestTurn.model`);
+      assertNullableType(p.latestTurn.effort, 'string', `${name}.latestTurn.effort`);
+      assertNullableType(p.latestTurn.speedMode, 'string', `${name}.latestTurn.speedMode`);
+      assertNullableType(p.latestTurn.outputTokensPerSec, 'number', `${name}.latestTurn.outputTokensPerSec`);
+      assertNullableType(p.latestTurn.timeToFirstTokenMs, 'number', `${name}.latestTurn.timeToFirstTokenMs`);
+      assertNullableType(p.latestTurn.durationMs, 'number', `${name}.latestTurn.durationMs`);
+      assertType(p.latestTurn.outputTokens, 'number', `${name}.latestTurn.outputTokens`);
+      assertNullableType(p.latestTurn.completedAt, 'string', `${name}.latestTurn.completedAt`);
+    }
     assertType(p.windows, 'array', `${name}.windows`);
     assertNullableType(p.extraUsage, 'object', `${name}.extraUsage`);
     assertNullableType(p.credits, 'object', `${name}.credits`);

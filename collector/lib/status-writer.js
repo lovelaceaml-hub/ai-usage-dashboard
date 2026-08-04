@@ -8,7 +8,14 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { todayTotals, lastUtilizationChangeAt, eventCountSince, weeklyModelTotals } from './db.js';
+import {
+  todayTotals,
+  lastUtilizationChangeAt,
+  hasEventSince,
+  weeklyModelTotals,
+  latestTurnMetric,
+} from './db.js';
+import { CODEX_MODEL_CATALOG, formatModelName } from './model-catalog.js';
 
 /**
  * @typedef {Object} LimitWindow
@@ -80,8 +87,7 @@ export function detectSuspectWindows(db, providerName, state, config, now) {
       const changedMs = new Date(changedAt).getTime();
       if (!Number.isFinite(changedMs)) continue;
       if (now.getTime() - changedMs <= frozenAfterMs) continue;
-      const count = eventCountSince(db, providerName, changedAt);
-      if (count > 0) suspect.add(w.key);
+      if (hasEventSince(db, providerName, changedAt)) suspect.add(w.key);
     } catch {
       // defensive: freeze detection is a nice-to-have, never block status.json
     }
@@ -371,36 +377,6 @@ function buildMenubar(config, providerStates, generatedAt, suspectSets = {}) {
 }
 
 /**
- * Turns a raw model identifier (e.g. "claude-opus-4-8", "gpt-5.6-sol") into a
- * short, human label ("Opus 4.8", "Sol") without a hardcoded model list — new
- * model names keep working automatically. Ported verbatim from
- * dashboard/lib.js's formatModelName so the menu bar shows the same names the
- * dashboard does; do not let the two drift.
- * @param {string} key
- */
-function formatModelName(key) {
-  if (!key || key === 'unknown') return 'Unknown model';
-  let s = key;
-  if (s.startsWith('claude-')) s = s.slice('claude-'.length);
-  else if (s.startsWith('codex-')) s = s.slice('codex-'.length);
-  else s = s.replace(/^gpt-[\d.]+-/, '');
-  s = s.replace(/-\d{8,}$/, ''); // drop a trailing date-stamp suffix
-  s = s.replace(/-(\d+)-(\d+)$/, ' $1.$2'); // "opus-4-8" -> "opus 4.8"
-  s = s.replace(/-(\d+)$/, ' $1'); // "fable-5" -> "fable 5"
-  return s
-    .split(/[\s-_]+/)
-    .filter(Boolean)
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join(' ');
-}
-
-// The four Codex model slugs the menu-bar card always lists, in this
-// preferred order (before the usage-desc/zero-last sort is applied), plus
-// the "Other" bucket every other codex model (codex-auto-review, unknown,
-// future slugs, ...) gets folded into.
-const CODEX_NAMED_MODELS = ['gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.6-mini'];
-
-/**
  * Finds this provider's weekly limit window (the one whose reset date anchors
  * the "past week" period) and returns the local calendar day the window
  * started — i.e. resetsAt minus 7 days. Falls back to a rolling 7-days-ago
@@ -429,10 +405,9 @@ function weeklyWindowCutoffDay(providerName, state, now) {
 /**
  * Builds providers.<name>.weeklyModels: each model's (input+output) token
  * total over the past weekly-reset-aligned window, sorted by tokens
- * descending. Codex always lists Sol/Terra/Luna/Mini (0 tokens if unused,
- * with any zero-token named models sorted after the non-zero ones) plus an
- * "Other" bucket for every other codex model slug, which is always last when
- * present. Claude lists whatever models actually have rows. Antigravity (no
+ * descending. Codex always lists every catalog model (0 tokens if unused),
+ * followed by any future/unrecognised raw ids as independent rows. Claude
+ * lists whatever models actually have rows. Antigravity (no
  * daily_rollups rows) and any db error both yield [] — this must never block
  * status.json, same defensive style as the todayTotals call above.
  * @param {import('node:sqlite').DatabaseSync} db
@@ -445,21 +420,20 @@ function computeWeeklyModels(db, name, state, now) {
   try {
     const cutoff = weeklyWindowCutoffDay(name, state, now);
     const rows = weeklyModelTotals(db, name, cutoff);
-    if (!rows.length) return [];
+    if (name !== 'codex' && !rows.length) return [];
 
     if (name === 'codex') {
       const byModel = new Map(rows.map((r) => [r.model, r.tokens]));
-      const named = CODEX_NAMED_MODELS.map((key) => ({
-        model: formatModelName(key),
-        tokens: byModel.get(key) || 0,
+      const knownIds = new Set(CODEX_MODEL_CATALOG.map((entry) => entry.id));
+      const named = CODEX_MODEL_CATALOG.map((entry) => ({
+        model: entry.label,
+        tokens: byModel.get(entry.id) || 0,
       }));
-      named.sort((a, b) => b.tokens - a.tokens);
-      const otherTokens = rows
-        .filter((r) => !CODEX_NAMED_MODELS.includes(r.model))
-        .reduce((sum, r) => sum + r.tokens, 0);
-      const out = named;
-      if (otherTokens > 0) out.push({ model: 'Other', tokens: otherTokens });
-      return out;
+      const extras = rows
+        .filter((r) => !knownIds.has(r.model))
+        .map((r) => ({ model: formatModelName(r.model), tokens: r.tokens }))
+        .sort((a, b) => b.tokens - a.tokens || a.model.localeCompare(b.model));
+      return [...named, ...extras];
     }
 
     return rows
@@ -469,6 +443,27 @@ function computeWeeklyModels(db, name, state, now) {
   } catch {
     // defensive: weekly per-model breakdown is a nice-to-have, never block status.json
     return [];
+  }
+}
+
+/** @param {import('node:sqlite').DatabaseSync|undefined} db @param {string} provider */
+function latestTurnSummary(db, provider) {
+  if (!db) return null;
+  try {
+    const row = latestTurnMetric(db, provider);
+    if (!row) return null;
+    return {
+      model: formatModelName(row.model),
+      effort: row.effort ?? null,
+      speedMode: row.speed_mode ?? null,
+      outputTokensPerSec: row.output_tokens_per_sec == null ? null : Number(row.output_tokens_per_sec),
+      timeToFirstTokenMs: row.time_to_first_token_ms == null ? null : Number(row.time_to_first_token_ms),
+      durationMs: row.duration_ms == null ? null : Number(row.duration_ms),
+      outputTokens: Number(row.output_tokens) || 0,
+      completedAt: row.completed_at || row.started_at || null,
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -550,6 +545,7 @@ export function buildStatus({ config, providerStates, db, alerts }) {
       credits: meta.credits ?? null,
       today,
       weeklyModels: db ? computeWeeklyModels(db, name, state, now) : [],
+      latestTurn: latestTurnSummary(db, name),
     };
   }
 

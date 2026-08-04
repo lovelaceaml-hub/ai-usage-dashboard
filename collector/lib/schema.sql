@@ -20,8 +20,35 @@ CREATE TABLE IF NOT EXISTS usage_events (
   is_subagent     INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_events_ts ON usage_events (ts);
+CREATE INDEX IF NOT EXISTS idx_events_provider_ts ON usage_events (provider, ts);
 CREATE INDEX IF NOT EXISTS idx_events_session ON usage_events (session_id);
 CREATE INDEX IF NOT EXISTS idx_events_provider_model ON usage_events (provider, model);
+
+-- One row per completed provider turn/message. Token usage stays in
+-- usage_events because Codex streams it in multiple deltas; this table keeps
+-- the effort and timing facts that belong to the completed turn as a whole.
+CREATE TABLE IF NOT EXISTS turn_metrics (
+  provider                   TEXT NOT NULL,
+  turn_id                    TEXT NOT NULL,
+  session_id                 TEXT NOT NULL,
+  project                    TEXT NOT NULL,
+  model                      TEXT NOT NULL,
+  effort                     TEXT,
+  speed_mode                 TEXT,
+  started_at                 TEXT,
+  completed_at               TEXT,
+  duration_ms                INTEGER,
+  time_to_first_token_ms     INTEGER,
+  output_tokens              INTEGER NOT NULL DEFAULT 0,
+  output_tokens_per_sec      REAL,
+  source                     TEXT NOT NULL,
+  updated_at                 TEXT NOT NULL,
+  PRIMARY KEY (provider, turn_id)
+);
+CREATE INDEX IF NOT EXISTS idx_turn_metrics_completed ON turn_metrics (completed_at);
+CREATE INDEX IF NOT EXISTS idx_turn_metrics_provider_model ON turn_metrics (provider, model);
+CREATE INDEX IF NOT EXISTS idx_turn_metrics_provider_completed
+  ON turn_metrics (provider, completed_at DESC, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS limit_snapshots (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -10,8 +10,8 @@ export async function collectLimits(ctx)
 // source: "oauth_api" | "session_jsonl" | "wham_api" | "quota_api" | "local_rpc" | "state_vscdb"
 // throws ProviderError
 
-export async function collectEvents(ctx, cursors)
-// -> { events: [UsageEvent], cursors, sessionMeta? }   // caller persists cursors
+export async function collectEvents(ctx, cursors, options?)
+// -> { events: [UsageEvent], cursors, sessionMeta?, turnMetrics? }   // caller persists cursors
 ```
 
 `sessionMeta` (OPTIONAL — omit or return `{}` when the source has no session-feature
@@ -27,7 +27,35 @@ sessionMeta = {
     firstPrompt: string|null // earliest real human prompt (top-level only), <=500 chars
   }
 }
+
 ```
+
+`turnMetrics` (OPTIONAL) carries one completed or observed turn measurement per stable
+turn id. The collector stores it separately from token events so it can safely backfill
+old transcripts and update a partial record when a later line supplies timing data:
+
+```js
+turnMetrics = [{
+  provider: string,
+  turnId: string,
+  sessionId: string|null,
+  project: string|null,
+  model: string|null,             // raw provider id
+  effort: string|null,
+  speedMode: string|null,
+  startedAt: string|null,
+  completedAt: string|null,
+  durationMs: int|null,
+  timeToFirstTokenMs: int|null,
+  outputTokens: int,
+  outputTokensPerSec: number|null, // measured, not an official guarantee
+  source: string
+}]
+```
+
+Codex derives duration, first-token time, and output speed from its `task_complete`
+events. Claude contributes effort, native speed mode, and output tokens when those are
+present, but its local usage records do not currently expose numeric turn timings.
 
 The caller (`db.applyEnrichment`) maintains `sessions.files_edited` and
 `sessions.subagent_count` as DISTINCT counts via the `session_files` / `session_subagents`

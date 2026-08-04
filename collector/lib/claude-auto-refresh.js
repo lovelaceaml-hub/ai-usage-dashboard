@@ -17,7 +17,7 @@
  * a tight loop. The cooldown caps that to one kickstart per cooldownMin.
  */
 
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 
 const DEFAULT_COOLDOWN_MIN = 60;
 export const CLAUDE_REFRESH_LABEL = "com.anthony.ai-usage-claude-refresh";
@@ -78,9 +78,16 @@ export function maybeKickstartRefresh({ config, lastKickstartAt, now, uid, log, 
 
   const target = `gui/${uid}/${CLAUDE_REFRESH_LABEL}`;
   try {
-    const runner =
-      exec ||
-      ((cmd, args, cb) => execFile(cmd, args, { timeout: 10000 }, (err) => cb(err)));
+    const runner = exec || ((cmd, args, cb) => {
+      // LaunchAgents can hang while synchronously waiting for launchctl to report
+      // on another LaunchAgent in the same GUI domain. Detach the tiny kickstart
+      // command so an expired Claude token can never delay collector startup or
+      // block the dashboard from coming online.
+      const child = spawn(cmd, args, { detached: true, stdio: 'ignore' });
+      child.once('error', (err) => cb(err));
+      child.once('spawn', () => cb(null));
+      child.unref();
+    });
     log?.("info", `claude auto-refresh: kickstarting ${target} (token auth failed)`);
     runner("launchctl", ["kickstart", target], (err) => {
       if (err) {

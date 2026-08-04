@@ -1,7 +1,7 @@
 # Data sources (the exact contracts this app depends on)
 
 This file records where every number on the dashboard comes from, so a future session can
-re-verify or repair quickly if a source changes. Last verified: 2026-07-17 on this Mac.
+re-verify or repair quickly if a source changes. Last verified: 2026-08-03 on this Mac.
 
 ## Claude — official limit percentages (authoritative)
 
@@ -97,7 +97,11 @@ re-verify or repair quickly if a source changes. Last verified: 2026-07-17 on th
   `message.usage`: `input_tokens`, `output_tokens`, `cache_creation_input_tokens`,
   `cache_read_input_tokens`, `cache_creation.{ephemeral_1h_input_tokens,ephemeral_5m_input_tokens}`,
   `server_tool_use.{web_search_requests,web_fetch_requests}`. Extra fields exist
-  (`service_tier`, `iterations`, `speed`, `inference_geo`) — ignored.
+  (`service_tier`, `iterations`, `speed`, `inference_geo`) — the collector preserves
+  `speed`/`service_tier` as the native speed mode in `turn_metrics` when present.
+- A top-level `effort` field, when present, is stored as the turn's reasoning effort.
+  Claude's local records currently do not expose reliable numeric turn duration or
+  time-to-first-token fields, so those cells remain blank rather than being guessed.
 - Streaming writes the same `requestId` repeatedly with growing usage — last line wins.
 - Project slug = cwd with `/` replaced by `-`; prefer the line's `cwd` field when present.
 
@@ -124,10 +128,12 @@ re-verify or repair quickly if a source changes. Last verified: 2026-07-17 on th
   - `payload.info`: `total_token_usage` / `last_token_usage`
     (`input_tokens, cached_input_tokens, output_tokens, reasoning_output_tokens, total_tokens`),
     `model_context_window`.
-- Optional freshness fallback (config `providers.codex.networkFallback`):
+- Optional freshness fallback (config `providers.codex.networkFallback`): disabled by
+  default because this app is local-only. If explicitly enabled, it calls
   `GET https://chatgpt.com/backend-api/wham/usage` with
   `Authorization: Bearer <tokens.access_token>` + `ChatGPT-Account-Id: <tokens.account_id>`
-  from `~/.codex/auth.json` (the Codex CLI itself polls this endpoint).
+  from `~/.codex/auth.json` (the Codex CLI itself polls this endpoint), with a bounded
+  five-second timeout.
 
 ## Codex — per-model attribution (measured locally)
 
@@ -138,6 +144,15 @@ re-verify or repair quickly if a source changes. Last verified: 2026-07-17 on th
 - Attribute each `token_count` delta (vs the previous `token_count` in the same file) to the
   current model. `session_meta.payload` carries the session `cwd` for per-project attribution.
 - `sub_agent_activity` events mark subagent work.
+
+The same parser also records one `turn_metrics` row for each completed Codex turn. The
+raw model id is retained; the display catalog maps it to one of the independent labels
+`GPT-5.6 Sol`, `GPT-5.6 Terra`, `GPT-5.6 Luna`, `GPT-5.5`, `GPT-5.4 Mini`, `GPT-5.3
+Codex Spark`, or `Internal auto review`. Effort comes from the turn context or applied
+thread settings, speed mode comes from the service tier when available, and
+`task_complete` supplies the turn duration and first-token time. Output tokens per
+second use the locally measured generation interval after the first token; they are
+measurements, not an OpenAI performance promise.
 
 ## Antigravity — quota percentages + resets (authoritative, verified live 2026-07-16)
 
@@ -230,10 +245,10 @@ in `status.json`) is measured locally, not an official per-model quota figure.
   a rolling 7-days-ago from `now` when no weekly window with a live `resetsAt` exists
   (e.g. Claude on the statusline-fallback source, which can report a null `resetsAt`).
 - **Per-provider availability**:
-  - **Claude and Codex**: populated. Codex always lists the four named model slugs
-    (`gpt-5.6-sol/terra/luna/mini`) with 0 tokens when unused this week, plus any other
-    Codex model slug folded into one `"Other"` row (only when its total is > 0). Claude
-    lists whatever models have rows, biggest-first.
+  - **Claude and Codex**: populated. Codex always lists the seven catalog labels
+    independently, with 0 tokens when unused this week. Unknown raw model ids also get
+    separate rows; no model is folded into `"Other"`. Claude lists whatever models have
+    rows, biggest-first.
   - **Antigravity**: always `[]` — it has no `daily_rollups` rows because it has no
     per-request token stream (`collectEvents` returns empty, as noted above), so there is
     nothing to break down by model. This is a data-availability limit, not a bug.
@@ -242,6 +257,22 @@ in `status.json`) is measured locally, not an official per-model quota figure.
   update both.
 - New `tests/weekly-models.test.js` covers the Codex named-set/Other-folding, the
   Claude sort behavior, the cutoff-day math, and the Antigravity-empty/no-db cases.
+
+## Turn-level effort and speed measurements (added 2026-08-03)
+
+`turn_metrics` is intentionally separate from `usage_events`: a provider can reveal
+token usage on one line and completion timing on a later line, and the upsert merges
+those facts without duplicating a turn. The dashboard endpoint
+`/api/performance?days=30` groups the table by provider and raw model id, then adds the
+standard display label. It reports turn count, output tokens, effort counts, native
+speed modes, average first-token time, average duration, and average output tokens per
+second. Missing provider fields are shown as `—`.
+
+The historical replay command is `node collector/main.js --backfill`. It scans the local
+Claude and Codex transcripts with a full-scan parser, updates the existing database,
+and sets `turn_metrics_backfill_v1` only after all enabled providers finish. A later
+run is a guarded no-op, so it is safe to repeat after an interrupted or completed
+maintenance pass.
 
 ## Reset notifications (added 2026-07-17)
 

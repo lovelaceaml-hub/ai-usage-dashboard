@@ -15,6 +15,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CODEX_MODEL_CATALOG, formatModelName } from './model-catalog.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -58,6 +59,7 @@ export function openDb(dbPath) {
   // opened without the pragma is upgraded too.
   db.exec('PRAGMA journal_mode = WAL;');
   db.exec('PRAGMA foreign_keys = ON;');
+  db.exec('PRAGMA busy_timeout = 10000;');
   return db;
 }
 
@@ -99,6 +101,82 @@ export function upsertEvents(db, events) {
     throw err;
   }
   return count;
+}
+
+/**
+ * Insert or update completed-turn performance records. A provider may first
+ * report a partial record and later fill in timing fields, so null incoming
+ * values never erase a value already stored for the same turn.
+ * @param {DatabaseSync} db
+ * @param {Array<Record<string, any>>} metrics
+ * @returns {number}
+ */
+export function upsertTurnMetrics(db, metrics) {
+  if (!Array.isArray(metrics) || metrics.length === 0) return 0;
+
+  const stmt = db.prepare(`
+    INSERT INTO turn_metrics
+      (provider, turn_id, session_id, project, model, effort, speed_mode,
+       started_at, completed_at, duration_ms, time_to_first_token_ms,
+       output_tokens, output_tokens_per_sec, source, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(provider, turn_id) DO UPDATE SET
+      session_id = excluded.session_id,
+      project = excluded.project,
+      model = excluded.model,
+      effort = COALESCE(excluded.effort, turn_metrics.effort),
+      speed_mode = COALESCE(excluded.speed_mode, turn_metrics.speed_mode),
+      started_at = COALESCE(excluded.started_at, turn_metrics.started_at),
+      completed_at = COALESCE(excluded.completed_at, turn_metrics.completed_at),
+      duration_ms = COALESCE(excluded.duration_ms, turn_metrics.duration_ms),
+      time_to_first_token_ms = COALESCE(excluded.time_to_first_token_ms, turn_metrics.time_to_first_token_ms),
+      output_tokens = MAX(turn_metrics.output_tokens, excluded.output_tokens),
+      output_tokens_per_sec = COALESCE(excluded.output_tokens_per_sec, turn_metrics.output_tokens_per_sec),
+      source = excluded.source,
+      updated_at = excluded.updated_at
+  `);
+
+  let count = 0;
+  db.exec('BEGIN');
+  try {
+    for (const metric of metrics) {
+      if (!metric || !metric.provider || !metric.turnId) continue;
+      const now = new Date().toISOString();
+      stmt.run(
+        String(metric.provider),
+        String(metric.turnId),
+        String(metric.sessionId || ''),
+        String(metric.project || ''),
+        String(metric.model || 'unknown'),
+        metric.effort == null ? null : String(metric.effort),
+        metric.speedMode == null ? null : String(metric.speedMode),
+        metric.startedAt == null ? null : String(metric.startedAt),
+        metric.completedAt == null ? null : String(metric.completedAt),
+        integerOrNull(metric.durationMs),
+        integerOrNull(metric.timeToFirstTokenMs),
+        Math.max(0, Number(metric.outputTokens) || 0),
+        numberOrNull(metric.outputTokensPerSec),
+        String(metric.source || 'transcript'),
+        now
+      );
+      count++;
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  return count;
+}
+
+function integerOrNull(value) {
+  if (value == null || value === '') return null;
+  return Number.isFinite(Number(value)) && Number(value) >= 0 ? Math.round(Number(value)) : null;
+}
+
+function numberOrNull(value) {
+  if (value == null || value === '') return null;
+  return Number.isFinite(Number(value)) && Number(value) >= 0 ? Number(value) : null;
 }
 
 /**
@@ -432,21 +510,38 @@ export function historyHourly(db, { days, provider } = { days: 90 }) {
  * @returns {string|null}
  */
 export function lastUtilizationChangeAt(db, provider, windowKey) {
-  const rows = db
+  const current = db
     .prepare(
-      `SELECT utilization, captured_at FROM limit_snapshots
+      `SELECT utilization FROM limit_snapshots
          WHERE provider = ? AND window_key = ?
-         ORDER BY captured_at DESC, id DESC`
+         ORDER BY captured_at DESC, id DESC
+         LIMIT 1`
     )
-    .all(provider, windowKey);
-  if (!rows.length) return null;
+    .get(provider, windowKey);
+  if (!current) return null;
 
-  const current = rows[0].utilization;
-  for (const row of rows) {
-    if (row.utilization !== current) return row.captured_at;
-  }
+  // Find the newest older value that differs from the current one without
+  // materializing the entire snapshot history into JavaScript.
+  const changed = db
+    .prepare(
+      `SELECT captured_at FROM limit_snapshots
+         WHERE provider = ? AND window_key = ? AND utilization != ?
+         ORDER BY captured_at DESC, id DESC
+         LIMIT 1`
+    )
+    .get(provider, windowKey, current.utilization);
+  if (changed) return changed.captured_at;
+
   // Every row has the same utilization — frozen since the earliest sighting we have.
-  return rows[rows.length - 1].captured_at;
+  const earliest = db
+    .prepare(
+      `SELECT captured_at FROM limit_snapshots
+         WHERE provider = ? AND window_key = ?
+         ORDER BY captured_at ASC, id ASC
+         LIMIT 1`
+    )
+    .get(provider, windowKey);
+  return earliest ? earliest.captured_at : null;
 }
 
 /**
@@ -464,6 +559,27 @@ export function eventCountSince(db, provider, sinceIso) {
     .prepare(`SELECT COUNT(*) AS c FROM usage_events WHERE provider = ? AND ts >= ?`)
     .get(provider, sinceIso);
   return row ? Number(row.c) || 0 : 0;
+}
+
+/**
+ * True when at least one local usage event exists at or after `sinceIso`.
+ * Freeze detection only needs existence, so this avoids counting and scanning
+ * every matching event on each status refresh.
+ * @param {DatabaseSync} db
+ * @param {string} provider
+ * @param {string} sinceIso
+ * @returns {boolean}
+ */
+export function hasEventSince(db, provider, sinceIso) {
+  const row = db
+    .prepare(
+      `SELECT ts FROM usage_events
+         WHERE provider = ?
+         ORDER BY ts DESC
+         LIMIT 1`
+    )
+    .get(provider);
+  return Boolean(row && row.ts && String(row.ts) >= String(sinceIso));
 }
 
 /**
@@ -489,4 +605,188 @@ export function historySnapshots(db, { days, provider } = { days: 30 }) {
          ORDER BY captured_at ASC, id ASC`
     )
     .all(cutoff);
+}
+
+/**
+ * Return the newest completed/observed turn metric for one provider.
+ * @param {DatabaseSync} db
+ * @param {string} provider
+ * @returns {Record<string, any>|null}
+ */
+export function latestTurnMetric(db, provider) {
+  const row = db.prepare(`
+    SELECT provider, turn_id, session_id, project, model, effort, speed_mode,
+           started_at, completed_at, duration_ms, time_to_first_token_ms,
+           output_tokens, output_tokens_per_sec, source
+      FROM turn_metrics INDEXED BY idx_turn_metrics_provider_completed
+     WHERE provider = ?
+     ORDER BY completed_at DESC, started_at DESC, updated_at DESC
+     LIMIT 1
+  `).get(provider);
+  return row || null;
+}
+
+/**
+ * Aggregate turn metrics by provider/model for the dashboard. Codex rows are
+ * seeded from the fixed catalog so unused models remain visible with zeroes.
+ * @param {DatabaseSync} db
+ * @param {{days?:number, provider?:string}} opts
+ * @returns {{days:number, generatedAt:string, providers:Record<string, any>}}
+ */
+export function performanceSummary(db, { days = 30, provider } = {}) {
+  const n = Math.max(1, Number(days) || 30);
+  const cutoff = new Date(Date.now() - n * 86400000).toISOString();
+  const params = provider ? [cutoff, cutoff, provider] : [cutoff, cutoff];
+  const whereProvider = provider ? ' AND provider = ?' : '';
+  const metricsSource = provider
+    ? 'FROM turn_metrics INDEXED BY idx_turn_metrics_provider_completed'
+    : 'FROM turn_metrics INDEXED BY idx_turn_metrics_completed';
+  const rows = db.prepare(`
+    SELECT provider, model, effort, speed_mode,
+           COUNT(*) AS turns,
+           SUM(output_tokens) AS output_tokens,
+           SUM(CASE WHEN duration_ms IS NULL THEN 0 ELSE duration_ms END) AS duration_total,
+           SUM(CASE WHEN duration_ms IS NULL THEN 0 ELSE 1 END) AS duration_count,
+           SUM(CASE WHEN time_to_first_token_ms IS NULL THEN 0 ELSE time_to_first_token_ms END) AS ttft_total,
+           SUM(CASE WHEN time_to_first_token_ms IS NULL THEN 0 ELSE 1 END) AS ttft_count,
+           SUM(CASE WHEN output_tokens_per_sec IS NULL THEN 0 ELSE output_tokens_per_sec END) AS speed_total,
+           SUM(CASE WHEN output_tokens_per_sec IS NULL THEN 0 ELSE 1 END) AS speed_count,
+           MAX(COALESCE(completed_at, started_at)) AS latest_observed_at
+      ${metricsSource}
+     WHERE (completed_at >= ? OR (completed_at IS NULL AND started_at >= ?))${whereProvider}
+     GROUP BY provider, model, effort, speed_mode
+  `).all(...params);
+
+  /** @type {Record<string, Map<string, any>>} */
+  const grouped = {};
+
+  for (const row of rows) {
+    const name = String(row.provider || 'unknown');
+    const model = String(row.model || 'unknown');
+    const byModel = grouped[name] || (grouped[name] = new Map());
+    let aggregate = byModel.get(model);
+    if (!aggregate) {
+      aggregate = {
+        model,
+        label: formatModelName(model),
+        turns: 0,
+        outputTokens: 0,
+        durationTotal: 0,
+        durationCount: 0,
+        ttftTotal: 0,
+        ttftCount: 0,
+        speedTotal: 0,
+        speedCount: 0,
+        effortCounts: {},
+        speedModes: {},
+        latestCompletedAt: null,
+      };
+      byModel.set(model, aggregate);
+    }
+    const turns = Number(row.turns) || 0;
+    aggregate.turns += turns;
+    aggregate.outputTokens += Number(row.output_tokens) || 0;
+    aggregate.durationTotal += Number(row.duration_total) || 0;
+    aggregate.durationCount += Number(row.duration_count) || 0;
+    aggregate.ttftTotal += Number(row.ttft_total) || 0;
+    aggregate.ttftCount += Number(row.ttft_count) || 0;
+    aggregate.speedTotal += Number(row.speed_total) || 0;
+    aggregate.speedCount += Number(row.speed_count) || 0;
+    if (row.effort) aggregate.effortCounts[row.effort] = (aggregate.effortCounts[row.effort] || 0) + turns;
+    if (row.speed_mode) aggregate.speedModes[row.speed_mode] = (aggregate.speedModes[row.speed_mode] || 0) + turns;
+    if (!aggregate.latestCompletedAt || row.latest_observed_at > aggregate.latestCompletedAt) {
+      aggregate.latestCompletedAt = row.latest_observed_at || null;
+    }
+  }
+
+  /** @type {string[]} */
+  const providerNames = provider
+    ? [provider]
+    : Object.keys(grouped);
+  if (!provider && grouped.codex == null) providerNames.push('codex');
+
+  /** @type {Record<string, any>} */
+  const providers = {};
+  for (const name of providerNames) {
+    const byModel = grouped[name] || new Map();
+    if (name === 'codex') {
+      for (const entry of CODEX_MODEL_CATALOG) {
+        if (!byModel.has(entry.id)) {
+          byModel.set(entry.id, {
+            model: entry.id,
+            label: entry.label,
+            turns: 0,
+            outputTokens: 0,
+            durationTotal: 0,
+            durationCount: 0,
+            ttftTotal: 0,
+            ttftCount: 0,
+            speedTotal: 0,
+            speedCount: 0,
+            effortCounts: {},
+            speedModes: {},
+            latestCompletedAt: null,
+          });
+        }
+      }
+    }
+
+    const orderedAggregates = name === 'codex'
+      ? [
+          ...CODEX_MODEL_CATALOG.map((entry) => byModel.get(entry.id)),
+          ...[...byModel.values()]
+            .filter((aggregate) => !CODEX_MODEL_CATALOG.some((entry) => entry.id === aggregate.model))
+            .sort((a, b) => b.outputTokens - a.outputTokens || a.label.localeCompare(b.label)),
+        ]
+      : [...byModel.values()];
+    const models = orderedAggregates.map((aggregate) => ({
+      model: aggregate.model,
+      label: aggregate.label,
+      turns: aggregate.turns,
+      outputTokens: aggregate.outputTokens,
+      avgDurationMs: aggregate.durationCount ? aggregate.durationTotal / aggregate.durationCount : null,
+      avgTimeToFirstTokenMs: aggregate.ttftCount ? aggregate.ttftTotal / aggregate.ttftCount : null,
+      avgOutputTokensPerSec: aggregate.speedCount ? aggregate.speedTotal / aggregate.speedCount : null,
+      effortCounts: aggregate.effortCounts,
+      speedModes: aggregate.speedModes,
+      latestCompletedAt: aggregate.latestCompletedAt,
+    }));
+    providers[name] = {
+      models,
+      latest: publicTurnMetric(latestTurnMetricSince(db, name, cutoff)),
+    };
+  }
+
+  return { days: n, generatedAt: new Date().toISOString(), providers };
+}
+
+/** @param {DatabaseSync} db @param {string} provider @param {string} cutoff */
+function latestTurnMetricSince(db, provider, cutoff) {
+  const row = db.prepare(`
+    SELECT provider, turn_id, session_id, project, model, effort, speed_mode,
+           started_at, completed_at, duration_ms, time_to_first_token_ms,
+           output_tokens, output_tokens_per_sec, source
+      FROM turn_metrics INDEXED BY idx_turn_metrics_provider_completed
+     WHERE provider = ?
+       AND (completed_at >= ? OR (completed_at IS NULL AND started_at >= ?))
+     ORDER BY completed_at DESC, started_at DESC, updated_at DESC
+     LIMIT 1
+  `).get(provider, cutoff, cutoff);
+  return row || null;
+}
+
+/** @param {Record<string, any>|null} row */
+function publicTurnMetric(row) {
+  if (!row) return null;
+  return {
+    model: row.model || 'unknown',
+    label: formatModelName(row.model),
+    effort: row.effort || null,
+    speedMode: row.speed_mode || null,
+    outputTokensPerSec: row.output_tokens_per_sec == null ? null : Number(row.output_tokens_per_sec),
+    timeToFirstTokenMs: row.time_to_first_token_ms == null ? null : Number(row.time_to_first_token_ms),
+    durationMs: row.duration_ms == null ? null : Number(row.duration_ms),
+    outputTokens: Number(row.output_tokens) || 0,
+    completedAt: row.completed_at || row.started_at || null,
+  };
 }

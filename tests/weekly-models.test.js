@@ -52,7 +52,7 @@ function baseState(overrides) {
   };
 }
 
-test('weeklyModels: codex always lists Sol/Terra/Luna/Mini, folds the rest into Other (last), sorted desc', () => {
+test('weeklyModels: codex lists every standard model independently, with unknown ids separate', () => {
   const tmpDir = mkdtempSync(join(os.tmpdir(), 'weekly-models-test-'));
   try {
     const db = openDb(join(tmpDir, 'test.db'));
@@ -69,14 +69,17 @@ test('weeklyModels: codex always lists Sol/Terra/Luna/Mini, folds the rest into 
 
     assert.deepStrictEqual(
       wm.map((m) => m.model),
-      ['Sol', 'Terra', 'Luna', 'Mini', 'Other']
+      ['GPT-5.6 Sol', 'GPT-5.6 Terra', 'GPT-5.6 Luna', 'GPT-5.5', 'GPT-5.4 Mini', 'GPT-5.3 Codex Spark', 'Internal auto review', 'Unknown model']
     );
-    assert.strictEqual(wm.find((m) => m.model === 'Sol').tokens, 3000);
-    assert.strictEqual(wm.find((m) => m.model === 'Terra').tokens, 200);
-    assert.strictEqual(wm.find((m) => m.model === 'Luna').tokens, 0);
-    assert.strictEqual(wm.find((m) => m.model === 'Mini').tokens, 0);
-    assert.strictEqual(wm.find((m) => m.model === 'Other').tokens, 150);
-    assert.strictEqual(wm[wm.length - 1].model, 'Other', 'Other is always last');
+    assert.strictEqual(wm.find((m) => m.model === 'GPT-5.6 Sol').tokens, 3000);
+    assert.strictEqual(wm.find((m) => m.model === 'GPT-5.6 Terra').tokens, 200);
+    assert.strictEqual(wm.find((m) => m.model === 'GPT-5.6 Luna').tokens, 0);
+    assert.strictEqual(wm.find((m) => m.model === 'GPT-5.5').tokens, 0);
+    assert.strictEqual(wm.find((m) => m.model === 'GPT-5.4 Mini').tokens, 0);
+    assert.strictEqual(wm.find((m) => m.model === 'GPT-5.3 Codex Spark').tokens, 0);
+    assert.strictEqual(wm.find((m) => m.model === 'Internal auto review').tokens, 100);
+    assert.strictEqual(wm.find((m) => m.model === 'Unknown model').tokens, 50);
+    assert.ok(!wm.some((m) => m.model === 'Other'), 'known and unknown models are never folded into Other');
 
     db.close();
   } finally {
@@ -84,7 +87,7 @@ test('weeklyModels: codex always lists Sol/Terra/Luna/Mini, folds the rest into 
   }
 });
 
-test('weeklyModels: codex omits Other when no non-named models have usage', () => {
+test('weeklyModels: codex keeps all seven catalog rows when only one model has usage', () => {
   const tmpDir = mkdtempSync(join(os.tmpdir(), 'weekly-models-test-'));
   try {
     const db = openDb(join(tmpDir, 'test.db'));
@@ -97,7 +100,11 @@ test('weeklyModels: codex omits Other when no non-named models have usage', () =
     const wm = status.providers.codex.weeklyModels;
 
     assert.ok(!wm.some((m) => m.model === 'Other'));
-    assert.strictEqual(wm.length, 4);
+    assert.strictEqual(wm.length, 7);
+    assert.deepStrictEqual(wm.map((m) => m.model), [
+      'GPT-5.6 Sol', 'GPT-5.6 Terra', 'GPT-5.6 Luna', 'GPT-5.5',
+      'GPT-5.4 Mini', 'GPT-5.3 Codex Spark', 'Internal auto review'
+    ]);
 
     db.close();
   } finally {

@@ -35,11 +35,24 @@ struct Provider: Codable {
     /// "Other" last. Empty/nil when the provider has no per-model breakdown
     /// (e.g. Antigravity) — callers must render no section in that case.
     var weeklyModels: [WeeklyModel]?
+    /// The newest locally recorded turn summary, used for the compact tooltip line.
+    var latestTurn: LatestTurn?
 }
 
 struct WeeklyModel: Codable {
     var model: String?
     var tokens: Int?
+}
+
+struct LatestTurn: Codable {
+    var model: String?
+    var effort: String?
+    var speedMode: String?
+    var outputTokensPerSec: Double?
+    var timeToFirstTokenMs: Int?
+    var durationMs: Int?
+    var outputTokens: Int?
+    var completedAt: String?
 }
 
 struct Window: Codable {
@@ -157,6 +170,30 @@ enum StatusHelpers {
         if abs >= 1_000_000 { return "\(trimmed(value / 1_000_000))M" }
         if abs >= 1_000 { return "\(trimmed(value / 1_000))k" }
         return String(Int(value.rounded()))
+    }
+
+    /// Compact latest-turn summary for the menu-bar tooltip.
+    static func latestTurnSummary(_ turn: LatestTurn) -> String? {
+        guard let model = turn.model, !model.isEmpty else { return nil }
+        var parts = ["latest \(model)"]
+        if let effort = turn.effort, !effort.isEmpty { parts.append(effort) }
+        if let speed = turn.outputTokensPerSec, speed > 0 {
+            parts.append("\(Int(speed.rounded())) tok/s")
+        }
+        if let first = formatMilliseconds(turn.timeToFirstTokenMs) {
+            parts.append("first \(first)")
+        }
+        if turn.outputTokensPerSec == nil, let mode = turn.speedMode, !mode.isEmpty {
+            parts.append(mode)
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    static func formatMilliseconds(_ value: Int?) -> String? {
+        guard let value, value >= 0 else { return nil }
+        if value < 1000 { return "\(value)ms" }
+        if value < 60000 { return "\(String(format: "%.1f", Double(value) / 1000).replacingOccurrences(of: ".0", with: ""))s" }
+        return "\(String(format: "%.1f", Double(value) / 60000).replacingOccurrences(of: ".0", with: ""))m"
     }
 }
 

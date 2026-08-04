@@ -83,6 +83,19 @@ You should see log lines print to the Terminal window, and after a few seconds y
 open a web browser to `http://127.0.0.1:8990` and see the dashboard. Press `Control-C` in
 Terminal to stop it when you're done testing.
 
+### Rebuilding historical model and performance data
+
+After installing an update that adds model labels or turn measurements, run this
+one-time maintenance command from the project folder:
+
+```
+node collector/main.js --backfill
+```
+
+It re-reads the local Claude and Codex transcripts, preserves the raw model ids, and
+fills any available historical effort, first-token, duration, and output-speed fields.
+The command is safe to run again: a SQLite guard makes a completed backfill a no-op.
+
 ---
 
 ## 4. Installing it as a permanent, always-on service
@@ -117,8 +130,10 @@ exactly what it does, step by step:
      section 6 below).
 5. Stops any old/stray copies that might already be running (so there's no conflict over
    the network port the dashboard uses).
-6. Starts all three services and waits up to 20 seconds to confirm the dashboard answers
-   at `http://127.0.0.1:8990`.
+6. Starts all three services and waits up to two minutes to confirm the dashboard answers
+   at `http://127.0.0.1:8990`. The longer first-run window allows an existing local
+   history database to receive a one-time performance index; later restarts normally
+   answer much sooner.
 7. If you have the Scriptable app's iCloud folder on this Mac (used for an optional iPhone
    widget), it copies the widget file there too. If that folder isn't found, it just says
    so — it's not an error.

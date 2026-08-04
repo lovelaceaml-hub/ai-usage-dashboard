@@ -364,18 +364,25 @@ function prettifyKey(key) {
  * @param {{get(path: string): any, save(path: string, cursor: any): void}} cursorStore
  * @returns {Promise<{events: object[], cursors: Record<string, any>}>}
  */
-export async function collectEvents(ctx, cursorStore) {
+export async function collectEvents(ctx, cursorStore, options = {}) {
   const claudeDir = ctx.config?.claudeDir ?? path.join(os.homedir(), ".claude");
   const projectsDir = path.join(claudeDir, "projects");
   const homeDir = ctx.config?.homeDir ?? os.homedir();
 
   const files = await enumerateClaudeFiles(projectsDir);
   const events = [];
+  const turnMetrics = [];
   const cursors = {};
+  const fullScan = Boolean(options.fullScan);
   /** @type {Record<string, EnrichAcc>} accumulated session enrichment for this batch */
   const meta = {};
+  // A cold start checks every transcript path against its cursor. Yield between
+  // files too, not only between parsed lines, so HTTP and timers stay responsive
+  // while the local DB cache warms.
+  const maybeYield = makeLoopYielder(25);
 
   for (const file of files) {
+    await maybeYield();
     let stats;
     try {
       stats = await stat(file.path);
@@ -386,8 +393,10 @@ export async function collectEvents(ctx, cursorStore) {
 
     // PERF: the jsonl-cursor module's own cursor already carries {mtime, bytesRead}; skip
     // the read entirely when neither has moved since last time (nothing new to ingest).
-    const prevCursor = cursorStore.get(file.path) ?? null;
+    const persistedCursor = cursorStore.get(file.path) ?? null;
+    const prevCursor = fullScan ? null : persistedCursor;
     if (
+      !fullScan &&
       prevCursor &&
       typeof prevCursor.bytesRead === "number" &&
       prevCursor.mtime === stats.mtime.toISOString() &&
@@ -404,7 +413,6 @@ export async function collectEvents(ctx, cursorStore) {
       continue;
     }
 
-    const maybeYield = makeLoopYielder();
     for (const { lineNo, text } of result.lines ?? []) {
       await maybeYield(); // keep the daemon's HTTP server responsive during big batches
       if (!text || !text.trim()) continue;
@@ -436,14 +444,18 @@ export async function collectEvents(ctx, cursorStore) {
         project,
         lineNo,
       });
-      if (event) events.push(event);
+      if (event) {
+        events.push(event);
+        const metric = parseTurnMetric(obj, event);
+        if (metric) turnMetrics.push(metric);
+      }
     }
 
     cursorStore.save(file.path, result.cursor ?? null);
     cursors[file.path] = result.cursor ?? null;
   }
 
-  return { events, cursors, sessionMeta: serializeMeta(meta) };
+  return { events, turnMetrics, cursors, sessionMeta: serializeMeta(meta) };
 }
 
 // ---------------------------------------------------------------------------------------
@@ -628,6 +640,46 @@ export function parseAssistantLine(obj, { isSubagent = 0, sessionId, project, li
     webFetch: num(usage.server_tool_use?.web_fetch_requests),
     reasoningOutput: 0, // Codex-only field
     isSubagent: isSubagent ? 1 : 0,
+  };
+}
+
+/**
+ * Extract the performance fields Claude records alongside an assistant usage
+ * message. Claude's transcript currently provides effort and a native speed
+ * mode, but not numeric duration or first-token timing.
+ * @param {any} obj
+ * @param {Record<string, any>} event Parsed UsageEvent for the same line.
+ * @returns {Record<string, any>|null}
+ */
+export function parseTurnMetric(obj, event) {
+  if (!obj || obj.type !== 'assistant' || !event) return null;
+  const usage = obj.message?.usage;
+  if (!usage || typeof usage !== 'object') return null;
+  const effort = typeof obj.effort === 'string' && obj.effort.trim()
+    ? obj.effort
+    : typeof usage.effort === 'string' && usage.effort.trim()
+      ? usage.effort
+      : null;
+  const speedMode = typeof usage.speed === 'string' && usage.speed.trim()
+    ? usage.speed
+    : typeof usage.service_tier === 'string' && usage.service_tier.trim()
+      ? usage.service_tier
+      : null;
+  return {
+    provider: 'claude',
+    turnId: event.requestId,
+    sessionId: event.sessionId,
+    project: event.project,
+    model: event.model,
+    effort,
+    speedMode,
+    startedAt: event.ts,
+    completedAt: event.ts,
+    durationMs: null,
+    timeToFirstTokenMs: null,
+    outputTokens: event.output,
+    outputTokensPerSec: null,
+    source: 'claude_transcript',
   };
 }
 

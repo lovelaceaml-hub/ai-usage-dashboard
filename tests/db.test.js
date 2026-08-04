@@ -3,7 +3,18 @@ import assert from 'node:assert';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import os from 'node:os';
-import { openDb, upsertEvents, recordSnapshots, getCursor, saveCursor, todayTotals, lastUtilizationChangeAt, eventCountSince } from '../collector/lib/db.js';
+import {
+  openDb,
+  upsertEvents,
+  upsertTurnMetrics,
+  performanceSummary,
+  recordSnapshots,
+  getCursor,
+  saveCursor,
+  todayTotals,
+  lastUtilizationChangeAt,
+  eventCountSince,
+} from '../collector/lib/db.js';
 
 test('db.openDb creates and applies schema', (t) => {
   const tmpDir = mkdtempSync(join(os.tmpdir(), 'db-test-'));
@@ -88,6 +99,48 @@ test('db.upsertEvents dedupes on requestId with last-wins', (t) => {
     // Check value is the larger one (last-wins)
     const row = db.prepare('SELECT output FROM usage_events WHERE request_id = ?').get('req-1');
     assert.strictEqual(row.output, 500, 'output is larger value (last-wins)');
+
+    db.close();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('db.turn metrics upsert is idempotent and performance summary keeps catalog rows', () => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'db-test-'));
+  try {
+    const db = openDb(join(tmpDir, 'test.db'));
+    const metrics = [
+      {
+        provider: 'codex', turnId: 'turn-1', sessionId: 'sess-1', project: 'test',
+        model: 'gpt-5.6-sol', effort: 'high', speedMode: 'priority',
+        startedAt: new Date(Date.now() - 2000).toISOString(), completedAt: new Date().toISOString(),
+        durationMs: 10000, timeToFirstTokenMs: 2000, outputTokens: 80,
+        outputTokensPerSec: 10, source: 'test',
+      },
+      {
+        provider: 'claude', turnId: 'msg-1', sessionId: 'sess-2', project: 'test',
+        model: 'claude-sonnet-5', effort: 'medium', speedMode: 'standard',
+        startedAt: new Date().toISOString(), completedAt: new Date().toISOString(),
+        outputTokens: 40, source: 'test',
+      },
+    ];
+    assert.strictEqual(upsertTurnMetrics(db, metrics), 2);
+    assert.strictEqual(upsertTurnMetrics(db, [{ ...metrics[0], durationMs: null, outputTokens: 100 }]), 1);
+
+    const codex = performanceSummary(db, { provider: 'codex', days: 30 }).providers.codex;
+    assert.deepStrictEqual(codex.models.map((m) => m.label), [
+      'GPT-5.6 Sol', 'GPT-5.6 Terra', 'GPT-5.6 Luna', 'GPT-5.5',
+      'GPT-5.4 Mini', 'GPT-5.3 Codex Spark', 'Internal auto review',
+    ]);
+    const sol = codex.models.find((m) => m.model === 'gpt-5.6-sol');
+    assert.strictEqual(sol.turns, 1);
+    assert.strictEqual(sol.outputTokens, 100);
+    assert.strictEqual(sol.avgDurationMs, 10000, 'null update does not erase duration');
+    assert.strictEqual(sol.avgTimeToFirstTokenMs, 2000);
+    assert.strictEqual(sol.avgOutputTokensPerSec, 10);
+    assert.deepStrictEqual(sol.effortCounts, { high: 1 });
+    assert.strictEqual(codex.latest.label, 'GPT-5.6 Sol');
 
     db.close();
   } finally {

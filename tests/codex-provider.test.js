@@ -260,6 +260,54 @@ test('codex.createRolloutParser tracks subagent_activity', (t) => {
   assert.strictEqual(ev2.isSubagent, 0, 'subagent flag reset on turn_context');
 });
 
+test('codex.createRolloutParser emits effort and timing metrics on task completion', () => {
+  const parser = createRolloutParser('rollout-metrics.jsonl');
+  parser.feed({
+    type: 'turn_context',
+    timestamp: '2026-08-03T12:00:00Z',
+    payload: {
+      model: 'gpt-5.6-sol',
+      turn_id: 'turn-1',
+      effort: 'high',
+      collaboration_mode: { settings: { reasoning_effort: 'high' } },
+    },
+  }, 1);
+  parser.feed({
+    type: 'token_count',
+    timestamp: '2026-08-03T12:00:03Z',
+    payload: {
+      type: 'token_count',
+      info: { total_token_usage: {
+        input_tokens: 100,
+        cached_input_tokens: 0,
+        output_tokens: 80,
+        reasoning_output_tokens: 10,
+      } },
+    },
+  }, 2);
+  parser.feed({
+    type: 'event_msg',
+    timestamp: '2026-08-03T12:00:10Z',
+    payload: {
+      type: 'task_complete',
+      turn_id: 'turn-1',
+      completed_at: 1785758410,
+      duration_ms: 10000,
+      time_to_first_token_ms: 2000,
+    },
+  }, 3);
+
+  const metrics = parser.drainTurnMetrics();
+  assert.strictEqual(metrics.length, 1);
+  assert.strictEqual(metrics[0].model, 'gpt-5.6-sol');
+  assert.strictEqual(metrics[0].effort, 'high');
+  assert.strictEqual(metrics[0].turnId, 'turn-1');
+  assert.strictEqual(metrics[0].durationMs, 10000);
+  assert.strictEqual(metrics[0].timeToFirstTokenMs, 2000);
+  assert.strictEqual(metrics[0].outputTokens, 80);
+  assert.strictEqual(metrics[0].outputTokensPerSec, 10);
+});
+
 test('codex.createRolloutParser stream with fixture file', (t) => {
   const fixturePath = join(__dirname, 'fixtures', 'codex-rollout-sample.jsonl');
   const content = readFileSync(fixturePath, 'utf8');

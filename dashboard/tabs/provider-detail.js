@@ -112,6 +112,12 @@ export function renderProviderTab(panel, state, provider, tabKey) {
         <div class="dash-card" id="dash-history-projects-${provider}">${loadingRow()}</div>
       </div>`;
 
+  const performanceHtml = noEventStream ? '' : `<div class="dash-section">
+    <h2 class="dash-section__title">Effort and speed — last ${HISTORY_DAYS} days</h2>
+    <p class="dash-section__desc">Per-model turn measurements from local transcripts. Speed is generated output tokens per second; first token is time to first token. A dash means that provider did not record that measurement.</p>
+    <div class="dash-card" id="dash-performance-${provider}">${loadingRow()}</div>
+  </div>`;
+
   panel.innerHTML = `
     <div class="dash-section">
       <div class="wc-card" data-provider="${provider}"${!data.ok ? ' data-state="error"' : ''}>
@@ -129,6 +135,7 @@ export function renderProviderTab(panel, state, provider, tabKey) {
     </div>
 
     ${breakdownHtml}
+    ${performanceHtml}
   `;
 
   if (!noEventStream) loadHistorySections(panel, provider, tabKey);
@@ -171,12 +178,19 @@ function renderAntigravityCredits(credits) {
 
 async function loadHistorySections(panel, provider, tabKey) {
   const url = `/api/history?days=${HISTORY_DAYS}&provider=${provider}`;
-  const result = await fetchJsonCached(url, { ttlMs: 60000 });
+  const performanceUrl = `/api/performance?days=${HISTORY_DAYS}&provider=${provider}`;
+  const [result, performanceResult] = await Promise.all([
+    fetchJsonCached(url, { ttlMs: 60000 }),
+    fetchJsonCached(performanceUrl, { ttlMs: 60000 }),
+  ]);
   if (!isStillActive(panel, tabKey)) return;
 
   const modelsEl = panel.querySelector(`#dash-history-models-${provider}`);
   const projectsEl = panel.querySelector(`#dash-history-projects-${provider}`);
-  if (!modelsEl || !projectsEl) return;
+  const performanceEl = panel.querySelector(`#dash-performance-${provider}`);
+  if (!modelsEl || !projectsEl || !performanceEl) return;
+
+  renderPerformance(performanceEl, provider, performanceResult);
 
   if (!result.ok || !result.data || !Array.isArray(result.data.daily)) {
     const msg = `<p class="dash-note">Couldn't load the last ${HISTORY_DAYS} days of history right now.</p>`;
@@ -219,6 +233,61 @@ async function loadHistorySections(panel, provider, tabKey) {
     .sort((a, b) => b.tokens - a.tokens);
 
   projectsEl.innerHTML = projectRows.length ? renderProjectTable(projectRows) : `<p class="dash-note">No usage in this period.</p>`;
+}
+
+function renderPerformance(container, provider, result) {
+  if (!result.ok || !result.data || !result.data.providers || !result.data.providers[provider]) {
+    container.innerHTML = `<p class="dash-note">Performance measurements aren't available right now.</p>`;
+    return;
+  }
+  const models = Array.isArray(result.data.providers[provider].models)
+    ? result.data.providers[provider].models
+    : [];
+  if (!models.length) {
+    container.innerHTML = `<p class="dash-note">No turn-level performance data has been recorded for ${escapeHtml(PROVIDER_LABELS[provider] || provider)} yet.</p>`;
+    return;
+  }
+
+  container.innerHTML = `<div class="perf-scroll"><div class="sr-table performance-table">
+    <div class="sr-head performance-row">
+      <span>Model</span><span>Turns / output</span><span>Effort used</span><span>Speed</span><span>First token</span><span>Duration</span>
+    </div>
+    ${models.map((row) => `<div class="sr-row performance-row">
+      <span class="sr-project" title="${escapeHtml(row.label || row.model)}">${escapeHtml(row.label || row.model || 'Unknown model')}</span>
+      <span class="sr-tokens performance-secondary">${Number(row.turns) || 0} / ${formatTokens(Number(row.outputTokens) || 0)}</span>
+      <span class="performance-secondary">${escapeHtml(formatCountMap(row.effortCounts))}</span>
+      <span class="sr-tokens">${escapeHtml(formatSpeed(row))}</span>
+      <span class="sr-tokens">${formatMilliseconds(row.avgTimeToFirstTokenMs)}</span>
+      <span class="sr-tokens">${formatMilliseconds(row.avgDurationMs)}</span>
+    </div>`).join('')}
+  </div></div>`;
+}
+
+function formatCountMap(counts) {
+  if (!counts || typeof counts !== 'object') return '—';
+  const entries = Object.entries(counts).sort((a, b) => Number(b[1]) - Number(a[1]));
+  if (!entries.length) return '—';
+  return entries.map(([key, count]) => `${key} ×${Number(count) || 0}`).join(' · ');
+}
+
+function formatRate(value) {
+  return Number.isFinite(Number(value)) && Number(value) > 0
+    ? `${Math.round(Number(value)).toLocaleString('en-US')} tok/s`
+    : '—';
+}
+
+function formatSpeed(row) {
+  const rate = formatRate(row.avgOutputTokensPerSec);
+  if (rate !== '—') return rate;
+  return formatCountMap(row.speedModes);
+}
+
+function formatMilliseconds(value) {
+  if (!Number.isFinite(Number(value)) || Number(value) < 0) return '—';
+  const ms = Number(value);
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 60000) return `${(ms / 1000).toFixed(1).replace(/\.0$/, '')}s`;
+  return `${(ms / 60000).toFixed(1).replace(/\.0$/, '')}m`;
 }
 
 function renderProjectTable(rows) {
