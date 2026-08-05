@@ -66,6 +66,15 @@ So the timeout was the hazard, not the safeguard. Two changes:
   (verified — it answers "Not logged in · Please run /login" with a perfectly valid
   session on disk).
 
+**The failure that is still unexplained, and now self-documenting.** Separate from the
+timeouts, the CLI also exited 1 on many runs while the session was perfectly valid, and
+none of them can be diagnosed after the fact — the invocation sent stdout and stderr to
+`/dev/null`. It now writes to a scratch file and, on failure, logs the last 300
+characters as `CLI said: …`, with `sk-ant-*` and any 40+ character token-shaped run
+masked first (the script itself lives in a public-to-Anthony GitHub repo; the scratch
+file is under the gitignored `data/` and is deleted on exit). The next occurrence will
+name itself. Covered by a test asserting both the message and the masking.
+
 **The floor nobody can raise:** `refreshTokenExpiresAt` sits 30 days out (2026-09-04 as
 of this session). Successful refreshes roll it forward, so in normal use it never
 arrives — but a Mac left off or asleep past that date needs a manual `/login`, and no

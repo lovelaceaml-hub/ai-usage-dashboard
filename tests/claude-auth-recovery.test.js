@@ -104,12 +104,14 @@ exit 1
 `
   );
 
-  // Stub CLI: records that a refresh was actually attempted.
+  // Stub CLI: records that a refresh was actually attempted. opts.cliExit /
+  // opts.cliOutput model a CLI that fails and says why on stdout.
   write(
     join(homeDir, '.local', 'bin', 'claude'),
     `#!/bin/bash
 echo "invoked $@" >> "${root}/claude-invocations"
-exit 0
+${opts.cliOutput ? `echo '${opts.cliOutput}'` : ''}
+exit ${opts.cliExit != null ? opts.cliExit : 0}
 `
   );
 
@@ -179,6 +181,22 @@ test('refresh happens anyway when the token is nearly dead and nobody renewed it
   const res = runRefresh(sb);
   assert.ok(res.refreshed, 'an idle CLI session must not be allowed to starve the token forever');
   assert.match(res.log, /refreshing anyway/);
+});
+
+test('a failing refresh logs what the CLI actually said, with secrets masked', (t) => {
+  // Sending the CLI's output to /dev/null is why dozens of "claude CLI exited 1"
+  // lines across 2026-08-03/04 could never be explained after the fact.
+  const sb = makeSandbox({
+    expiresInMs: 60 * 60 * 1000,
+    pids: [],
+    cliExit: 1,
+    cliOutput: 'API Error: connection refused sk-ant-oat01-SHOULDNOTAPPEAR',
+  });
+  t.after(() => rmSync(sb.root, { recursive: true, force: true }));
+
+  const res = runRefresh(sb);
+  assert.match(res.log, /CLI said:.*API Error: connection refused/);
+  assert.ok(!res.log.includes('SHOULDNOTAPPEAR'), 'token-shaped text must be masked out of the log');
 });
 
 test('an emptied credentials entry asks for a sign-in instead of retrying forever', (t) => {

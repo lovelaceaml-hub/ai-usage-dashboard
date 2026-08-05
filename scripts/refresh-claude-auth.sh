@@ -293,8 +293,28 @@ fi
 # session down, but it is the wrong tool: it never reads the Keychain at all,
 # so it cannot renew anything ("Not logged in · Please run /login", verified
 # 2026-08-05).
+#
+# Output goes to a scratch file rather than /dev/null so a failure can say WHY.
+# Sending it to /dev/null is why "claude CLI exited 1" appeared dozens of times
+# across 2026-08-03/04 with no way to tell what went wrong.
+CLI_OUTPUT="$DATA_DIR/.claude-refresh-output"
+rm -f "$CLI_OUTPUT" 2>/dev/null || true
+
+# Log the tail of that output, redacted and truncated. The CLI prints model text
+# and error strings here, never credentials — but this file is committed to a
+# GitHub repo, so anything token-shaped is masked before it can be written.
+log_cli_output() {
+  [ -f "$CLI_OUTPUT" ] || return 0
+  local snippet
+  snippet="$(tail -c 400 "$CLI_OUTPUT" 2>/dev/null | tr '\n' ' ' \
+    | sed -E 's/sk-ant-[A-Za-z0-9_-]*/[redacted]/g; s/[A-Za-z0-9_-]{40,}/[redacted]/g' \
+    | cut -c1-300)"
+  [ -n "$snippet" ] && log "[warn]   CLI said: $snippet"
+  return 0
+}
+
 if run_with_timeout "$REFRESH_TIMEOUT_SECS" "$CLAUDE_BIN" -p "ok" --model haiku \
-    --strict-mcp-config --mcp-config '{"mcpServers":{}}' >/dev/null 2>&1; then
+    --strict-mcp-config --mcp-config '{"mcpServers":{}}' >"$CLI_OUTPUT" 2>&1; then
   NEW_EXPIRES_AT="$(read_expires_at)"
   if [ -n "$NEW_EXPIRES_AT" ] && [ -n "$EXPIRES_AT" ] && [ "$NEW_EXPIRES_AT" -gt "$EXPIRES_AT" ]; then
     NEW_REMAINING_MIN=$(( (NEW_EXPIRES_AT - $(date +%s) * 1000) / 60000 ))
@@ -323,8 +343,10 @@ else
     write_state_failed "Refresh timed out"
   else
     log "[warn] claude CLI exited $rc during refresh (token may still be renewed; will retry next cycle)"
-    write_state_failed "OAuth session expired and could not be refreshed"
   fi
+  log_cli_output
+  [ "$rc" -eq 124 ] || write_state_failed "OAuth session expired and could not be refreshed"
 fi
 
+rm -f "$CLI_OUTPUT" 2>/dev/null || true
 exit 0
