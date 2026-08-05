@@ -262,6 +262,31 @@ read_expires_at() {
   ' 2>/dev/null || true
 }
 
+# How long the REFRESH token itself has left, in days. This is the number that
+# decides whether Anthony ever has to sign in by hand again: the access token is
+# renewable for as long as the refresh token lives (30 days when freshly issued),
+# and if that horizon slides forward on every renewal the chain never ends.
+# Logging it on each successful refresh answers that empirically — one reading
+# proves nothing, a week of them proves it either way.
+refresh_days_left() {
+  local raw
+  raw="$(security find-generic-password -s "$KEYCHAIN_SERVICE" -w 2>/dev/null || true)"
+  [ -z "$raw" ] && return 0
+  [ -z "$NODE_BIN" ] || [ ! -x "$NODE_BIN" ] && return 0
+  printf '%s' "$raw" | "$NODE_BIN" -e '
+    let s = "";
+    process.stdin.on("data", d => s += d);
+    process.stdin.on("end", () => {
+      try {
+        const v = JSON.parse(s)?.claudeAiOauth?.refreshTokenExpiresAt;
+        if (typeof v === "number" && Number.isFinite(v) && v > 0) {
+          process.stdout.write(((v - Date.now()) / 86400000).toFixed(1));
+        }
+      } catch { /* print nothing on parse failure */ }
+    });
+  ' 2>/dev/null || true
+}
+
 # A refresh token that is gone or already spent cannot be renewed by anything
 # this script does — only a human signing in fixes it. Detect that shape up
 # front so the log says "needs a sign-in" instead of logging "will retry next
@@ -318,7 +343,12 @@ if run_with_timeout "$REFRESH_TIMEOUT_SECS" "$CLAUDE_BIN" -p "ok" --model haiku 
   NEW_EXPIRES_AT="$(read_expires_at)"
   if [ -n "$NEW_EXPIRES_AT" ] && [ -n "$EXPIRES_AT" ] && [ "$NEW_EXPIRES_AT" -gt "$EXPIRES_AT" ]; then
     NEW_REMAINING_MIN=$(( (NEW_EXPIRES_AT - $(date +%s) * 1000) / 60000 ))
-    log "[info] refresh completed and verified (token now good for ~${NEW_REMAINING_MIN} min)"
+    REFRESH_DAYS="$(refresh_days_left)"
+    if [ -n "$REFRESH_DAYS" ]; then
+      log "[info] refresh completed and verified (token now good for ~${NEW_REMAINING_MIN} min; sign-in valid another ${REFRESH_DAYS} days)"
+    else
+      log "[info] refresh completed and verified (token now good for ~${NEW_REMAINING_MIN} min)"
+    fi
     write_state_ok
   elif [ -n "$NEW_EXPIRES_AT" ]; then
     # CLI succeeded but the stored token did not move. Harmless if it still has
