@@ -10,7 +10,15 @@
 > `scripts/refresh-claude-auth.sh` now checks for a refresh token before trying: empty
 > means only a human sign-in can fix it, so it says that instead of burning a CLI call an
 > hour. Also un-rotted four `notify-refill` tests that were pinned to a boundary the real
-> clock had passed. **239 tests, all green.** Detail in `docs/PROGRESS.md`, fifteenth session.
+> clock had passed. **239 tests, all green.**
+>
+> **And the cause, not just the symptom:** Claude's refresh token is single-use and
+> rotating, so killing `claude` mid-renewal spends the old token without saving the new
+> one — a permanently dead session. Three runs were killed at the old 120s timeout in the
+> hours before the outage. The timeout is now 600s, and the refresh no longer boots ~15
+> MCP servers it has no use for (`--strict-mcp-config --mcp-config '{"mcpServers":{}}'`).
+> **Do not "simplify" that to `--bare`** — `--bare` never reads the Keychain, so it cannot
+> refresh anything. Detail in `docs/PROGRESS.md`, fifteenth session.
 
 > **Newest first (2026-07-31, thirteenth session):**
 > - **Reset pings are click-OK dialogs now**, not banners. `notifications.delivery` is

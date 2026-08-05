@@ -43,6 +43,36 @@ passed until that instant and failed silently forever after — they were alread
 this session started. They now pass an explicit `now`. Suite: **239 tests, all passing**
 (was 234 with 4 red).
 
+### Why the refresh chain broke in the first place (same session, second pass)
+
+The alert above makes the outage visible; this makes it rarer. Reading the refresh log
+back, the failure has a clear shape. Claude's refresh token is **single-use and
+rotating** — each renewal spends the old one and issues a new one, and the replacement
+only exists once the CLI writes it to the Keychain. Kill `claude` in between and the old
+token is spent, the new one never landed, and the session is dead for good. The log
+shows three runs killed at the old 120-second limit (exit 143) in the hours before the
+session died at 01:40 on 2026-08-04.
+
+So the timeout was the hazard, not the safeguard. Two changes:
+
+- **`REFRESH_TIMEOUT_SECS` 120 → 600.** A working refresh takes about 7 seconds. The old
+  limit was short enough to land on slow-but-live runs, at the exact moment when killing
+  costs the whole session.
+- **The refresh no longer starts Anthony's MCP servers** (`--strict-mcp-config
+  --mcp-config '{"mcpServers":{}}'`). A token renewal has no use for ~15 servers, several
+  of which want an interactive OAuth that a launchd context cannot do — a server that
+  never comes up is what pushed those runs into the timeout. Note `--bare` looks like the
+  right tool here and is not: it never reads the Keychain, so it cannot renew anything
+  (verified — it answers "Not logged in · Please run /login" with a perfectly valid
+  session on disk).
+
+**The floor nobody can raise:** `refreshTokenExpiresAt` sits 30 days out (2026-09-04 as
+of this session). Successful refreshes roll it forward, so in normal use it never
+arrives — but a Mac left off or asleep past that date needs a manual `/login`, and no
+amount of local engineering changes that. Editing the Keychain by hand cannot help
+either: only Anthropic can mint a valid refresh token, and `expiresAt: 0` is the symptom
+of a spent one, not the cause.
+
 **Still true, and worth saying plainly:** this daemon must never refresh the OAuth token
 itself. Only the official CLI owns that. When the refresh token is gone the dashboard
 cannot self-heal, and the correct behavior is exactly what it now does — say so, loudly,

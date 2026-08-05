@@ -30,7 +30,15 @@ LOG_FILE="$DATA_DIR/claude-refresh.log"
 KEYCHAIN_SERVICE="Claude Code-credentials"
 FRESH_THRESHOLD_MS=$((5 * 60 * 60 * 1000))   # > 5h remaining => skip
 LAST_RESORT_MS=$((30 * 60 * 1000))            # < 30m remaining => refresh even if a CLI is up
-REFRESH_TIMEOUT_SECS=120
+# Deliberately generous. Killing `claude` mid-refresh is the worst thing this
+# script can do: the CLI may have already spent the single-use refresh token
+# with Anthropic but not yet written the replacement to the Keychain, which
+# leaves the session permanently dead and needing a manual /login. The log
+# shows exactly that shape before the 2026-08-04 outage — three runs killed at
+# the old 120s limit (exit 143) in the hours before the session died. A refresh
+# that works takes about 7 seconds; anything still running at ten minutes is
+# genuinely wedged, and by then the risk of waiting beats the risk of killing.
+REFRESH_TIMEOUT_SECS=600
 MAX_LOG_BYTES=$((100 * 1024))                 # rotate the log past ~100KB
 LOCK_DIR="$DATA_DIR/.claude-refresh.lock"
 LOCK_STALE_SECS=600
@@ -277,7 +285,16 @@ if [ "$HAS_REFRESH_TOKEN" = "no" ]; then
   exit 0
 fi
 
-if run_with_timeout "$REFRESH_TIMEOUT_SECS" "$CLAUDE_BIN" -p "ok" --model haiku >/dev/null 2>&1; then
+# --strict-mcp-config with an empty server list: this is a token renewal, not a
+# work session, so it has no business starting Anthony's ~15 MCP servers. Some
+# of them need an interactive OAuth this context cannot do, and a server that
+# never comes up is what pushed earlier runs into the timeout — the one thing
+# that must not happen here. `--bare` would be the obvious way to strip the
+# session down, but it is the wrong tool: it never reads the Keychain at all,
+# so it cannot renew anything ("Not logged in · Please run /login", verified
+# 2026-08-05).
+if run_with_timeout "$REFRESH_TIMEOUT_SECS" "$CLAUDE_BIN" -p "ok" --model haiku \
+    --strict-mcp-config --mcp-config '{"mcpServers":{}}' >/dev/null 2>&1; then
   NEW_EXPIRES_AT="$(read_expires_at)"
   if [ -n "$NEW_EXPIRES_AT" ] && [ -n "$EXPIRES_AT" ] && [ "$NEW_EXPIRES_AT" -gt "$EXPIRES_AT" ]; then
     NEW_REMAINING_MIN=$(( (NEW_EXPIRES_AT - $(date +%s) * 1000) / 60000 ))
