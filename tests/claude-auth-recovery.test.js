@@ -50,6 +50,10 @@ function makeSandbox(opts) {
     chmodSync(path, 0o755);
   };
 
+  // A real credentials entry carries a refresh token; the script now refuses to
+  // even try a renewal without one (nothing but a human sign-in can fix that).
+  // opts.refreshToken: '' models the emptied entry seen on 2026-08-05.
+  const refreshToken = opts.refreshToken != null ? opts.refreshToken : 'refresh-token-1';
   const expiresAt = Date.now() + opts.expiresInMs;
   const afterExpiresAt =
     opts.expiresAfterRefreshMs != null ? Date.now() + opts.expiresAfterRefreshMs : expiresAt;
@@ -64,9 +68,9 @@ COUNT_FILE="${root}/security-calls"
 N=0; [ -f "$COUNT_FILE" ] && N=$(cat "$COUNT_FILE")
 N=$((N + 1)); echo "$N" > "$COUNT_FILE"
 if [ "$N" -ge 2 ]; then
-  echo '{"claudeAiOauth":{"expiresAt":${afterExpiresAt}}}'
+  echo '{"claudeAiOauth":{"expiresAt":${afterExpiresAt},"refreshToken":"${refreshToken}"}}'
 else
-  echo '{"claudeAiOauth":{"expiresAt":${expiresAt}}}'
+  echo '{"claudeAiOauth":{"expiresAt":${expiresAt},"refreshToken":"${refreshToken}"}}'
 fi
 `
   );
@@ -175,6 +179,24 @@ test('refresh happens anyway when the token is nearly dead and nobody renewed it
   const res = runRefresh(sb);
   assert.ok(res.refreshed, 'an idle CLI session must not be allowed to starve the token forever');
   assert.match(res.log, /refreshing anyway/);
+});
+
+test('an emptied credentials entry asks for a sign-in instead of retrying forever', (t) => {
+  // The 2026-08-05 outage: the Keychain record still existed but had expiresAt 0
+  // and no refresh token, so every hourly run burned a CLI call, failed, and
+  // logged "will retry next cycle" — twenty times, to nobody.
+  const sb = makeSandbox({
+    expiresInMs: -1000,
+    refreshToken: '',
+    pids: [],
+  });
+  t.after(() => rmSync(sb.root, { recursive: true, force: true }));
+
+  const res = runRefresh(sb);
+  assert.ok(!res.refreshed, 'a renewal without a refresh token cannot succeed; do not attempt it');
+  assert.match(res.log, /no refresh token/);
+  assert.match(res.log, /\/login/);
+  assert.strictEqual(res.state.authenticated, false);
 });
 
 test('a fresh token clears a stale authenticated:false left by an earlier failure', (t) => {

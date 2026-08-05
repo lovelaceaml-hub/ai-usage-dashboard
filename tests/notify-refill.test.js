@@ -38,6 +38,10 @@ const CONFIG = {
   },
 };
 
+// A refill only counts while the window is still running, so "now" has to sit
+// before BOUNDARY. Pin it: left to the real clock these tests passed until
+// 2026-08-05 05:24 and silently failed forever after.
+const NOW = new Date('2026-08-05T00:00:00.000Z');
 const BOUNDARY = '2026-08-05T05:24:52.000Z';
 
 /** One poll of a single Codex weekly window. */
@@ -45,7 +49,7 @@ function poll(db, { utilization, resetsAt = BOUNDARY, fire }) {
   const providerStates = {
     codex: { windows: [{ key: 'primary', label: 'Weekly', utilization, resetsAt }] },
   };
-  checkResetNotifications(db, providerStates, CONFIG, () => {}, { fire });
+  checkResetNotifications(db, providerStates, CONFIG, () => {}, { now: NOW, fire });
 }
 
 test('refill: a top-up with an unchanged boundary fires exactly once', () => {
@@ -156,8 +160,8 @@ test('refill: thresholds are configurable', () => {
     const states = (utilization) => ({
       codex: { windows: [{ key: 'primary', label: 'Weekly', utilization, resetsAt: BOUNDARY }] },
     });
-    checkResetNotifications(db, states(25), config, () => {}, { fire });
-    checkResetNotifications(db, states(14), config, () => {}, { fire });
+    checkResetNotifications(db, states(25), config, () => {}, { now: NOW, fire });
+    checkResetNotifications(db, states(14), config, () => {}, { now: NOW, fire });
     assert.strictEqual(calls.length, 1, '25 -> 14 clears the widened thresholds');
   });
 });
@@ -172,12 +176,12 @@ test('refill: surpriseRefill.enabled:false silences it without touching rollover
       codex: { windows: [{ key: 'primary', label: 'Weekly', utilization, resetsAt }] },
     });
 
-    checkResetNotifications(db, states(78, BOUNDARY), config, () => {}, { fire });
-    checkResetNotifications(db, states(0, BOUNDARY), config, () => {}, { fire });
+    checkResetNotifications(db, states(78, BOUNDARY), config, () => {}, { now: NOW, fire });
+    checkResetNotifications(db, states(0, BOUNDARY), config, () => {}, { now: NOW, fire });
     assert.strictEqual(calls.length, 0, 'no refill ping');
 
     // A genuine rollover still pings.
-    checkResetNotifications(db, states(0, '2026-08-12T05:24:52.000Z'), config, () => {}, { fire });
+    checkResetNotifications(db, states(0, '2026-08-12T05:24:52.000Z'), config, () => {}, { now: NOW, fire });
     assert.strictEqual(calls.length, 1);
     assert.match(calls[0], /has reset/);
   });
@@ -189,8 +193,8 @@ test('refill: untracked providers are ignored', () => {
     const states = (utilization) => ({
       antigravity: { windows: [{ key: 'gemini_bucket', label: 'Gemini models', utilization, resetsAt: BOUNDARY }] },
     });
-    checkResetNotifications(db, states(78), CONFIG, () => {}, { fire });
-    checkResetNotifications(db, states(0), CONFIG, () => {}, { fire });
+    checkResetNotifications(db, states(78), CONFIG, () => {}, { now: NOW, fire });
+    checkResetNotifications(db, states(0), CONFIG, () => {}, { now: NOW, fire });
     assert.strictEqual(calls.length, 0);
   });
 });
@@ -206,8 +210,8 @@ test('refill: each window is tracked independently', () => {
         ],
       },
     });
-    checkResetNotifications(db, states(80, 80), CONFIG, () => {}, { fire });
-    checkResetNotifications(db, states(0, 80), CONFIG, () => {}, { fire });
+    checkResetNotifications(db, states(80, 80), CONFIG, () => {}, { now: NOW, fire });
+    checkResetNotifications(db, states(0, 80), CONFIG, () => {}, { now: NOW, fire });
 
     assert.deepStrictEqual(calls, ["Claude's 5-hour limit was topped up early — you're good to go."],
       'only the window that actually moved');
@@ -224,8 +228,8 @@ test('refill: notifyOnReset:false and enabled:false both silence it', () => {
       const states = (utilization) => ({
         codex: { windows: [{ key: 'primary', label: 'Weekly', utilization, resetsAt: BOUNDARY }] },
       });
-      checkResetNotifications(db, states(78), { notifications }, () => {}, { fire });
-      checkResetNotifications(db, states(0), { notifications }, () => {}, { fire });
+      checkResetNotifications(db, states(78), { notifications }, () => {}, { now: NOW, fire });
+      checkResetNotifications(db, states(0), { notifications }, () => {}, { now: NOW, fire });
       assert.strictEqual(calls.length, 0, JSON.stringify(notifications));
     });
   }

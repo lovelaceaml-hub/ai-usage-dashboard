@@ -254,6 +254,29 @@ read_expires_at() {
   ' 2>/dev/null || true
 }
 
+# A refresh token that is gone or already spent cannot be renewed by anything
+# this script does — only a human signing in fixes it. Detect that shape up
+# front so the log says "needs a sign-in" instead of logging "will retry next
+# cycle" once an hour forever, which is what it did for 20 hours on 2026-08-05.
+HAS_REFRESH_TOKEN="yes"
+if [ -n "$NODE_BIN" ] && [ -x "$NODE_BIN" ]; then
+  HAS_REFRESH_TOKEN="$(printf '%s' "$RAW" | "$NODE_BIN" -e '
+    let s = "";
+    process.stdin.on("data", d => s += d);
+    process.stdin.on("end", () => {
+      try {
+        const t = JSON.parse(s)?.claudeAiOauth?.refreshToken;
+        process.stdout.write(typeof t === "string" && t.length > 0 ? "yes" : "no");
+      } catch { process.stdout.write("yes"); }
+    });
+  ' 2>/dev/null || printf 'yes')"
+fi
+if [ "$HAS_REFRESH_TOKEN" = "no" ]; then
+  log "[warn] the stored Claude credentials have no refresh token — this needs a sign-in: run claude in Terminal, then /login"
+  write_state_failed "Claude sign-in expired — open Terminal, run claude, then type /login"
+  exit 0
+fi
+
 if run_with_timeout "$REFRESH_TIMEOUT_SECS" "$CLAUDE_BIN" -p "ok" --model haiku >/dev/null 2>&1; then
   NEW_EXPIRES_AT="$(read_expires_at)"
   if [ -n "$NEW_EXPIRES_AT" ] && [ -n "$EXPIRES_AT" ] && [ "$NEW_EXPIRES_AT" -gt "$EXPIRES_AT" ]; then

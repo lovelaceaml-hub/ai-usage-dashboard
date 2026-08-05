@@ -470,6 +470,93 @@ export function checkResetNotifications(db, providerStates, config, log, opts) {
   }
 }
 
+/** Hours between repeat "sign in again" pings while one outage drags on. */
+const DEFAULT_AUTH_ALERT_COOLDOWN_HOURS = 6;
+
+/**
+ * Tell Anthony when a provider's sign-in has died.
+ *
+ * WHY THIS EXISTS
+ *   A dead Claude OAuth session is the single failure that has taken this
+ *   dashboard down repeatedly, and until now it announced itself only by the
+ *   numbers quietly going blank: the collector kept polling, the refresh script
+ *   kept failing once an hour into a log nobody reads, and the menu bar just
+ *   showed "–%". On 2026-08-04 the session died at 01:40 and sat dead for
+ *   twenty hours before anyone noticed. Nothing about that is discoverable —
+ *   so the outage now speaks up.
+ *
+ * WHEN IT FIRES
+ *   Once when the outage starts, then again every `authAlertCooldownHours`
+ *   while it lasts (a stale nag beats silence — nothing works until he acts).
+ *   The armed row is cleared the moment auth recovers, so the next outage is
+ *   announced fresh. Only providers reporting `meta.authFailed` are considered,
+ *   which today is Claude alone.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {Record<string, {meta?: {authFailed?: boolean}, lastSuccessAt?: string|null}>} providerStates
+ * @param {any} config
+ * @param {(level:string, msg:string) => void} log
+ * @param {{now?: Date, fire?: (message:string, log:(level:string,msg:string)=>void, config?:any, meta?:any) => void}} [opts]
+ */
+export function checkAuthNotifications(db, providerStates, config, log, opts) {
+  if (config?.notifications?.enabled === false) return;
+  if (config?.notifications?.notifyOnAuthFailure === false) return;
+
+  const now = (opts && opts.now) || new Date();
+  const fire = (opts && opts.fire) || fireNotification;
+  const cooldownHours = Number.isFinite(config?.notifications?.authAlertCooldownHours)
+    ? config.notifications.authAlertCooldownHours
+    : DEFAULT_AUTH_ALERT_COOLDOWN_HOURS;
+
+  // Reuses notify_state rather than adding a table: `key` is "auth:<provider>",
+  // `fired_at` is when we last pinged, and `armed_resets_at` holds the outage's
+  // identity (the last good reading) so a *different* outage re-fires at once
+  // instead of waiting out the cooldown.
+  const getState = db.prepare('SELECT fired_at, armed_resets_at FROM notify_state WHERE key = ?');
+  const setState = db.prepare(
+    `INSERT OR REPLACE INTO notify_state (key, fired_at, armed_resets_at) VALUES (?, ?, ?)`
+  );
+  const clearState = db.prepare('DELETE FROM notify_state WHERE key = ?');
+
+  for (const provider of Object.keys(providerStates || {})) {
+    try {
+      const state = providerStates[provider] || {};
+      const key = `auth:${provider}`;
+
+      if (!state.meta?.authFailed) {
+        clearState.run(key);
+        continue;
+      }
+
+      const outageId = state.lastSuccessAt || '';
+      const existing = getState.get(key);
+      if (existing) {
+        const sameOutage = (existing.armed_resets_at || '') === outageId;
+        const firedMs = new Date(existing.fired_at).getTime();
+        const quietFor = Number.isFinite(firedMs) ? now.getTime() - firedMs : Infinity;
+        if (sameOutage && quietFor < cooldownHours * 60 * 60 * 1000) continue;
+      }
+
+      const providerName = PROVIDER_NAMES[provider] || provider;
+      const title = `${providerName} sign-in expired`;
+      const body =
+        provider === 'claude'
+          ? 'Usage numbers are frozen until you sign in again. Open Terminal, run claude, then type /login.'
+          : `Usage numbers are frozen until you sign in to ${providerName} again.`;
+
+      fire(`${title} — ${body}`, log, config, { title, body });
+      setState.run(key, now.toISOString(), outageId);
+      log('warn', `notify: ${provider} auth failed — told Anthony to sign in again`);
+    } catch (err) {
+      try {
+        log('warn', `notify: auth-check failed for provider ${provider}: ${(err && err.message) || err}`);
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
 /**
  * Deliver a notification.
  *

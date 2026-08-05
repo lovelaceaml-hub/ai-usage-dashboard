@@ -1,4 +1,52 @@
-# Project status — updated 2026-08-03: independent model catalog and performance metrics
+# Project status — updated 2026-08-05: a dead sign-in now announces itself
+
+## Fifteenth session (2026-08-05): why Claude's numbers keep disappearing
+
+**The recurring failure, named at last.** Claude's numbers going blank has always had
+one cause: the Claude Code OAuth session dies, and nothing tells Anthony. On
+2026-08-04 at 01:40 UTC the session died and the dashboard sat frozen for twenty hours
+before he noticed and asked about it. That is not a new bug each time — it is the same
+outage, invisible each time.
+
+What the Keychain actually held on 2026-08-05: a `Claude Code-credentials` record with
+`expiresAt: 0` and **an empty refresh token**. No script can renew that; only a human
+signing in fixes it. Meanwhile `refresh-claude-auth.sh` ran once an hour, spent a CLI
+call, got exit 1, and wrote `will retry next cycle` into a log nobody reads — twenty
+times. The daemon, the menu bar, and the dashboard all knew (`authFailed: true`), and
+all of them expressed it as **`–%`**, which reads as "broken", not "sign in".
+
+Three changes, all live and verified on this Mac:
+
+1. **The outage speaks up.** New `checkAuthNotifications()` in `collector/lib/notify.js`,
+   wired into `main.js`'s `refreshStatus`. Fires a Heads Up dialog the moment a provider
+   reports `meta.authFailed`, then re-nags every `notifications.authAlertCooldownHours`
+   (default 6) until it is fixed. Dedupe state reuses `notify_state` under the key
+   `auth:<provider>`; `armed_resets_at` holds the outage's identity (the last good
+   reading), so a *different* outage re-fires immediately instead of waiting out the
+   cooldown, and recovery clears the row. Kill-switch:
+   `notifications.notifyOnAuthFailure`. New `tests/auth-notify.test.js` (5 tests).
+2. **The instruction is now a real command.** The old hint said to run `claude login` —
+   there is no such subcommand, so following it literally starts a session with the word
+   "login" as the prompt and fixes nothing. Every surface now says: open Terminal, run
+   `claude`, then type `/login`. (`status-writer.js` `providerHint` + the menu-bar
+   tooltip clause; `dashboard/tabs/provider-detail.js` keys its warning banner off
+   `/login` instead of the old string.)
+3. **The refresh script stops pretending.** It now reads `refreshToken` out of the
+   Keychain first. Empty or absent → log "needs a sign-in", write the failed state, exit;
+   no CLI call, no hourly "will retry" that never could. New test in
+   `tests/claude-auth-recovery.test.js`, whose fake Keychain now carries a refresh token
+   like the real one does.
+
+**Also fixed: four time-bomb tests.** `tests/notify-refill.test.js` pinned its window
+boundary to `2026-08-05T05:24:52Z` but let `now` be the real clock, so every refill test
+passed until that instant and failed silently forever after — they were already red when
+this session started. They now pass an explicit `now`. Suite: **239 tests, all passing**
+(was 234 with 4 red).
+
+**Still true, and worth saying plainly:** this daemon must never refresh the OAuth token
+itself. Only the official CLI owns that. When the refresh token is gone the dashboard
+cannot self-heal, and the correct behavior is exactly what it now does — say so, loudly,
+with the keystrokes.
 
 ## Fourteenth session (2026-08-03): standard model names and independent usage metrics
 

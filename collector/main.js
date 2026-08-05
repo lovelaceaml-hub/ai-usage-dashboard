@@ -35,7 +35,7 @@ import { applyEvents, rebuildAll } from './lib/rollups.js';
 import { ProviderError } from './lib/provider-error.js';
 import { buildStatus, writeStatus, isExpiredWindow } from './lib/status-writer.js';
 import { startServer } from './lib/http-server.js';
-import { checkAndNotify, checkResetNotifications } from './lib/notify.js';
+import { checkAndNotify, checkResetNotifications, checkAuthNotifications } from './lib/notify.js';
 import { maybeKickstartRefresh } from './lib/claude-auto-refresh.js';
 import * as claudeProvider from './providers/claude.js';
 import * as codexProvider from './providers/codex.js';
@@ -361,6 +361,14 @@ function refreshStatus() {
     checkResetNotifications(db, providerStates, config, log);
   } catch (err) {
     log('warn', `reset-notify check failed: ${(err && /** @type {any} */ (err).message) || err}`);
+  }
+  // Say so out loud when a provider's sign-in dies — otherwise the only symptom
+  // is the numbers quietly going blank, which is how this went unnoticed for
+  // twenty hours on 2026-08-04.
+  try {
+    checkAuthNotifications(db, providerStates, config, log);
+  } catch (err) {
+    log('warn', `auth-notify check failed: ${(err && /** @type {any} */ (err).message) || err}`);
   }
   return statusObj;
 }

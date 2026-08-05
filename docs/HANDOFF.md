@@ -1,4 +1,16 @@
-# Handoff — read this first (updated 2026-08-03, model catalog and metrics pass)
+# Handoff — read this first (updated 2026-08-05, sign-in outages announce themselves)
+
+> **Newest first (2026-08-05, fifteenth session): "Claude's numbers are gone" has one
+> cause.** The Claude Code OAuth session dies and nothing says so — the menu bar just
+> shows `–%`. It now fires a Heads Up dialog when `authFailed` first appears and re-nags
+> every `notifications.authAlertCooldownHours` (6) until fixed (`checkAuthNotifications`
+> in `collector/lib/notify.js`). The instruction everywhere is now the command that
+> actually exists: **open Terminal, run `claude`, then type `/login`** — there is no
+> `claude login` subcommand, which the old hint wrongly named.
+> `scripts/refresh-claude-auth.sh` now checks for a refresh token before trying: empty
+> means only a human sign-in can fix it, so it says that instead of burning a CLI call an
+> hour. Also un-rotted four `notify-refill` tests that were pinned to a boundary the real
+> clock had passed. **239 tests, all green.** Detail in `docs/PROGRESS.md`, fifteenth session.
 
 > **Newest first (2026-07-31, thirteenth session):**
 > - **Reset pings are click-OK dialogs now**, not banners. `notifications.delivery` is

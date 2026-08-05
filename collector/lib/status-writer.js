@@ -109,9 +109,12 @@ function providerHint(name, state, suspectSet) {
   const meta = state.meta || {};
   if (name === 'claude') {
     if (meta.authFailed || (state.source === CLAUDE_STATUSLINE_SOURCE && state.stale)) {
+      // Spell out the keystrokes. There is no `claude login` subcommand — the
+      // earlier wording named one, so following it literally just started a
+      // session with the word "login" as the prompt and fixed nothing.
       return (
-        `Claude OAuth session expired and could not be refreshed. ` +
-        `Open Terminal and run 'claude login' to re-authenticate.`
+        `Claude's sign-in expired, so its usage numbers are frozen. ` +
+        `Open Terminal, run claude, then type /login and finish signing in.`
       );
     }
     if (state.source === CLAUDE_STATUSLINE_SOURCE) {
@@ -332,7 +335,7 @@ function buildMenubar(config, providerStates, generatedAt, suspectSets = {}) {
       } else if (!state.stale && rawMax && suspectSet.has(rawMax.key)) {
         tooltipClauses.push(`${dName} – (official number looks stuck; run claude in Terminal to refresh)`);
       } else if (name === 'claude' && (state.meta?.authFailed || state.stale)) {
-        tooltipClauses.push(`${dName} – (OAuth session expired; run 'claude login' in Terminal)`);
+        tooltipClauses.push(`${dName} – (sign-in expired; run claude in Terminal, then /login)`);
       } else {
         const asOf = formatFriendly(state.lastSuccessAt, now);
         tooltipClauses.push(
