@@ -2,8 +2,8 @@
 
 ## Quick links
 
-- **Website:** http://127.0.0.1:8990 — only works on this Mac, and only while the app is running. See the [Setup Guide](docs/SETUP-GUIDE.md).
-- **Status:** Local only
+- **Website:** http://127.0.0.1:8990 (Mac) · https://anthonys-macbook-pro.tailb0b3c2.ts.net:8990 (Phone via Tailscale). See the [Setup Guide](docs/SETUP-GUIDE.md).
+- **Status:** Live (Local + Tailscale)
 - **Docs:**
   - [User Manual](docs/USER-MANUAL.md) — guide to the menu bar widget and dashboard
   - [Setup Guide](docs/SETUP-GUIDE.md) — getting this running on a Mac from scratch
