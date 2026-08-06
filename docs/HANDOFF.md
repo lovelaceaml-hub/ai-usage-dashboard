@@ -1,6 +1,8 @@
-# Handoff — read this first (updated 2026-08-05, sign-in outages announce themselves)
+# Handoff — read this first (updated 2026-08-06, phone & mobile access live)
 
-> **Newest first (2026-08-05, fifteenth session): "Claude's numbers are gone" has one
+> **Newest first (2026-08-06, sixteenth session): Phone & Mobile UI live.** The dashboard remains locally hosted on this Mac (reading local Claude/Codex/Antigravity logs), but is now served to Anthony's phone over Tailscale at **https://anthonys-macbook-pro.tailb0b3c2.ts.net:8990** (`tailscale serve --bg --https=8990 http://127.0.0.1:8990`). The web UI in `dashboard/style.css` was updated with responsive mobile layouts (< 768px): touch-scrollable tab navigation, collapsed single-column grid cards, touch-sized controls, and touch-scrollable session tables. Both `ai-usage-dashboard` and `projects-index` repos updated and pushed to GitHub.
+
+> **(2026-08-05, fifteenth session): "Claude's numbers are gone" has one
 > cause.** The Claude Code OAuth session dies and nothing says so — the menu bar just
 > shows `–%`. It now fires a Heads Up dialog when `authFailed` first appears and re-nags
 > every `notifications.authAlertCooldownHours` (6) until fixed (`checkAuthNotifications`

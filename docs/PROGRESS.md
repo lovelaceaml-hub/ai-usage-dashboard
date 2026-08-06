@@ -1,4 +1,14 @@
-# Project status — updated 2026-08-05: a dead sign-in now announces itself
+# Project status — updated 2026-08-06: mobile access and phone Tailscale serve live
+
+## Sixteenth session (2026-08-06): mobile access & responsive layout
+
+1. **Tailscale serve for phone access:** Enabled background Tailscale serve on port 8990 (`/Users/anthony/.local/bin/tailscale serve --bg --https=8990 http://127.0.0.1:8990`). The app remains locally hosted on Anthony's Mac so it can collect local raw log files, but is now accessible from his iPhone over Tailscale at `https://anthonys-macbook-pro.tailb0b3c2.ts.net:8990`. Verified via `curl -I -k` returning HTTP 200 OK.
+2. **Mobile responsive web layout:** Added comprehensive CSS rules to `dashboard/style.css` (`@media (max-width: 768px)` and `@media (max-width: 400px)`):
+   - Horizontal touch scrolling for tab navigation (`.tb-list`).
+   - Collapsing 2-column card & overview grids into single-column phone layouts (`.dash-grid`, `.dash-grid--2`).
+   - Touch-friendly control sizing (`hist-search-input`, `dash-select`, buttons min-height 36-40px).
+   - Touch-scrollable containers for session and performance data tables (`.sr-table`, `.hist-table-wrap`, `.perf-scroll`).
+3. **Documentation & Repo updates:** Updated `README.md` and `docs/HANDOFF.md` in `ai-usage-dashboard` and the master index `/Users/anthony/Projects/README.md`. Committed and pushed to GitHub (`lovelaceaml-hub/ai-usage-dashboard` and `lovelaceaml-hub/projects-index`).
 
 ## Fifteenth session (2026-08-05): why Claude's numbers keep disappearing
 
