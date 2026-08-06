@@ -1,4 +1,92 @@
-# Project status — updated 2026-08-06: mobile access and phone Tailscale serve live
+# Project status — updated 2026-08-06: Claude's numbers update again
+
+## Seventeenth session (2026-08-06): three sessions were fighting over one file
+
+**The symptom:** Claude's usage stopped tracking Anthony's actual use. The menu bar showed
+a number that jumped around and mostly read 0% while he was working through Opus all
+morning.
+
+**What was actually happening.** Sampling `data/claude-ratelimits.json` every five seconds
+showed it flipping between *three* different readings, each with a different 5-hour window:
+
+```
+09:46:51Z  five_hour=19%  resets 02:40Z   <- that window ended 7 hours earlier
+09:47:21Z  five_hour= 0%  resets 12:40Z   <- the window actually running
+09:47:47Z  five_hour=19%  resets 07:40Z   <- that window ended 2 hours earlier
+```
+
+Every Claude Code session renders the statusline with the rate-limit numbers *it* last saw,
+and several sessions run at once. Idle ones keep re-rendering figures that froze hours ago.
+`snapshotRateLimits()` ended with `Object.assign(merged, normalized)` — last writer wins —
+so whichever session rendered most recently owned the file, and the collector (polling every
+three minutes) sampled that lottery.
+
+**Fix:** two facts make a correct choice possible without knowing which session is freshest.
+Usage only ever rises inside a window, and every reading carries its window's reset time. So
+`chooseReading()` in `scripts/claude-statusline.js` now rejects a reading whose window has
+already ended, prefers a newer reset boundary, and within one boundary keeps the higher
+number. A reading it refuses keeps its original `capturedAt`, so the collector's freeze
+detection still sees a number that has genuinely stopped moving. A 6-hour pin limit means
+nothing can be defended forever — a quota top-up still gets through. After the fix the file
+held **one** payload across two minutes of sampling instead of three.
+
+The statusline text Anthony sees in his own prompt now also prints the merged figure rather
+than that session's private one, so the prompt and the dashboard agree.
+
+**Three alarms that should have caught this had all failed, and each is fixed:**
+
+1. **`refresh-claude-auth.sh` had been deferring since 02:17Z.** Its concurrency guard skips
+   whenever a standalone `claude` CLI is running, unless the token is nearly dead —
+   `REMAINING_MS < LAST_RESORT_MS`. When the Keychain entry has no readable `expiresAt`,
+   `REMAINING_MS` is *empty*, so that test was false and it skipped every single cycle. It
+   also stopped writing `claude-auth-state.json`. An unreadable expiry now means "these
+   credentials are broken, a running CLI cannot fix them either" and the script stops
+   deferring.
+2. **A stale state file was silencing the auth alert.** `claude-auth-state.json` was frozen
+   at `{"authenticated":true,"checkedAt":"2026-08-05T22:32:07Z"}` — eleven hours old,
+   because of (1) — and `tryStatuslineFallback()` treated any non-`false` state as proof the
+   session was fine. So a live "no OAuth token" failure produced `authFailed: false` and
+   `checkAuthNotifications()` never fired. That file may now *sharpen* a failure, and may
+   excuse one only while it is fresh (`providers.claude.authStateTrustMinutes`, default 15,
+   enough to ride out a normal renewal). It can no longer bury one.
+3. **The Keychain service name was a constant, and it had moved.** Diagnostics added to the
+   provider answered it in one restart: `Claude Code-credentials` and all **54** of its
+   `-<hash>` siblings contain only `mcpOAuth` — MCP server logins. Not one holds a
+   `claudeAiOauth` block.
+
+**Claude Code 2.1.223 (the native install, 2026-08-05) no longer keeps the account login
+anywhere this app can read.** `security list-keychains` shows only the login and System
+keychains; no other Claude service name exists; `~/.claude/.credentials.json` does not
+exist. The native app almost certainly uses the data-protection keychain, which is
+entitlement-scoped and closed to `/usr/bin/security`.
+
+**So the OAuth path is gone, and the important part is not pretending otherwise.** Anthony
+is signed in perfectly well — every session in this repo proves it. Telling him "your
+sign-in expired, run /login" would be a false alarm, and with fix (2) in place that is
+exactly what would have fired. `ProviderError` now carries `credentialsUnreadable`, and:
+
+- no login anywhere → `credentialsUnreadable`, **no** `authFailed`, no pop-up, no refresher
+  kickstart (it would burn a CLI call to fix nothing), and an honest hint that only appears
+  if the snapshot actually goes stale;
+- a login that exists and is expired or refused → unchanged, still a real auth failure with
+  the `/login` instruction.
+
+`resolveOauth()` still looks for a working entry first — the configured name, then up to
+three siblings, capped deliberately because opening a Keychain entry can raise an approval
+prompt and a sweep of 54 would be a wall of them. `providers.claude.keychainService` pins
+the name if it ever moves somewhere readable again.
+
+**Net effect:** the numbers come from the snapshot Claude Code itself writes on every prompt
+— which is live, correct, and updates every 60 seconds — and the app no longer flips between
+dead windows, no longer claims a healthy sign-in is expired, and no longer runs an hourly
+refresher that cannot help.
+
+**Also fixed:** two tests in `tests/statusline.test.js` ran the statusline script *without*
+`CLAUDE_STATUSLINE_DATA_DIR`, so `npm test` overwrote the real
+`data/claude-ratelimits.json` with fixture values. One test in `tests/claude-provider.test.js`
+read it too. Both now use isolated temp dirs.
+
+**Tests: 243 → 258**, all green.
 
 ## Sixteenth session (2026-08-06): mobile access & responsive layout
 

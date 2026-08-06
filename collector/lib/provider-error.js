@@ -14,14 +14,20 @@ export class ProviderError extends Error {
   /**
    * @param {"auth"|"rate_limited"|"network"|"format"} kind
    * @param {string} message
-   * @param {{retryAfterSec?: number}} [opts]
+   * @param {{retryAfterSec?: number, credentialsUnreadable?: boolean}} [opts]
    */
-  constructor(kind, message, { retryAfterSec } = {}) {
+  constructor(kind, message, { retryAfterSec, credentialsUnreadable } = {}) {
     super(message);
     this.name = "ProviderError";
     this.kind = kind;
     if (retryAfterSec != null) {
       this.retryAfterSec = retryAfterSec;
+    }
+    // An "auth" failure where there is no stored login to expire in the first place: the
+    // credentials are somewhere this process cannot read, not broken. Signing in again
+    // would not help, so nothing should tell the user to.
+    if (credentialsUnreadable != null) {
+      this.credentialsUnreadable = credentialsUnreadable;
     }
   }
 }

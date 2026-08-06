@@ -277,3 +277,324 @@ test('claude.isFabricatedReset handles missing/invalid inputs gracefully', (t) =
   assert.strictEqual(isFabricatedReset(3600000, 'garbage'), false, 'unparseable capturedAt -> false');
   assert.strictEqual(isFabricatedReset(NaN, '2026-07-15T12:00:00Z'), false, 'NaN resetsAt -> false');
 });
+
+test('claude.collectLimits handles Fable limit buckets in OAuth API & statusline fallback', async (t) => {
+  const { collectLimits } = await import('../collector/providers/claude.js');
+  const fakeSecrets = {
+    readKeychain: () => Promise.resolve(JSON.stringify({
+      claudeAiOauth: { accessToken: 'fake-token', expiresAt: Date.now() + 100000 }
+    }))
+  };
+
+  // Mock global fetch to return Fable bucket
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      five_hour: { utilization: 40, resets_at: '2026-08-06T08:00:00Z' },
+      seven_day: { utilization: 9, resets_at: '2026-08-12T06:00:00Z' },
+      seven_day_fable: { utilization: 0, resets_at: '2026-08-12T06:00:00Z' }
+    })
+  });
+
+  try {
+    const res = await collectLimits({ secrets: fakeSecrets, config: {} });
+    assert.strictEqual(res.windows.length, 3, 'contains 5-hour, Weekly, and Weekly Fable windows');
+    const fableWin = res.windows.find(w => w.key === 'seven_day_fable');
+    assert.ok(fableWin, 'found seven_day_fable window');
+    assert.strictEqual(fableWin.label, 'Weekly Fable');
+    assert.strictEqual(fableWin.utilization, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+// ---------------------------------------------------------------------------------------
+// data/claude-auth-state.json may sharpen or briefly excuse a live auth failure — never
+// bury one. On 2026-08-06 it was stuck at authenticated:true from 11 hours earlier because
+// the refresh script kept deferring, and that stale `true` silenced the "sign in again"
+// dialog while the dashboard served frozen numbers all morning.
+// ---------------------------------------------------------------------------------------
+
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+
+/** A ctx whose Keychain entry parses but carries no token — exactly today's failure. */
+function tokenlessCtx(dataDir, authState) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  writeFileSync(
+    join(dataDir, 'claude-ratelimits.json'),
+    JSON.stringify({
+      capturedAt: new Date().toISOString(),
+      rate_limits: {
+        five_hour: {
+          used_percentage: 12,
+          resets_at: nowSec + 3600,
+          capturedAt: new Date().toISOString()
+        }
+      }
+    })
+  );
+  if (authState) {
+    writeFileSync(join(dataDir, 'claude-auth-state.json'), JSON.stringify(authState));
+  }
+  return {
+    secrets: { readKeychain: () => Promise.resolve(JSON.stringify({ claudeAiOauth: {} })) },
+    config: { claudeStatuslineFile: join(dataDir, 'claude-ratelimits.json') },
+    log: () => {}
+  };
+}
+
+test('claude.collectLimits: a stale "authenticated" file cannot hide a live auth failure', async (t) => {
+  const { collectLimits } = await import('../collector/providers/claude.js');
+  const dataDir = mkdtempSync(join(os.tmpdir(), 'claude-auth-test-'));
+  try {
+    const elevenHoursAgo = new Date(Date.now() - 11 * 3600 * 1000).toISOString();
+    const res = await collectLimits(
+      tokenlessCtx(dataDir, { authenticated: true, checkedAt: elevenHoursAgo })
+    );
+
+    assert.strictEqual(res.source, 'statusline_file', 'fell back to the local snapshot');
+    assert.strictEqual(res.meta.authFailed, true, 'the dead sign-in is reported, not hidden');
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('claude.collectLimits: a fresh "authenticated" file rides out a normal renewal gap', async (t) => {
+  const { collectLimits } = await import('../collector/providers/claude.js');
+  const dataDir = mkdtempSync(join(os.tmpdir(), 'claude-auth-test-'));
+  try {
+    const twoMinutesAgo = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+    const res = await collectLimits(
+      tokenlessCtx(dataDir, { authenticated: true, checkedAt: twoMinutesAgo })
+    );
+
+    assert.strictEqual(res.meta.authFailed, false, 'no nagging while a refresh is in flight');
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('claude.collectLimits: no state file at all still reports the auth failure', async (t) => {
+  const { collectLimits } = await import('../collector/providers/claude.js');
+  const dataDir = mkdtempSync(join(os.tmpdir(), 'claude-auth-test-'));
+  try {
+    const res = await collectLimits(tokenlessCtx(dataDir, null));
+    assert.strictEqual(res.meta.authFailed, true);
+    assert.match(res.meta.authError, /no Claude Code OAuth access token/);
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('claude.collectLimits: an explicit failure state supplies the actionable reason', async (t) => {
+  const { collectLimits } = await import('../collector/providers/claude.js');
+  const dataDir = mkdtempSync(join(os.tmpdir(), 'claude-auth-test-'));
+  try {
+    const res = await collectLimits(
+      tokenlessCtx(dataDir, {
+        authenticated: false,
+        reason: 'Claude sign-in expired — open Terminal, run claude, then type /login',
+        updatedAt: new Date().toISOString()
+      })
+    );
+
+    assert.strictEqual(res.meta.authFailed, true);
+    assert.match(res.meta.authError, /run claude, then type \/login/);
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------------------
+// Which Keychain entry holds the login is no longer a constant: Claude Code 2.1.223 left
+// the plain "Claude Code-credentials" entry tokenless and keeps per-profile
+// "Claude Code-credentials-<hash>" entries beside it.
+// ---------------------------------------------------------------------------------------
+
+const OAUTH_BODY = {
+  five_hour: { utilization: 40, resets_at: '2026-08-06T08:00:00Z' },
+  seven_day: { utilization: 9, resets_at: '2026-08-12T06:00:00Z' }
+};
+
+/** Runs collectLimits against a fake Keychain. Returns { result, opened, listed }. */
+async function withFakeKeychain(entries, run) {
+  const { collectLimits, resetKeychainResolution } = await import('../collector/providers/claude.js');
+  resetKeychainResolution();
+  const opened = [];
+  const listed = [];
+  const ctx = {
+    secrets: {
+      readKeychain: (service) => {
+        opened.push(service);
+        if (!(service in entries)) return Promise.reject(new Error('not found'));
+        return Promise.resolve(JSON.stringify(entries[service]));
+      },
+      listKeychainServices: (prefix) => {
+        listed.push(prefix);
+        return Promise.resolve(Object.keys(entries).filter((s) => s.startsWith(prefix)));
+      }
+    },
+    // Point the fallback at a path that does not exist, so these tests exercise the OAuth
+    // path alone and never read the real data/claude-ratelimits.json on this Mac.
+    config: { claudeStatuslineFile: join(os.tmpdir(), 'no-such-statusline-snapshot.json') },
+    log: () => {}
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => OAUTH_BODY });
+  try {
+    return { result: await run(collectLimits, ctx), opened, listed };
+  } finally {
+    globalThis.fetch = originalFetch;
+    resetKeychainResolution();
+  }
+}
+
+const liveEntry = { claudeAiOauth: { accessToken: 'tok', expiresAt: Date.now() + 3600_000 } };
+
+test('claude.collectLimits falls back to a sibling Keychain entry when the plain one is empty', async (t) => {
+  const { result, opened } = await withFakeKeychain(
+    {
+      'Claude Code-credentials': { claudeAiOauth: {} },
+      'Claude Code-credentials-1a9ef385': liveEntry
+    },
+    (collectLimits, ctx) => collectLimits(ctx)
+  );
+
+  assert.strictEqual(result.source, 'oauth_api', 'the official numbers come back');
+  assert.ok(
+    opened.includes('Claude Code-credentials-1a9ef385'),
+    'the sibling entry was tried'
+  );
+});
+
+test('claude.collectLimits prefers the configured entry and never sweeps when it works', async (t) => {
+  const { collectLimits, resetKeychainResolution } = await import('../collector/providers/claude.js');
+  resetKeychainResolution();
+  let listCalls = 0;
+  const ctx = {
+    secrets: {
+      readKeychain: () => Promise.resolve(JSON.stringify(liveEntry)),
+      listKeychainServices: () => { listCalls++; return Promise.resolve([]); }
+    },
+    config: { providers: { claude: { keychainService: 'Custom-credentials' } } },
+    log: () => {}
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => OAUTH_BODY });
+  try {
+    const res = await collectLimits(ctx);
+    assert.strictEqual(res.source, 'oauth_api');
+    assert.strictEqual(listCalls, 0, 'no Keychain sweep while the configured entry works');
+  } finally {
+    globalThis.fetch = originalFetch;
+    resetKeychainResolution();
+  }
+});
+
+test('claude.collectLimits opens at most three siblings, then reports the auth failure', async (t) => {
+  const entries = { 'Claude Code-credentials': { claudeAiOauth: {} } };
+  for (let i = 0; i < 20; i++) entries[`Claude Code-credentials-0000000${i}`] = { claudeAiOauth: {} };
+
+  const { opened } = await withFakeKeychain(entries, async (collectLimits, ctx) => {
+    await assert.rejects(() => collectLimits(ctx), /no Claude Code OAuth access token/);
+  });
+
+  const siblings = opened.filter((s) => s.startsWith('Claude Code-credentials-'));
+  assert.strictEqual(siblings.length, 3, 'the sweep is capped so it cannot become a prompt storm');
+});
+
+// ---------------------------------------------------------------------------------------
+// "No token" has two meanings and only one of them is Anthony's problem. A stored login
+// that expired needs /login. No stored login at all means Claude Code keeps its
+// credentials out of this app's reach (2.1.223's native install) — he is signed in fine,
+// and an alert telling him otherwise is a false alarm.
+// ---------------------------------------------------------------------------------------
+
+/** Builds a ctx whose statusline snapshot exists, with a chosen Keychain payload. */
+function ctxWithKeychain(dataDir, keychainPayload, authState) {
+  const base = tokenlessCtx(dataDir, authState);
+  base.secrets.readKeychain = () => Promise.resolve(JSON.stringify(keychainPayload));
+  base.secrets.listKeychainServices = () => Promise.resolve([]);
+  return base;
+}
+
+test('claude: a Keychain holding only MCP tokens is "unreadable", not an expired sign-in', async (t) => {
+  const { collectLimits, resetKeychainResolution } = await import('../collector/providers/claude.js');
+  const dataDir = mkdtempSync(join(os.tmpdir(), 'claude-auth-test-'));
+  resetKeychainResolution();
+  try {
+    const res = await collectLimits(ctxWithKeychain(dataDir, { mcpOAuth: { some: 'server' } }, null));
+
+    assert.strictEqual(res.meta.credentialsUnreadable, true, 'recognised as out of reach');
+    assert.strictEqual(res.meta.authFailed, false, 'no false "sign in again" alarm');
+    assert.strictEqual(res.windows[0].utilization, 12, 'the snapshot is still served');
+  } finally {
+    resetKeychainResolution();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('claude: an expired stored login is still reported as a real auth failure', async (t) => {
+  const { collectLimits, resetKeychainResolution } = await import('../collector/providers/claude.js');
+  const dataDir = mkdtempSync(join(os.tmpdir(), 'claude-auth-test-'));
+  resetKeychainResolution();
+  try {
+    const res = await collectLimits(
+      ctxWithKeychain(dataDir, { claudeAiOauth: { refreshToken: 'r' } }, null)
+    );
+
+    assert.notStrictEqual(res.meta.credentialsUnreadable, true);
+    assert.strictEqual(res.meta.authFailed, true, 'a login that exists and is broken does alert');
+  } finally {
+    resetKeychainResolution();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('claude: an out-of-reach login is not overridden by a stale failure state file', async (t) => {
+  const { collectLimits, resetKeychainResolution } = await import('../collector/providers/claude.js');
+  const dataDir = mkdtempSync(join(os.tmpdir(), 'claude-auth-test-'));
+  resetKeychainResolution();
+  try {
+    const res = await collectLimits(
+      ctxWithKeychain(dataDir, { mcpOAuth: {} }, {
+        authenticated: false,
+        reason: 'Claude sign-in expired — open Terminal, run claude, then type /login',
+        updatedAt: new Date(Date.now() - 86400_000).toISOString()
+      })
+    );
+
+    assert.strictEqual(res.meta.authFailed, false, 'yesterday’s verdict does not revive the alarm');
+  } finally {
+    resetKeychainResolution();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('claude: an out-of-reach login keeps its own message, not a stale "sign-in expired"', async (t) => {
+  const { collectLimits, resetKeychainResolution } = await import('../collector/providers/claude.js');
+  const dataDir = mkdtempSync(join(os.tmpdir(), 'claude-auth-test-'));
+  resetKeychainResolution();
+  try {
+    const res = await collectLimits(
+      ctxWithKeychain(dataDir, { mcpOAuth: {} }, {
+        authenticated: false,
+        reason: 'Claude sign-in expired — open Terminal, run claude, then type /login',
+        updatedAt: new Date().toISOString()
+      })
+    );
+
+    assert.strictEqual(res.meta.authFailed, false);
+    assert.doesNotMatch(
+      res.meta.authError || '',
+      /sign-in expired/,
+      'a wrong verdict from an earlier run is not repeated to the user'
+    );
+  } finally {
+    resetKeychainResolution();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});

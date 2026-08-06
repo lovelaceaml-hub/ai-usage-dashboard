@@ -26,12 +26,14 @@ test('statusline.js writes snapshot and outputs percentages', (t) => {
       }
     });
 
-    // Run the statusline script with environment pointing to our temp dir
+    // Run the statusline script with environment pointing to our temp dir. The override
+    // is mandatory: without it the script resolves its data dir from its own location and
+    // this test overwrites the REAL data/claude-ratelimits.json on this Mac.
     const scriptPath = join(process.cwd(), 'scripts', 'claude-statusline.js');
     let stdout = '';
     try {
       // Execute the script with stdin
-      stdout = execSync(`node "${scriptPath}"`, {
+      stdout = execSync(`CLAUDE_STATUSLINE_DATA_DIR="${dataDir}" node "${scriptPath}"`, {
         input,
         encoding: 'utf8',
         cwd: tmpDir
@@ -46,24 +48,10 @@ test('statusline.js writes snapshot and outputs percentages', (t) => {
     assert.ok(stdout.includes('42'), 'output contains weekly percentage');
     assert.ok(stdout.includes('%'), 'output contains % sign');
 
-    // Verify snapshot file was written (check the project root data dir)
-    const projectRoot = join(process.cwd());
-    const snapshotPath = join(projectRoot, 'data', 'claude-ratelimits.json');
-
-    let snapshot = null;
-    try {
-      const content = readFileSync(snapshotPath, 'utf8');
-      snapshot = JSON.parse(content);
-    } catch {
-      // File might not exist or might be unreadable in test env
-      // This is OK - the script tries its best to write but never fails
-    }
-
-    if (snapshot) {
-      assert.ok(snapshot.capturedAt, 'snapshot has capturedAt');
-      assert.ok(snapshot.rate_limits, 'snapshot has rate_limits');
-      assert.strictEqual(snapshot.rate_limits.five_hour.used_percentage, 63, 'snapshot stores correct 5h value');
-    }
+    const snapshot = JSON.parse(readFileSync(join(dataDir, 'claude-ratelimits.json'), 'utf8'));
+    assert.ok(snapshot.capturedAt, 'snapshot has capturedAt');
+    assert.ok(snapshot.rate_limits, 'snapshot has rate_limits');
+    assert.strictEqual(snapshot.rate_limits.five_hour.used_percentage, 63, 'snapshot stores correct 5h value');
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -137,7 +125,7 @@ test('statusline.js normalizes utilization alias', (t) => {
     const scriptPath = join(process.cwd(), 'scripts', 'claude-statusline.js');
     let stdout = '';
     try {
-      stdout = execSync(`node "${scriptPath}"`, {
+      stdout = execSync(`CLAUDE_STATUSLINE_DATA_DIR="${join(tmpDir, 'data')}" node "${scriptPath}"`, {
         input,
         encoding: 'utf8',
         cwd: tmpDir
@@ -267,6 +255,136 @@ test('statusline.js per-bucket capturedAt stamped independently', (t) => {
     const sevenDayTime = new Date(snapshot.rate_limits.seven_day.capturedAt).getTime();
     assert.ok(Math.abs(now - fiveHourTime) < 5000, 'five_hour capturedAt is recent');
     assert.ok(Math.abs(now - sevenDayTime) < 5000, 'seven_day capturedAt is recent');
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------------------
+// Concurrent sessions: several Claude Code sessions render this statusline at once, each
+// carrying the rate-limit numbers IT last saw. Idle ones keep re-rendering figures that
+// froze hours ago. Before 2026-08-06 the last writer simply won, so the snapshot flipped
+// between three different 5-hour windows every few seconds and the dashboard showed
+// whichever landed last.
+// ---------------------------------------------------------------------------------------
+
+const HOUR = 3600;
+
+/** Runs the statusline once against an isolated data dir and returns the snapshot. */
+function render(dataDir, rateLimits) {
+  const scriptPath = join(process.cwd(), 'scripts', 'claude-statusline.js');
+  const stdout = execSync(`CLAUDE_STATUSLINE_DATA_DIR="${dataDir}" node "${scriptPath}"`, {
+    input: JSON.stringify({ rate_limits: rateLimits }),
+    encoding: 'utf8'
+  });
+  const snapshot = JSON.parse(readFileSync(join(dataDir, 'claude-ratelimits.json'), 'utf8'));
+  return { stdout, snapshot };
+}
+
+test('statusline.js: a session frozen on an expired window cannot overwrite the live one', (t) => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'statusline-test-'));
+  const dataDir = join(tmpDir, 'data');
+  try {
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    // The live session: current 5-hour window, resets in 3h.
+    render(dataDir, { five_hour: { used_percentage: 41, resets_at: nowSec + 3 * HOUR } });
+
+    // An idle session re-renders a window that ended 2h ago, still showing 19%.
+    const { snapshot } = render(dataDir, {
+      five_hour: { used_percentage: 19, resets_at: nowSec - 2 * HOUR }
+    });
+
+    assert.strictEqual(snapshot.rate_limits.five_hour.used_percentage, 41, 'keeps the live window');
+    assert.strictEqual(
+      snapshot.rate_limits.five_hour.resets_at,
+      nowSec + 3 * HOUR,
+      'keeps the live reset time'
+    );
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('statusline.js: within one window the higher reading wins, whatever the order', (t) => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'statusline-test-'));
+  const dataDir = join(tmpDir, 'data');
+  try {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const resets = nowSec + 2 * HOUR;
+
+    render(dataDir, { seven_day: { used_percentage: 8, resets_at: resets } });
+    // A session whose numbers froze earlier in the same window reports less usage.
+    const { snapshot, stdout } = render(dataDir, {
+      seven_day: { used_percentage: 3, resets_at: resets }
+    });
+
+    assert.strictEqual(snapshot.rate_limits.seven_day.used_percentage, 8, 'usage never walks back');
+    assert.ok(stdout.includes('8'), 'the prompt shows the merged truth, not the stale reading');
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('statusline.js: a genuinely new window replaces the old one even at lower usage', (t) => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'statusline-test-'));
+  const dataDir = join(tmpDir, 'data');
+  try {
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    render(dataDir, { five_hour: { used_percentage: 97, resets_at: nowSec + 60 } });
+    // The window rolls over: usage drops to 0 and the reset jumps 5 hours out.
+    const { snapshot } = render(dataDir, {
+      five_hour: { used_percentage: 0, resets_at: nowSec + 5 * HOUR }
+    });
+
+    assert.strictEqual(snapshot.rate_limits.five_hour.used_percentage, 0, 'resets are honoured');
+    assert.strictEqual(snapshot.rate_limits.five_hour.resets_at, nowSec + 5 * HOUR);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('statusline.js: replaying the 2026-08-06 three-session thrash settles on the live window', (t) => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'statusline-test-'));
+  const dataDir = join(tmpDir, 'data');
+  try {
+    // The three readings observed alternating in the real file, 5 hours apart.
+    const nowSec = Math.floor(Date.now() / 1000);
+    const live = { used_percentage: 12, resets_at: nowSec + 3 * HOUR };
+    const endedTwoHoursAgo = { used_percentage: 19, resets_at: nowSec - 2 * HOUR };
+    const endedSevenHoursAgo = { used_percentage: 19, resets_at: nowSec - 7 * HOUR };
+
+    for (const five_hour of [endedTwoHoursAgo, live, endedSevenHoursAgo, endedTwoHoursAgo]) {
+      render(dataDir, { five_hour });
+    }
+    const snapshot = JSON.parse(readFileSync(join(dataDir, 'claude-ratelimits.json'), 'utf8'));
+
+    assert.strictEqual(snapshot.rate_limits.five_hour.used_percentage, 12, 'no flapping');
+    assert.strictEqual(snapshot.rate_limits.five_hour.resets_at, live.resets_at);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('statusline.js: a rejected reading keeps its original capturedAt so freezes stay visible', (t) => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'statusline-test-'));
+  const dataDir = join(tmpDir, 'data');
+  try {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const resets = nowSec + 2 * HOUR;
+
+    const first = render(dataDir, { seven_day: { used_percentage: 30, resets_at: resets } });
+    const stampedAt = first.snapshot.rate_limits.seven_day.capturedAt;
+
+    const { snapshot } = render(dataDir, { seven_day: { used_percentage: 10, resets_at: resets } });
+
+    assert.strictEqual(snapshot.rate_limits.seven_day.used_percentage, 30);
+    assert.strictEqual(
+      snapshot.rate_limits.seven_day.capturedAt,
+      stampedAt,
+      'capturedAt is not refreshed by a reading we refused'
+    );
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }

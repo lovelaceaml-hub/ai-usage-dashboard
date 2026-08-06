@@ -136,6 +136,33 @@ async function readKeychain(service) {
 }
 
 /**
+ * Service names of generic-password entries whose service name starts with `prefix`.
+ *
+ * Claude Code stopped maintaining the plain "Claude Code-credentials" entry on this Mac
+ * and now keeps per-profile entries suffixed with a hash, so the name can no longer be
+ * hardcoded. `dump-keychain` without -d returns ATTRIBUTES ONLY: no secret is read, so it
+ * cannot raise a Keychain access prompt. Nothing but the matching service names leaves
+ * this function.
+ *
+ * @param {string} prefix
+ * @returns {Promise<string[]>}
+ */
+async function listKeychainServices(prefix) {
+  const { stdout } = await execFileAsync('security', ['dump-keychain'], {
+    encoding: 'utf8',
+    maxBuffer: 128 * 1024 * 1024,
+  });
+  const names = new Set();
+  const re = /"svce"<blob>="((?:[^"\\]|\\.)*)"/g;
+  let m;
+  while ((m = re.exec(stdout)) !== null) {
+    const name = m[1].replace(/\\(.)/g, '$1');
+    if (name.startsWith(prefix)) names.add(name);
+  }
+  return [...names];
+}
+
+/**
  * @param {string} p
  * @returns {string}
  */
@@ -146,7 +173,7 @@ function readFile(p) {
 const ctx = {
   config,
   log,
-  secrets: { readKeychain, readFile },
+  secrets: { readKeychain, listKeychainServices, readFile },
 };
 
 // ---------------------------------------------------------------------------
@@ -407,8 +434,12 @@ async function collectProviderLimits(name) {
     const result = await mod.collectLimits(ctx);
     // The provider answered, but only by falling back to a local snapshot because
     // its token is unusable. That data is already going stale — heal the token now
-    // instead of waiting for the next scheduled refresh.
-    if (name === 'claude' && result.authRecoveryNeeded) kickstartClaudeRefresh();
+    // instead of waiting for the next scheduled refresh. Unless there is no stored
+    // token to heal: when Claude Code keeps its login out of reach entirely, running
+    // the refresher every few minutes just burns a CLI call and fixes nothing.
+    if (name === 'claude' && result.authRecoveryNeeded && !result.meta?.credentialsUnreadable) {
+      kickstartClaudeRefresh();
+    }
     state.windows = result.windows || [];
     state.meta = result.meta || {};
     state.source = result.source ?? null;

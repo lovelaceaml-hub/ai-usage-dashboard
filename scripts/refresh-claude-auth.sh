@@ -69,6 +69,11 @@ write_state_ok() {
 write_state_failed() {
   printf '{"authenticated":false,"reason":"%s","updatedAt":"%s"}\n' "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATE_FILE" 2>/dev/null || true
 }
+# Neither signed in nor signed out as far as this script can tell — deliberately neither
+# true nor false, so the dashboard makes no claim about the sign-in either way.
+write_state_unknown() {
+  printf '{"authenticated":null,"reason":"%s","checkedAt":"%s"}\n' "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATE_FILE" 2>/dev/null || true
+}
 
 # --- Single-writer lock -----------------------------------------------------
 # The scheduled run and the collector's on-demand kickstart can fire together.
@@ -205,7 +210,15 @@ if [ "$STANDALONE_CLAUDE" -gt 0 ]; then
   # renew it long before it dies. But if it is nearly dead and that session
   # STILL has not renewed it (an idle terminal left open), nobody is coming —
   # refresh anyway rather than let the dashboard go dark again.
-  if [ -n "$REMAINING_MS" ] && [ "$REMAINING_MS" -lt "$LAST_RESORT_MS" ]; then
+  if [ -z "$REMAINING_MS" ]; then
+    # No readable expiry at all means the stored credentials are broken, not
+    # merely old — and a running CLI is no more able to renew them than we are.
+    # Deferring here defers forever: on 2026-08-06 this branch skipped every run
+    # from 02:17Z onward, so the script also stopped refreshing
+    # claude-auth-state.json and the dashboard kept insisting the sign-in was
+    # fine while it served frozen numbers. Fall through and diagnose instead.
+    log "[warn] $STANDALONE_CLAUDE standalone claude CLI process(es) up, but the stored credentials carry no readable expiry — not deferring to them"
+  elif [ "$REMAINING_MS" -lt "$LAST_RESORT_MS" ]; then
     log "[warn] $STANDALONE_CLAUDE standalone claude CLI process(es) up but token has only $(( REMAINING_MS / 60000 )) min left — refreshing anyway"
   else
     log "[info] $STANDALONE_CLAUDE standalone claude CLI process(es) running — they own the refresh; skipping"
@@ -298,11 +311,24 @@ if [ -n "$NODE_BIN" ] && [ -x "$NODE_BIN" ]; then
     process.stdin.on("data", d => s += d);
     process.stdin.on("end", () => {
       try {
-        const t = JSON.parse(s)?.claudeAiOauth?.refreshToken;
+        const o = JSON.parse(s)?.claudeAiOauth;
+        // "absent" is a different world from "no": there is no stored login here to
+        // have expired, so nobody should be told to sign in again.
+        if (!o) return process.stdout.write("absent");
+        const t = o.refreshToken;
         process.stdout.write(typeof t === "string" && t.length > 0 ? "yes" : "no");
       } catch { process.stdout.write("yes"); }
     });
   ' 2>/dev/null || printf 'yes')"
+fi
+if [ "$HAS_REFRESH_TOKEN" = "absent" ]; then
+  # Claude Code 2.1.223's native install keeps the account login somewhere this script
+  # cannot read; the entry that remains holds only MCP server tokens. Nothing here is
+  # broken and nothing can be refreshed, so say so once per run and stop — the dashboard
+  # reads the snapshot Claude Code writes on every prompt instead.
+  log "[info] Keychain entry '$KEYCHAIN_SERVICE' holds no Claude login (MCP tokens only) — nothing to refresh; the dashboard uses the statusline snapshot"
+  write_state_unknown "Claude Code does not store its login where this app can read it"
+  exit 0
 fi
 if [ "$HAS_REFRESH_TOKEN" = "no" ]; then
   log "[warn] the stored Claude credentials have no refresh token — this needs a sign-in: run claude in Terminal, then /login"

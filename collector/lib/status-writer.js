@@ -108,6 +108,19 @@ export function detectSuspectWindows(db, providerName, state, config, now) {
 function providerHint(name, state, suspectSet) {
   const meta = state.meta || {};
   if (name === 'claude') {
+    // Claude Code 2.1.223's native install stopped keeping its login in a Keychain entry
+    // this app can read, so the official endpoint is simply out of reach. That is not an
+    // expired sign-in and must not be described as one — the snapshot Claude Code itself
+    // writes on every prompt is now the source, and it is live.
+    if (meta.credentialsUnreadable) {
+      if (state.stale || suspectSet.size) {
+        return (
+          `Claude's numbers come from your own Claude Code sessions and have stopped ` +
+          `updating. They refresh whenever a session is open — start one to bring them back.`
+        );
+      }
+      return null;
+    }
     if (meta.authFailed || (state.source === CLAUDE_STATUSLINE_SOURCE && state.stale)) {
       // Spell out the keystrokes. There is no `claude login` subcommand — the
       // earlier wording named one, so following it literally just started a

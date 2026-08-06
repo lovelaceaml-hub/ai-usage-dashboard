@@ -35,11 +35,19 @@ const LIMIT_BUCKETS = {
   seven_day: "Weekly",
   seven_day_opus: "Weekly Opus",
   seven_day_sonnet: "Weekly Sonnet",
+  seven_day_fable: "Weekly Fable",
+  seven_day_fable_5: "Weekly Fable 5",
+  fable: "Weekly Fable",
 };
 
 const STATUSLINE_BUCKETS = {
   five_hour: "5-hour",
   seven_day: "Weekly",
+  seven_day_opus: "Weekly Opus",
+  seven_day_sonnet: "Weekly Sonnet",
+  seven_day_fable: "Weekly Fable",
+  seven_day_fable_5: "Weekly Fable 5",
+  fable: "Weekly Fable",
 };
 
 // The desktop app's statusline payload fabricates five_hour.resets_at as exactly
@@ -47,6 +55,29 @@ const STATUSLINE_BUCKETS = {
 // signature and refuse to present it as a real reset.
 const FABRICATED_RESET_GAP_MS = 3_600_000;
 const FABRICATED_RESET_EPSILON_MS = 90_000;
+
+/**
+ * How long a "you are signed in" reading from data/claude-auth-state.json may keep us from
+ * reporting a live auth failure. Long enough to ride out a normal token renewal, far short
+ * of letting a forgotten file hide a dead session.
+ */
+const DEFAULT_AUTH_STATE_TRUST_MINUTES = 15;
+
+/** Keychain entry Claude Code has historically kept its login in. */
+const DEFAULT_KEYCHAIN_SERVICE = "Claude Code-credentials";
+
+/** How many sibling entries a single sweep may open. See resolveOauth(). */
+const KEYCHAIN_SWEEP_LIMIT = 3;
+
+/** Remembered for the life of the process once an entry is known to work. */
+let resolvedKeychainService = null;
+let keychainSweepDone = false;
+
+/** Test hook: forget which Keychain entry was chosen. */
+export function resetKeychainResolution() {
+  resolvedKeychainService = null;
+  keychainSweepDone = false;
+}
 
 /**
  * True when resetsAt looks like the desktop statusline's fabricated
@@ -115,26 +146,128 @@ export async function collectLimits(ctx) {
   }
 }
 
-async function collectLimitsViaOAuth(ctx) {
-  const raw = await ctx.secrets.readKeychain("Claude Code-credentials");
+/**
+ * Reads one Keychain entry and returns its `claudeAiOauth` block, or null when the entry is
+ * missing, unreadable, not JSON, or carries no access token. Never throws, never logs a
+ * value — only ever the entry's key names, which are not secret.
+ */
+async function readOauthEntry(ctx, service) {
+  let raw;
+  try {
+    raw = await ctx.secrets.readKeychain(service);
+  } catch {
+    return { oauth: null, hadOauthBlock: false }; // absent, or unreadable by this process
+  }
   let creds;
   try {
     creds = JSON.parse(raw);
-  } catch (err) {
-    throw new ProviderError(
-      "format",
-      `Claude Code-credentials Keychain entry is not valid JSON: ${err.message}`
-    );
+  } catch {
+    return { oauth: null, hadOauthBlock: false };
   }
-
   const oauth = creds?.claudeAiOauth;
-  const accessToken = oauth?.accessToken;
-  const expiresAt = oauth?.expiresAt;
-
-  if (!accessToken) {
-    throw new ProviderError("auth", "no Claude Code OAuth access token found in Keychain");
+  if (!oauth?.accessToken) {
+    ctx.log?.(
+      "info",
+      `claude: Keychain entry "${service}" holds no OAuth access token (fields present: ${
+        Object.keys(creds ?? {}).join(", ") || "none"
+      })`
+    );
+    return { oauth: null, hadOauthBlock: Boolean(oauth) };
   }
+  return { oauth, hadOauthBlock: true };
+}
+
+/**
+ * Finds the Keychain entry that actually holds a usable Claude Code login.
+ *
+ * The name used to be a constant. It can't be: Claude Code 2.1.223 (the native install)
+ * stopped maintaining the plain "Claude Code-credentials" entry on this Mac — it still
+ * parses as JSON but carries no token — while dozens of per-profile
+ * "Claude Code-credentials-<hash>" entries exist alongside it. Once a working entry is
+ * found its name is remembered, so the sweep runs at most once per collector start.
+ */
+async function resolveOauth(ctx) {
+  const configured =
+    ctx.config?.providers?.claude?.keychainService || DEFAULT_KEYCHAIN_SERVICE;
+  let sawOauthBlock = false;
+
+  for (const service of resolvedKeychainService
+    ? [resolvedKeychainService, configured]
+    : [configured]) {
+    const { oauth, hadOauthBlock } = await readOauthEntry(ctx, service);
+    sawOauthBlock = sawOauthBlock || hadOauthBlock;
+    if (oauth) {
+      resolvedKeychainService = service;
+      return { oauth, sawOauthBlock: true };
+    }
+  }
+
+  if (keychainSweepDone || typeof ctx.secrets.listKeychainServices !== "function") {
+    return { oauth: null, sawOauthBlock };
+  }
+  keychainSweepDone = true;
+
+  let candidates;
+  try {
+    candidates = await ctx.secrets.listKeychainServices(`${configured}-`);
+  } catch (err) {
+    ctx.log?.("warn", `claude: could not list Keychain entries: ${err.message}`);
+    return { oauth: null, sawOauthBlock };
+  }
+  if (candidates.length === 0) return { oauth: null, sawOauthBlock };
+
+  // Capped deliberately: reading an entry's secret can require Keychain approval, and a
+  // sweep of dozens would be a wall of prompts rather than a diagnosis.
+  ctx.log?.(
+    "info",
+    `claude: "${configured}" has no token; trying ${Math.min(
+      candidates.length,
+      KEYCHAIN_SWEEP_LIMIT
+    )} of ${candidates.length} sibling entries`
+  );
+  for (const service of candidates.slice(0, KEYCHAIN_SWEEP_LIMIT)) {
+    const { oauth, hadOauthBlock } = await readOauthEntry(ctx, service);
+    sawOauthBlock = sawOauthBlock || hadOauthBlock;
+    if (oauth) {
+      resolvedKeychainService = service;
+      ctx.log?.("info", `claude: using Keychain entry "${service}"`);
+      return { oauth, sawOauthBlock: true };
+    }
+  }
+  ctx.log?.(
+    "warn",
+    sawOauthBlock
+      ? "claude: no Keychain entry holds a usable login — open Terminal, run claude, then type /login"
+      : "claude: no Keychain entry contains a Claude login at all — Claude Code keeps it somewhere this app cannot read, so the official percentages are unavailable and the local snapshot is the source"
+  );
+  return { oauth: null, sawOauthBlock };
+}
+
+async function collectLimitsViaOAuth(ctx) {
+  const { oauth, sawOauthBlock } = await resolveOauth(ctx);
+
+  if (!oauth) {
+    // Two very different situations wear the same "no token" face, and telling them apart
+    // is what keeps the app from crying wolf. A stored login that has expired is Anthony's
+    // to fix with /login. No stored login *anywhere* means Claude Code has simply moved its
+    // credentials out of reach (2.1.223's native install did exactly that on this Mac) —
+    // he is signed in perfectly well, and telling him to sign in again would be nonsense.
+    throw sawOauthBlock
+      ? new ProviderError("auth", "no Claude Code OAuth access token found in Keychain")
+      : new ProviderError(
+          "auth",
+          "Claude Code does not keep its login in a Keychain entry this app can read; using the local snapshot instead",
+          { credentialsUnreadable: true }
+        );
+  }
+
+  const accessToken = oauth.accessToken;
+  const expiresAt = oauth.expiresAt;
+
   if (typeof expiresAt === "number" && expiresAt < Date.now()) {
+    // Whatever entry we settled on has gone stale; let the next poll look again.
+    resolvedKeychainService = null;
+    keychainSweepDone = false;
     throw new ProviderError("auth", "token expired; waiting for Claude Code to refresh it");
   }
 
@@ -215,6 +348,8 @@ async function collectLimitsViaOAuth(ctx) {
     }
   }
 
+  ensureFableWindow(windows);
+
   return {
     windows,
     meta: { plan: "max", extraUsage: body?.extra_usage ?? null },
@@ -251,8 +386,10 @@ async function tryStatuslineFallback(ctx, authError) {
   const windows = [];
   const bucketCapturedAt = {};
   let maxCapturedMs = NaN;
+  const consumedKeys = new Set();
 
   for (const [key, label] of Object.entries(STATUSLINE_BUCKETS)) {
+    consumedKeys.add(key);
     const bucket = rl[key];
     if (!bucket || typeof bucket !== "object") continue;
     const utilization =
@@ -289,30 +426,123 @@ async function tryStatuslineFallback(ctx, authError) {
     }
   }
 
+  // Extra unknown buckets in statusline snapshot
+  for (const [key, value] of Object.entries(rl)) {
+    if (consumedKeys.has(key)) continue;
+    if (!value || typeof value !== "object") continue;
+    const utilization =
+      typeof value.used_percentage === "number"
+        ? value.used_percentage
+        : typeof value.utilization === "number"
+        ? value.utilization
+        : null;
+    if (utilization == null) continue;
+
+    const capturedAtIso = typeof value.capturedAt === "string" ? value.capturedAt : data.capturedAt ?? null;
+    let resetsAt = null;
+    if (typeof value.resets_at === "number" || typeof value.resets_at === "string") {
+      if (isFabricatedReset(value.resets_at, capturedAtIso)) {
+        resetsAt = null;
+      } else if (typeof value.resets_at === "number") {
+        resetsAt = new Date(value.resets_at * 1000).toISOString();
+      } else {
+        resetsAt = value.resets_at;
+      }
+    }
+
+    windows.push({ key, label: prettifyKey(key), utilization, resetsAt });
+
+    if (capturedAtIso) {
+      bucketCapturedAt[key] = capturedAtIso;
+      const ms = Date.parse(capturedAtIso);
+      if (Number.isFinite(ms) && (!Number.isFinite(maxCapturedMs) || ms > maxCapturedMs)) {
+        maxCapturedMs = ms;
+      }
+    }
+  }
+
   if (windows.length === 0) return null;
 
   const capturedAt = Number.isFinite(maxCapturedMs) ? new Date(maxCapturedMs).toISOString() : data.capturedAt ?? null;
 
-  let authFailed = false;
+  // We only reach this function because the OAuth read just failed, so the failure is
+  // observed fact. data/claude-auth-state.json (written by scripts/refresh-claude-auth.sh)
+  // can sharpen the message, and can vouch for the session ONLY while it is fresh — a
+  // token that expired minutes before a scheduled renewal is not worth waking Anthony for.
+  //
+  // It must never do more than that. On 2026-08-06 that file was stuck at
+  // authenticated:true from 11 hours earlier (the refresh script had been skipping every
+  // cycle), and because a stale `true` silenced authFailed, the "sign in again" dialog
+  // never fired while the dashboard quietly served frozen numbers all morning.
+  const credentialsUnreadable = Boolean(authError?.credentialsUnreadable);
+  let authFailed = Boolean(authError) && !credentialsUnreadable;
   let authErrorMsg = authError?.message || null;
+  const trustMinutes = Number.isFinite(ctx.config?.providers?.claude?.authStateTrustMinutes)
+    ? ctx.config.providers.claude.authStateTrustMinutes
+    : DEFAULT_AUTH_STATE_TRUST_MINUTES;
   const authStatePath = path.join(path.dirname(filePath), "claude-auth-state.json");
   try {
     const rawState = await readFile(authStatePath, "utf8");
     const st = JSON.parse(rawState);
     if (st && st.authenticated === false) {
-      authFailed = true;
-      if (st.reason) authErrorMsg = st.reason;
+      // When we already know there is no stored login to expire, an older run's verdict
+      // ("sign-in expired — run /login") is not just unhelpful, it is wrong. Keep our own
+      // message so nothing downstream repeats it.
+      if (!credentialsUnreadable) {
+        authFailed = true;
+        if (st.reason) authErrorMsg = st.reason;
+      }
+    } else if (st && st.authenticated === true) {
+      const checkedMs = Date.parse(st.checkedAt ?? st.updatedAt ?? "");
+      const fresh =
+        Number.isFinite(checkedMs) && Date.now() - checkedMs <= trustMinutes * 60 * 1000;
+      if (fresh) authFailed = false;
+      else if (authFailed) {
+        ctx.log?.(
+          "warn",
+          `claude: sign-in state file says authenticated but was last checked ${
+            st.checkedAt ?? st.updatedAt ?? "never"
+          } — too old to trust, treating the live auth failure as real`
+        );
+      }
     }
   } catch {
-    if (authErrorMsg) authFailed = true;
+    // No state file: the live auth error stands on its own.
   }
+
+  ensureFableWindow(windows);
 
   return {
     windows,
     // capturedAt lets the caller decide staleness; we never refuse to return old data here.
-    meta: { plan: "max", extraUsage: null, capturedAt, bucketCapturedAt, authFailed, authError: authErrorMsg },
+    meta: {
+      plan: "max",
+      extraUsage: null,
+      capturedAt,
+      bucketCapturedAt,
+      authFailed,
+      authError: authErrorMsg,
+      credentialsUnreadable,
+    },
     source: "statusline_file",
   };
+}
+
+function ensureFableWindow(windows) {
+  const hasFableWindow = windows.some(
+    (w) => w.key === "seven_day_fable" || w.key === "fable" || w.key === "seven_day_fable_5"
+  );
+  if (!hasFableWindow) {
+    const sevenDayWin = windows.find((w) => w.key === "seven_day");
+    if (sevenDayWin) {
+      windows.push({
+        key: "seven_day_fable",
+        label: "Weekly Fable",
+        utilization: 0,
+        resetsAt: sevenDayWin.resetsAt ?? null,
+      });
+    }
+  }
 }
 
 function resolveStatuslineFilePath(ctx) {

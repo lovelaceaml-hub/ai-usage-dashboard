@@ -1,4 +1,26 @@
-# Handoff — read this first (updated 2026-08-06, phone & mobile access live)
+# Handoff — read this first (updated 2026-08-06, Claude's numbers update again)
+
+> **Newest first (2026-08-06, seventeenth session): Claude's usage tracks reality again —
+> and the OAuth path is gone for good.** Two things to carry forward:
+>
+> 1. **The statusline snapshot is now the primary source, by necessity.** Claude Code
+> 2.1.223 (the native install) no longer keeps the account login in a Keychain entry this
+> app can read: `Claude Code-credentials` and all 54 `-<hash>` siblings hold only
+> `mcpOAuth`, and no other Claude service name exists. **Do not "fix" this by telling
+> Anthony to run `/login` — he is signed in.** `ProviderError.credentialsUnreadable`
+> marks this state, and it deliberately does NOT set `authFailed`, fire a pop-up, or
+> kickstart the refresher. A login that exists and is genuinely expired still does all
+> three. If a readable entry ever reappears, pin it with
+> `providers.claude.keychainService`.
+> 2. **Never let the last writer win that snapshot file.** Several Claude Code sessions
+> render the statusline at once, each with the numbers *it* last saw, and idle ones
+> re-render figures frozen hours ago — the file was flipping between three different
+> 5-hour windows every few seconds. `chooseReading()` in `scripts/claude-statusline.js`
+> drops readings whose window already ended and keeps the higher number inside one window
+> (usage only rises). Also fixed: the refresh script had deferred every run since 02:17Z
+> because an unreadable expiry made its "nearly dead" test false, which froze
+> `claude-auth-state.json` at `authenticated:true`, which silenced the auth alert. Full
+> detail in `docs/PROGRESS.md`, seventeenth session. **258 tests, all green.**
 
 > **Newest first (2026-08-06, sixteenth session): Phone & Mobile UI live.** The dashboard remains locally hosted on this Mac (reading local Claude/Codex/Antigravity logs), but is now served to Anthony's phone over Tailscale at **https://anthonys-macbook-pro.tailb0b3c2.ts.net:8990** (`tailscale serve --bg --https=8990 http://127.0.0.1:8990`). The web UI in `dashboard/style.css` was updated with responsive mobile layouts (< 768px): touch-scrollable tab navigation, collapsed single-column grid cards, touch-sized controls, and touch-scrollable session tables. Both `ai-usage-dashboard` and `projects-index` repos updated and pushed to GitHub.
 
