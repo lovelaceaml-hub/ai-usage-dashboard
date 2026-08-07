@@ -103,10 +103,56 @@ if [ -z "$NODE_BIN" ] || [ ! -x "$NODE_BIN" ]; then
   NODE_BIN="$(command -v node 2>/dev/null || true)"
 fi
 
+# --- Keychain read ----------------------------------------------------------
+# A service name does not identify one Keychain item, and treating it as if it
+# did is what silently broke this script for two days. Claude Code stores its
+# login under service "Claude Code-credentials", account <username>. On
+# 2026-08-05 an MCP OAuth flow created a SECOND item under that same service
+# name, account "unknown", holding only mcpOAuth. `find-generic-password -s`
+# returns exactly one match and it returned the MCP-only one, so this script
+# concluded there was no login to refresh while a valid one sat right there.
+#
+# So: take the bare lookup only if it actually carries claudeAiOauth; otherwise
+# walk the accounts under that service and take the one that does. Secrets are
+# piped, never logged, never written to disk.
+claude_creds() {
+  local raw acct
+  raw="$(security find-generic-password -s "$KEYCHAIN_SERVICE" -w 2>/dev/null || true)"
+  case "$raw" in *'"claudeAiOauth"'*) printf '%s' "$raw"; return 0 ;; esac
+
+  [ -z "$NODE_BIN" ] || [ ! -x "$NODE_BIN" ] && { printf '%s' "$raw"; return 0; }
+
+  # Attribute-only dump: no secret is read here, so it cannot raise a prompt.
+  # $USER first — that is where the real login has always lived.
+  for acct in $(security dump-keychain 2>/dev/null | "$NODE_BIN" -e '
+    let s = "";
+    process.stdin.on("data", d => s += d);
+    process.stdin.on("end", () => {
+      const svc = process.argv[1], me = process.argv[2];
+      const out = [];
+      for (const b of s.split(/^keychain: /m)) {
+        const sv = /"svce"<blob>="((?:[^"\\]|\\.)*)"/.exec(b);
+        if (!sv || sv[1].replace(/\\(.)/g, "$1") !== svc) continue;
+        const ac = /"acct"<blob>="((?:[^"\\]|\\.)*)"/.exec(b);
+        if (ac) out.push(ac[1].replace(/\\(.)/g, "$1"));
+      }
+      const uniq = [...new Set(out)].filter(a => /^[A-Za-z0-9._-]+$/.test(a));
+      uniq.sort((a, b) => (a === me ? -1 : 0) - (b === me ? -1 : 0));
+      process.stdout.write(uniq.join("\n"));
+    });
+  ' "$KEYCHAIN_SERVICE" "${USER:-}" 2>/dev/null || true); do
+    local try
+    try="$(security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$acct" -w 2>/dev/null || true)"
+    case "$try" in *'"claudeAiOauth"'*) printf '%s' "$try"; return 0 ;; esac
+  done
+
+  printf '%s' "$raw"
+}
+
 # --- Skip-if-fresh guard ----------------------------------------------------
 # Read expiresAt (epoch ms) via the Keychain, parsed with node. Any failure
 # here => log and exit 0 (never error-loop).
-RAW="$(security find-generic-password -s "$KEYCHAIN_SERVICE" -w 2>/dev/null || true)"
+RAW="$(claude_creds)"
 if [ -z "$RAW" ]; then
   log "[info] could not read Keychain entry '$KEYCHAIN_SERVICE' (empty/absent); skipping"
   exit 0
@@ -221,6 +267,13 @@ if [ "$STANDALONE_CLAUDE" -gt 0 ]; then
   elif [ "$REMAINING_MS" -lt "$LAST_RESORT_MS" ]; then
     log "[warn] $STANDALONE_CLAUDE standalone claude CLI process(es) up but token has only $(( REMAINING_MS / 60000 )) min left — refreshing anyway"
   else
+    # Publish the sign-in state before deferring. Reaching this branch means the
+    # Keychain read succeeded AND the token has real life left — that is positive
+    # proof the login is alive, and it costs nothing to say so. Exiting silently
+    # instead is how a stale "authenticated":null from an earlier failed run sat on
+    # disk for hours, still telling the dashboard the login was unreadable long
+    # after it had become readable again.
+    write_state_ok
     log "[info] $STANDALONE_CLAUDE standalone claude CLI process(es) running — they own the refresh; skipping"
     exit 0
   fi
@@ -260,7 +313,7 @@ run_with_timeout() {
 # using a token it never renewed.
 read_expires_at() {
   local raw
-  raw="$(security find-generic-password -s "$KEYCHAIN_SERVICE" -w 2>/dev/null || true)"
+  raw="$(claude_creds)"
   [ -z "$raw" ] && return 0
   [ -z "$NODE_BIN" ] || [ ! -x "$NODE_BIN" ] && return 0
   printf '%s' "$raw" | "$NODE_BIN" -e '
@@ -283,7 +336,7 @@ read_expires_at() {
 # proves nothing, a week of them proves it either way.
 refresh_days_left() {
   local raw
-  raw="$(security find-generic-password -s "$KEYCHAIN_SERVICE" -w 2>/dev/null || true)"
+  raw="$(claude_creds)"
   [ -z "$raw" ] && return 0
   [ -z "$NODE_BIN" ] || [ ! -x "$NODE_BIN" ] && return 0
   printf '%s' "$raw" | "$NODE_BIN" -e '

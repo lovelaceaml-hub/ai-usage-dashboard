@@ -23,6 +23,39 @@ press Return. Paste the line above and press Return.)
 
 Give it about 10–20 seconds after running that, then check the menu bar again.
 
+## Claude's numbers are frozen and something says it can't read your sign-in
+
+If Claude's percentage stops moving and the dashboard says it can't find your Claude Code
+login, **do not sign in again — you are almost certainly still signed in.** This happened
+on 2026-08-05 and took two days to understand, so it is worth checking properly.
+
+The cause is that more than one saved item in your Mac's Keychain can share the name
+`Claude Code-credentials`. Other sign-ins (the MCP connectors) sometimes add one. Your real
+Claude login is stored under **your username**; the extra one is not, and it holds no
+login at all. Anything that looks the item up by name alone can be handed the wrong one.
+
+**Check which items exist.** This lists names only — it reads no passwords:
+
+```bash
+security dump-keychain | grep -B6 '"svce"<blob>="Claude Code-credentials"' | grep '"acct"'
+```
+
+If you see more than one line, that is this situation. The app already handles it (it now
+looks up by username, not just by name), so the fix is to restart the collector:
+
+```bash
+launchctl kickstart -k gui/$UID/com.anthony.ai-usage-collector
+```
+
+Then confirm it found the right one — this should name your account:
+
+```bash
+grep "using Keychain entry" ~/Projects/ai-usage-dashboard/data/collector.log | tail -1
+```
+
+**Do not delete the extra Keychain item.** It belongs to one of the MCP connectors, and
+deleting it would sign you out of that connector for no benefit.
+
 ## Claude shows "–% looks stuck" or the number seems old
 
 This is the tool being honest with you, not a bug. It means Claude's own official usage

@@ -1,17 +1,36 @@
-# Handoff — read this first (updated 2026-08-06, Claude's numbers update again)
+# Handoff — read this first (updated 2026-08-07, Claude is back on live OAuth numbers)
 
-> **Newest first (2026-08-06, seventeenth session): Claude's usage tracks reality again —
-> and the OAuth path is gone for good.** Two things to carry forward:
+> **Newest first (2026-08-07, eighteenth session): the OAuth path was never gone — a
+> duplicate Keychain item was hiding the login, and Claude is live again.**
 >
-> 1. **The statusline snapshot is now the primary source, by necessity.** Claude Code
-> 2.1.223 (the native install) no longer keeps the account login in a Keychain entry this
-> app can read: `Claude Code-credentials` and all 54 `-<hash>` siblings hold only
-> `mcpOAuth`, and no other Claude service name exists. **Do not "fix" this by telling
-> Anthony to run `/login` — he is signed in.** `ProviderError.credentialsUnreadable`
-> marks this state, and it deliberately does NOT set `authFailed`, fire a pop-up, or
-> kickstart the refresher. A login that exists and is genuinely expired still does all
-> three. If a readable entry ever reappears, pin it with
-> `providers.claude.keychainService`.
+> **A Keychain service name does not identify one item.** Claude Code keeps its login
+> under service `Claude Code-credentials`, **account `anthony`**. On 2026-08-05 20:20 PDT
+> an MCP OAuth flow created a **second item under that same service name, account
+> `unknown`**, holding only `mcpOAuth`. `security find-generic-password -s <service> -w`
+> returns exactly one match — and it returned the MCP-only one. Every lookup in this repo
+> used `-s` with no `-a`, so the app concluded the login had vanished, fell back to the
+> statusline snapshot, and froze Claude's weekly figure at 26% while the truth was 37%.
+> It also produced a bug report against Claude Code that was **wrong**; see
+> `data/anthropic-keychain-bug-report.md`, now rewritten as the corrected post-mortem.
+>
+> The seventeenth session's conclusion above this — "the OAuth path is gone for good",
+> "all 54 siblings hold only `mcpOAuth`" — was a **misdiagnosis**. The siblings really do
+> hold only MCP tokens; the mistake was never checking the *accounts* under the main
+> service name. The login was there the whole time, valid, refreshing normally.
+>
+> What now protects it: `listKeychainEntries()` in `collector/main.js` returns
+> `{service, account}` **pairs** (a `Set` of names made the duplicate literally
+> invisible); `readKeychain(service, account)` passes `-a`; `resolveOauth()` in
+> `collector/providers/claude.js` ranks candidates via `rankKeychainCandidates()` — exact
+> service before hashed siblings, `$USER`'s account before any other — so the right entry
+> is found in the first read or two rather than by opening all 56. `claude_creds()` in
+> `scripts/refresh-claude-auth.sh` does the same for the refresher.
+>
+> **Do not delete the `unknown` Keychain item to "clean up".** It holds a real MCP server
+> token, and the code no longer cares that it exists. **Still true: never "fix" a Claude
+> outage by telling Anthony to run `/login` before checking which entry was read.**
+> `ProviderError.credentialsUnreadable` still marks a genuinely unreadable login and still
+> does NOT set `authFailed` or fire a pop-up; that path is now much harder to reach.
 > 2. **Never let the last writer win that snapshot file.** Several Claude Code sessions
 > render the statusline at once, each with the numbers *it* last saw, and idle ones
 > re-render figures frozen hours ago — the file was flipping between three different

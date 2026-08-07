@@ -419,7 +419,14 @@ const OAUTH_BODY = {
   seven_day: { utilization: 9, resets_at: '2026-08-12T06:00:00Z' }
 };
 
-/** Runs collectLimits against a fake Keychain. Returns { result, opened, listed }. */
+/**
+ * Runs collectLimits against a fake Keychain. Returns { result, opened, listed }.
+ *
+ * `entries` is an ARRAY of { service, account?, payload }, not a map keyed by service —
+ * because the real Keychain lets several items share one service name, and a map made
+ * that case impossible to express. A lookup with no account returns the FIRST matching
+ * entry, which is exactly how `security find-generic-password -s` behaves.
+ */
 async function withFakeKeychain(entries, run) {
   const { collectLimits, resetKeychainResolution } = await import('../collector/providers/claude.js');
   resetKeychainResolution();
@@ -427,14 +434,23 @@ async function withFakeKeychain(entries, run) {
   const listed = [];
   const ctx = {
     secrets: {
-      readKeychain: (service) => {
-        opened.push(service);
-        if (!(service in entries)) return Promise.reject(new Error('not found'));
-        return Promise.resolve(JSON.stringify(entries[service]));
+      readKeychain: (service, account) => {
+        opened.push(account === undefined ? service : `${service}#${account}`);
+        const match = entries.find(
+          (e) =>
+            e.service === service &&
+            (account === undefined || (e.account ?? null) === account)
+        );
+        if (!match) return Promise.reject(new Error('not found'));
+        return Promise.resolve(JSON.stringify(match.payload));
       },
-      listKeychainServices: (prefix) => {
+      listKeychainEntries: (prefix) => {
         listed.push(prefix);
-        return Promise.resolve(Object.keys(entries).filter((s) => s.startsWith(prefix)));
+        return Promise.resolve(
+          entries
+            .filter((e) => e.service.startsWith(prefix))
+            .map((e) => ({ service: e.service, account: e.account ?? null }))
+        );
       }
     },
     // Point the fallback at a path that does not exist, so these tests exercise the OAuth
@@ -456,17 +472,116 @@ const liveEntry = { claudeAiOauth: { accessToken: 'tok', expiresAt: Date.now() +
 
 test('claude.collectLimits falls back to a sibling Keychain entry when the plain one is empty', async (t) => {
   const { result, opened } = await withFakeKeychain(
-    {
-      'Claude Code-credentials': { claudeAiOauth: {} },
-      'Claude Code-credentials-1a9ef385': liveEntry
-    },
+    [
+      { service: 'Claude Code-credentials', payload: { claudeAiOauth: {} } },
+      { service: 'Claude Code-credentials-1a9ef385', payload: liveEntry }
+    ],
     (collectLimits, ctx) => collectLimits(ctx)
   );
 
   assert.strictEqual(result.source, 'oauth_api', 'the official numbers come back');
   assert.ok(
-    opened.includes('Claude Code-credentials-1a9ef385'),
+    opened.some((s) => s.startsWith('Claude Code-credentials-1a9ef385')),
     'the sibling entry was tried'
+  );
+});
+
+// ---------------------------------------------------------------------------------------
+// The 2026-08-05 regression, in one test.
+//
+// An MCP OAuth flow wrote a second item under the SAME service name as the real login,
+// account "unknown", holding only mcpOAuth. `find-generic-password -s` returns one match
+// and returned that one, so the app declared the login gone — for two days, while it sat
+// in the Keychain, valid. It even produced a (wrong) bug report against Claude Code.
+// A lookup that ignores the account cannot tell these two items apart.
+// ---------------------------------------------------------------------------------------
+test('claude: an MCP-only entry sharing the service name cannot hide the real login', async (t) => {
+  const me = os.userInfo().username;
+  const { result, opened } = await withFakeKeychain(
+    [
+      // First — so the bare, account-less lookup lands on it, as it did on the real Mac.
+      { service: 'Claude Code-credentials', account: 'unknown', payload: { mcpOAuth: { a: 1 } } },
+      { service: 'Claude Code-credentials', account: me, payload: liveEntry }
+    ],
+    (collectLimits, ctx) => collectLimits(ctx)
+  );
+
+  assert.strictEqual(result.source, 'oauth_api', 'the live login is found despite the shadow');
+  assert.ok(
+    opened.includes(`Claude Code-credentials#${me}`),
+    'the entry was reopened by account, not just by service name'
+  );
+});
+
+test('claude: an entry that stops resolving triggers a fresh sweep, not a stuck provider', async (t) => {
+  const { collectLimits, resetKeychainResolution } = await import('../collector/providers/claude.js');
+  resetKeychainResolution();
+
+  // Round 1 resolves the sibling. Round 2: that entry is gone and the login has moved.
+  let round = 1;
+  const opened = [];
+  const ctx = {
+    secrets: {
+      readKeychain: (service, account) => {
+        opened.push(`${round}:${service}#${account ?? ''}`);
+        if (round === 1 && service === 'Claude Code-credentials-aaaa') {
+          return Promise.resolve(JSON.stringify(liveEntry));
+        }
+        if (round === 2 && service === 'Claude Code-credentials-bbbb') {
+          return Promise.resolve(JSON.stringify(liveEntry));
+        }
+        return Promise.resolve(JSON.stringify({ mcpOAuth: {} }));
+      },
+      listKeychainEntries: () =>
+        Promise.resolve(
+          round === 1
+            ? [{ service: 'Claude Code-credentials-aaaa', account: 'unknown' }]
+            : [{ service: 'Claude Code-credentials-bbbb', account: 'unknown' }]
+        )
+    },
+    config: { claudeStatuslineFile: join(os.tmpdir(), 'no-such-statusline-snapshot.json') },
+    log: () => {}
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => OAUTH_BODY });
+  try {
+    assert.strictEqual((await collectLimits(ctx)).source, 'oauth_api', 'round 1 resolves');
+    round = 2;
+    assert.strictEqual(
+      (await collectLimits(ctx)).source,
+      'oauth_api',
+      'round 2 re-sweeps and finds the login at its new home'
+    );
+    assert.ok(
+      opened.some((s) => s.startsWith('2:Claude Code-credentials-bbbb')),
+      'the new entry was actually opened in round 2'
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    resetKeychainResolution();
+  }
+});
+
+test('rankKeychainCandidates puts the exact service and the user account first', async (t) => {
+  const { rankKeychainCandidates } = await import('../collector/providers/claude.js');
+  const ranked = rankKeychainCandidates(
+    [
+      { service: 'Claude Code-credentials-aaaa', account: 'unknown' },
+      { service: 'Claude Code-credentials', account: 'unknown' },
+      { service: 'Claude Code-credentials-bbbb', account: 'anthony' },
+      { service: 'Claude Code-credentials', account: 'anthony' }
+    ],
+    'Claude Code-credentials',
+    'anthony'
+  );
+  assert.deepStrictEqual(
+    ranked.map((e) => `${e.service}#${e.account}`),
+    [
+      'Claude Code-credentials#anthony',
+      'Claude Code-credentials#unknown',
+      'Claude Code-credentials-bbbb#anthony',
+      'Claude Code-credentials-aaaa#unknown'
+    ]
   );
 });
 
@@ -477,7 +592,7 @@ test('claude.collectLimits prefers the configured entry and never sweeps when it
   const ctx = {
     secrets: {
       readKeychain: () => Promise.resolve(JSON.stringify(liveEntry)),
-      listKeychainServices: () => { listCalls++; return Promise.resolve([]); }
+      listKeychainEntries: () => { listCalls++; return Promise.resolve([]); }
     },
     config: { providers: { claude: { keychainService: 'Custom-credentials' } } },
     log: () => {}
@@ -494,16 +609,25 @@ test('claude.collectLimits prefers the configured entry and never sweeps when it
   }
 });
 
-test('claude.collectLimits opens at most three siblings, then reports the auth failure', async (t) => {
-  const entries = { 'Claude Code-credentials': { claudeAiOauth: {} } };
-  for (let i = 0; i < 20; i++) entries[`Claude Code-credentials-0000000${i}`] = { claudeAiOauth: {} };
+test('claude.collectLimits caps the sweep, then reports the auth failure', async (t) => {
+  const entries = [{ service: 'Claude Code-credentials', payload: { claudeAiOauth: {} } }];
+  for (let i = 0; i < 20; i++) {
+    entries.push({
+      service: `Claude Code-credentials-0000000${i}`,
+      account: 'unknown',
+      payload: { claudeAiOauth: {} }
+    });
+  }
 
   const { opened } = await withFakeKeychain(entries, async (collectLimits, ctx) => {
     await assert.rejects(() => collectLimits(ctx), /no Claude Code OAuth access token/);
   });
 
-  const siblings = opened.filter((s) => s.startsWith('Claude Code-credentials-'));
-  assert.strictEqual(siblings.length, 3, 'the sweep is capped so it cannot become a prompt storm');
+  // Reading a secret can require Keychain approval, so a 56-entry Mac must not become a
+  // wall of prompts. The ranking is what makes a cap this small safe.
+  // opened[0] is the initial bare lookup; everything after it is the capped sweep.
+  assert.strictEqual(opened.slice(1).length, 6, 'the sweep is capped');
+  assert.ok(opened.length < 21, 'nowhere near one prompt per entry');
 });
 
 // ---------------------------------------------------------------------------------------
@@ -517,7 +641,7 @@ test('claude.collectLimits opens at most three siblings, then reports the auth f
 function ctxWithKeychain(dataDir, keychainPayload, authState) {
   const base = tokenlessCtx(dataDir, authState);
   base.secrets.readKeychain = () => Promise.resolve(JSON.stringify(keychainPayload));
-  base.secrets.listKeychainServices = () => Promise.resolve([]);
+  base.secrets.listKeychainEntries = () => Promise.resolve([]);
   return base;
 }
 

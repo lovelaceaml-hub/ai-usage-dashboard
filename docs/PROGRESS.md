@@ -1,4 +1,74 @@
-# Project status — updated 2026-08-06: Claude's numbers update again
+# Project status — updated 2026-08-07: Claude is back on live OAuth numbers
+
+## Eighteenth session (2026-08-07): a duplicate Keychain item was hiding the login
+
+**The symptom:** Anthony asked why Claude's usage had stopped working when it used to, and
+wondered whether something had broken it while Antigravity was working in the repo.
+
+**It was not Antigravity, and it was not Claude Code.** The seventeenth session concluded
+that Claude Code 2.1.223 had stopped storing its login where this app could read it, filed
+`data/anthropic-keychain-bug-report.md` against Claude Code, and rewired the provider around
+the loss. That conclusion was wrong. The login was in the Keychain the entire time, valid,
+refreshing normally.
+
+**The actual cause: a Keychain service name does not identify one item.**
+
+| service | account | contents | created |
+|---|---|---|---|
+| `Claude Code-credentials` | `unknown` | `mcpOAuth` only | **2026-08-05 20:20 PDT** |
+| `Claude Code-credentials` | `anthony` | `claudeAiOauth` + `mcpOAuth` | 2026-04-28 (still updating) |
+
+On 2026-08-05 an MCP OAuth flow wrote a **second item under the same service name**. Every
+Keychain read in this repo — three in `scripts/refresh-claude-auth.sh`, one in
+`collector/main.js` — used `security find-generic-password -s <service> -w` with **no
+`-a <account>`**. That returns exactly one match, and it returned the MCP-only one. Worse,
+`listKeychainServices()` collapsed results into a `Set` of service *names*, so the duplicate
+was invisible to the sweep that was supposed to catch exactly this.
+
+The evidence that settles it, gathered before changing anything: reading the entry with
+`-a anthony` returns `claudeAiOauth` with a live `accessToken`, `refreshToken`,
+`subscriptionType: max`; and that token returns **HTTP 200** from
+`https://api.anthropic.com/api/oauth/usage`. The dashboard was showing a frozen weekly 26%
+while the API reported **37%**.
+
+**The fix.**
+
+1. `readKeychain(service, account)` (`collector/main.js`) passes `-a` when an account is
+   known.
+2. `listKeychainServices(prefix)` → `listKeychainEntries(prefix)`, returning
+   `{service, account}` **pairs**, parsed per `keychain:` block so the two are correctly
+   paired. Still attribute-only (`dump-keychain` without `-d`), so it still cannot raise a
+   Keychain prompt.
+3. `resolveOauth()` (`collector/providers/claude.js`) sweeps entries, not names, and orders
+   them with `rankKeychainCandidates()`: exact service before hashed siblings, `$USER`'s
+   account before any other. That ranking is what keeps the sweep cap small (3 → 6) on a Mac
+   with 56 matching entries — the real login lands in the first read or two.
+4. `claude_creds()` (`scripts/refresh-claude-auth.sh`) does the same for the refresher:
+   take the bare lookup only if it actually contains `claudeAiOauth`, otherwise walk the
+   accounts under that service, `$USER` first. Secrets are piped, never logged or written.
+5. The "a running CLI owns the refresh, skipping" branch now calls `write_state_ok` before
+   exiting. Reaching it proves the Keychain read succeeded *and* the token has life left, so
+   staying silent there is what let a stale `"authenticated":null` sit on disk for hours
+   after the login became readable again.
+
+**Verified end to end:** collector restarted → log reads
+`claude: using Keychain entry "Claude Code-credentials" (account "anthony")` →
+`status.json` flips to `source: oauth_api`, `error: null`, `stale: false`, weekly **37%**,
+no `suspect` flags. Refresher re-run → `claude-auth-state.json` = `authenticated: true`.
+**Tests 260 → 262**, all green, including a regression test that reproduces the exact
+shadowing (MCP-only entry first under the shared service name) and would fail against the
+old service-name-only lookup.
+
+**Left alone deliberately:** the `unknown` Keychain item still exists and still holds a real
+MCP server token — deleting it would break that MCP server's login, and the code no longer
+cares that it is there. The 64 MB `data/usage.db.corrupt-*` file is dead weight from an
+older recovery; the live `usage.db` passes `PRAGMA quick_check`.
+
+**The lesson worth keeping:** the seventeenth session's diagnosis was thorough, specific, and
+wrong, because it asked "which service name?" and never "which account?". It then wrote that
+conclusion into a bug report, two docs, and the provider's design. When a credential
+"disappears", enumerate the *identity* of every candidate entry before concluding the
+platform moved it.
 
 ## Seventeenth session (2026-08-06): three sessions were fighting over one file
 
@@ -54,11 +124,13 @@ than that session's private one, so the prompt and the dashboard agree.
    `-<hash>` siblings contain only `mcpOAuth` — MCP server logins. Not one holds a
    `claudeAiOauth` block.
 
-**Claude Code 2.1.223 (the native install, 2026-08-05) no longer keeps the account login
-anywhere this app can read.** `security list-keychains` shows only the login and System
-keychains; no other Claude service name exists; `~/.claude/.credentials.json` does not
-exist. The native app almost certainly uses the data-protection keychain, which is
-entitlement-scoped and closed to `/usr/bin/security`.
+> ⚠️ **Point 3 above is WRONG, and the two paragraphs that followed it here were wrong
+> too — corrected in the eighteenth session (2026-08-07); see that entry.** The
+> `-<hash>` siblings really do hold only `mcpOAuth`. But the *main* service name had a
+> **second item under a different account**, and that one held the real login all along.
+> The diagnostic only ever asked "which **service**?", never "which **account**?", so it
+> could not see it. The OAuth path was never lost. Left in place, struck through, because
+> a confident wrong diagnosis is the thing worth remembering.
 
 **So the OAuth path is gone, and the important part is not pretending otherwise.** Anthony
 is signed in perfectly well — every session in this repo proves it. Telling him "your

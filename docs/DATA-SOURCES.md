@@ -15,10 +15,29 @@ re-verify or repair quickly if a source changes. Last verified: 2026-08-03 on th
   `{utilization: 0-100, resets_at: ISO8601}`, per-model buckets null when unused) and
   `extra_usage {is_enabled, monthly_limit, used_credits, utilization}`.
 - These numbers cover the whole shared pool: claude.ai web, mobile, desktop, and Claude Code.
-- Token: macOS Keychain, service `Claude Code-credentials`
-  (`security find-generic-password -s "Claude Code-credentials" -w`), JSON field
+- Token: macOS Keychain, service `Claude Code-credentials`, **account `$USER`**, JSON field
   `claudeAiOauth.accessToken`; `claudeAiOauth.expiresAt` is epoch-ms (~1 hour life).
   **We never refresh it** — Claude Code owns the refresh token; we go stale and wait.
+- ⚠️ **Always look it up with `-a`, never by service name alone.** The service name is not
+  unique: other flows (MCP OAuth) create additional items under the *same* name with a
+  different account, holding only `mcpOAuth`. `find-generic-password -s <service> -w`
+  returns one arbitrary match, so the account-less form silently reads the wrong item —
+  that is exactly what broke this provider from 2026-08-05 to 2026-08-07 and produced a
+  bogus bug report against Claude Code (`data/anthropic-keychain-bug-report.md`).
+
+  ```bash
+  # right — resolves the login
+  security find-generic-password -s "Claude Code-credentials" -a "$USER" -w
+
+  # wrong — may return an MCP-only item that shares the service name
+  security find-generic-password -s "Claude Code-credentials" -w
+  ```
+
+  To see every item sharing the name (attributes only, reads no secret, raises no prompt):
+
+  ```bash
+  security dump-keychain | grep -B6 '"svce"<blob>="Claude Code-credentials"' | grep '"acct"'
+  ```
 - Poll no more often than every 180 s; honor Retry-After on 429.
 - Caveat (observed upstream, June–July 2026): weekly allocations have refreshed on
   irregular cadences; treat `resets_at` as display data.

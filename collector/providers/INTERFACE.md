@@ -106,7 +106,15 @@ ctx = {
   config,                 // parsed config.json
   log(level, msg),        // never log secrets
   secrets: {
-    readKeychain(service),// -> Promise<string> (spawns `security find-generic-password -s <service> -w`; async so a slow Keychain can't block the event loop)
+    readKeychain(service, account?),
+    //   -> Promise<string>. Spawns `security find-generic-password -s <service> [-a <account>] -w`.
+    //   Async so a slow Keychain can't block the event loop. ALWAYS pass the account when it is
+    //   known: a service name does NOT identify one item, and the account-less form returns an
+    //   arbitrary single match — which is how an MCP-only entry shadowed the real Claude login.
+    listKeychainEntries(prefix),
+    //   -> Promise<Array<{service, account}>> for services starting with prefix. PAIRS, not bare
+    //   names: several items can share one service name, and a Set of names hides that. Uses
+    //   attribute-only `dump-keychain` — reads no secret, so it cannot raise a Keychain prompt.
     readFile(path)        // -> string
   }
 }
@@ -134,8 +142,9 @@ class ProviderError extends Error {
   `Authorization: Bearer <token>`, `anthropic-beta: oauth-2025-04-20`,
   `User-Agent: claude-code/<version>` (MANDATORY — 429 without it; read version from
   ~/.claude.json or pin a recent one). Token: Keychain service `Claude Code-credentials`,
-  JSON `claudeAiOauth.accessToken` (+ `.expiresAt` epoch-ms — if past, throw auth, do NOT
-  refresh). Map buckets five_hour/seven_day/seven_day_opus/seven_day_sonnet →
+  **account `$USER`**, JSON `claudeAiOauth.accessToken` (+ `.expiresAt` epoch-ms — if past,
+  throw auth, do NOT refresh). Resolve the entry with `resolveOauth()`, never by service
+  name alone — other items share that name and carry only `mcpOAuth`. Map buckets five_hour/seven_day/seven_day_opus/seven_day_sonnet →
   windows ({utilization, resets_at ISO}); pass `extra_usage` via meta. Min spacing 180s;
   on 429 exponential backoff honoring Retry-After.
 - Events: scan `~/.claude/projects/*/*.jsonl` and `~/.claude/projects/*/<uuid>/subagents/agent-*.jsonl`

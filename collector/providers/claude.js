@@ -66,16 +66,20 @@ const DEFAULT_AUTH_STATE_TRUST_MINUTES = 15;
 /** Keychain entry Claude Code has historically kept its login in. */
 const DEFAULT_KEYCHAIN_SERVICE = "Claude Code-credentials";
 
-/** How many sibling entries a single sweep may open. See resolveOauth(). */
-const KEYCHAIN_SWEEP_LIMIT = 3;
+/** How many candidate entries a single sweep may open. See resolveOauth(). */
+const KEYCHAIN_SWEEP_LIMIT = 6;
 
-/** Remembered for the life of the process once an entry is known to work. */
-let resolvedKeychainService = null;
+/**
+ * Remembered for the life of the process once an entry is known to work.
+ * `{ service, account }` — the account half is not optional, see resolveOauth().
+ * @type {{ service: string, account: string|null }|null}
+ */
+let resolvedKeychainEntry = null;
 let keychainSweepDone = false;
 
 /** Test hook: forget which Keychain entry was chosen. */
 export function resetKeychainResolution() {
-  resolvedKeychainService = null;
+  resolvedKeychainEntry = null;
   keychainSweepDone = false;
 }
 
@@ -151,10 +155,10 @@ export async function collectLimits(ctx) {
  * missing, unreadable, not JSON, or carries no access token. Never throws, never logs a
  * value — only ever the entry's key names, which are not secret.
  */
-async function readOauthEntry(ctx, service) {
+async function readOauthEntry(ctx, service, account) {
   let raw;
   try {
-    raw = await ctx.secrets.readKeychain(service);
+    raw = await ctx.secrets.readKeychain(service, account ?? undefined);
   } catch {
     return { oauth: null, hadOauthBlock: false }; // absent, or unreadable by this process
   }
@@ -168,7 +172,9 @@ async function readOauthEntry(ctx, service) {
   if (!oauth?.accessToken) {
     ctx.log?.(
       "info",
-      `claude: Keychain entry "${service}" holds no OAuth access token (fields present: ${
+      `claude: Keychain entry "${service}"${
+        account ? ` (account "${account}")` : ""
+      } holds no OAuth access token (fields present: ${
         Object.keys(creds ?? {}).join(", ") || "none"
       })`
     );
@@ -178,59 +184,116 @@ async function readOauthEntry(ctx, service) {
 }
 
 /**
+ * Candidate Keychain entries, most-likely first, so the sweep finds the login in its first
+ * couple of reads instead of walking ~56 entries.
+ *
+ * Order: the exact configured service before its hashed siblings, and within either, the
+ * account named after the logged-in user before anything else — that is where Claude Code
+ * has always put the real login. Everything else follows in discovery order.
+ *
+ * Exported for tests.
+ *
+ * @param {Array<{service: string, account: string|null}>} entries
+ * @param {string} configuredService
+ * @param {string|null} username
+ */
+export function rankKeychainCandidates(entries, configuredService, username) {
+  const score = (e) =>
+    (e.service === configuredService ? 0 : 2) + (username && e.account === username ? 0 : 1);
+  return entries
+    .map((e, i) => ({ e, i, s: score(e) }))
+    .sort((a, b) => a.s - b.s || a.i - b.i)
+    .map((x) => x.e);
+}
+
+/**
  * Finds the Keychain entry that actually holds a usable Claude Code login.
  *
- * The name used to be a constant. It can't be: Claude Code 2.1.223 (the native install)
- * stopped maintaining the plain "Claude Code-credentials" entry on this Mac — it still
- * parses as JSON but carries no token — while dozens of per-profile
- * "Claude Code-credentials-<hash>" entries exist alongside it. Once a working entry is
- * found its name is remembered, so the sweep runs at most once per collector start.
+ * A service name does not identify one entry, and assuming it did is what broke this for
+ * two days. Claude Code keeps its login under service "Claude Code-credentials", account
+ * <username>. On 2026-08-05 an MCP OAuth flow wrote a SECOND item under that same service
+ * name with account "unknown", carrying only `mcpOAuth`. `security find-generic-password
+ * -s <service> -w` returns just one match, and it returned the MCP-only one — so the app
+ * reported the login as missing while it sat in the Keychain, valid, the whole time.
+ *
+ * So: enumerate (service, account) pairs and pick the one that actually contains a login.
+ * Once found it is remembered, so the sweep runs at most once per collector start.
  */
 async function resolveOauth(ctx) {
   const configured =
     ctx.config?.providers?.claude?.keychainService || DEFAULT_KEYCHAIN_SERVICE;
   let sawOauthBlock = false;
 
-  for (const service of resolvedKeychainService
-    ? [resolvedKeychainService, configured]
-    : [configured]) {
-    const { oauth, hadOauthBlock } = await readOauthEntry(ctx, service);
+  // A remembered entry first, then the bare service name — the latter still resolves on a
+  // Mac where nothing shadows it, and costs one read.
+  const firstTries = resolvedKeychainEntry
+    ? [resolvedKeychainEntry, { service: configured, account: null }]
+    : [{ service: configured, account: null }];
+  for (const cand of firstTries) {
+    const { oauth, hadOauthBlock } = await readOauthEntry(ctx, cand.service, cand.account);
     sawOauthBlock = sawOauthBlock || hadOauthBlock;
     if (oauth) {
-      resolvedKeychainService = service;
+      resolvedKeychainEntry = cand;
       return { oauth, sawOauthBlock: true };
     }
   }
 
-  if (keychainSweepDone || typeof ctx.secrets.listKeychainServices !== "function") {
+  // An entry that worked before and just stopped — Claude Code signed into a different
+  // account, the item was deleted, a new duplicate now shadows it — must not leave the
+  // provider stuck. Without this the sweep flag is still set from the run that succeeded,
+  // so nothing would look again until the collector restarted.
+  if (resolvedKeychainEntry) {
+    ctx.log?.(
+      "info",
+      `claude: Keychain entry "${resolvedKeychainEntry.service}" (account "${
+        resolvedKeychainEntry.account ?? "—"
+      }") stopped resolving; looking again`
+    );
+    resolvedKeychainEntry = null;
+    keychainSweepDone = false;
+  }
+
+  if (keychainSweepDone || typeof ctx.secrets.listKeychainEntries !== "function") {
     return { oauth: null, sawOauthBlock };
   }
   keychainSweepDone = true;
 
-  let candidates;
+  let entries;
   try {
-    candidates = await ctx.secrets.listKeychainServices(`${configured}-`);
+    entries = await ctx.secrets.listKeychainEntries(configured);
   } catch (err) {
     ctx.log?.("warn", `claude: could not list Keychain entries: ${err.message}`);
     return { oauth: null, sawOauthBlock };
   }
-  if (candidates.length === 0) return { oauth: null, sawOauthBlock };
+  if (!entries?.length) return { oauth: null, sawOauthBlock };
+
+  let username = null;
+  try {
+    username = os.userInfo().username;
+  } catch {
+    /* not fatal: ranking just loses its best hint */
+  }
+  const candidates = rankKeychainCandidates(entries, configured, username);
 
   // Capped deliberately: reading an entry's secret can require Keychain approval, and a
-  // sweep of dozens would be a wall of prompts rather than a diagnosis.
+  // sweep of dozens would be a wall of prompts rather than a diagnosis. The ranking above
+  // is what makes a small cap safe — the real login sorts into the first few.
   ctx.log?.(
     "info",
-    `claude: "${configured}" has no token; trying ${Math.min(
+    `claude: bare "${configured}" lookup has no token; trying ${Math.min(
       candidates.length,
       KEYCHAIN_SWEEP_LIMIT
-    )} of ${candidates.length} sibling entries`
+    )} of ${candidates.length} matching entries by account`
   );
-  for (const service of candidates.slice(0, KEYCHAIN_SWEEP_LIMIT)) {
-    const { oauth, hadOauthBlock } = await readOauthEntry(ctx, service);
+  for (const cand of candidates.slice(0, KEYCHAIN_SWEEP_LIMIT)) {
+    const { oauth, hadOauthBlock } = await readOauthEntry(ctx, cand.service, cand.account);
     sawOauthBlock = sawOauthBlock || hadOauthBlock;
     if (oauth) {
-      resolvedKeychainService = service;
-      ctx.log?.("info", `claude: using Keychain entry "${service}"`);
+      resolvedKeychainEntry = cand;
+      ctx.log?.(
+        "info",
+        `claude: using Keychain entry "${cand.service}" (account "${cand.account ?? "—"}")`
+      );
       return { oauth, sawOauthBlock: true };
     }
   }
@@ -266,7 +329,7 @@ async function collectLimitsViaOAuth(ctx) {
 
   if (typeof expiresAt === "number" && expiresAt < Date.now()) {
     // Whatever entry we settled on has gone stale; let the next poll look again.
-    resolvedKeychainService = null;
+    resolvedKeychainEntry = null;
     keychainSweepDone = false;
     throw new ProviderError("auth", "token expired; waiting for Claude Code to refresh it");
   }

@@ -123,43 +123,64 @@ process.on('uncaughtException', (err) => {
 /**
  * Async so a slow Keychain lookup can never freeze the event loop (which would
  * stall the HTTP server and every timer in this process).
+ *
+ * `account` matters: a service name does NOT identify one entry. On 2026-08-05 an MCP
+ * OAuth flow created a SECOND "Claude Code-credentials" item under account "unknown"
+ * holding only mcpOAuth, alongside the real login under account "anthony". Looking up by
+ * -s alone returns whichever the Keychain happens to hand back first — it returned the
+ * MCP-only one, and the dashboard concluded the login had vanished. Always pass the
+ * account when one is known.
+ *
  * @param {string} service
+ * @param {string} [account]
  * @returns {Promise<string>}
  */
-async function readKeychain(service) {
-  const { stdout } = await execFileAsync(
-    'security',
-    ['find-generic-password', '-s', service, '-w'],
-    { encoding: 'utf8' }
-  );
+async function readKeychain(service, account) {
+  const args = ['find-generic-password', '-s', service];
+  if (typeof account === 'string' && account !== '') args.push('-a', account);
+  args.push('-w');
+  const { stdout } = await execFileAsync('security', args, { encoding: 'utf8' });
   return stdout.trim();
 }
 
 /**
- * Service names of generic-password entries whose service name starts with `prefix`.
+ * Every generic-password entry whose service name starts with `prefix`, as
+ * `{ service, account }` pairs.
  *
- * Claude Code stopped maintaining the plain "Claude Code-credentials" entry on this Mac
- * and now keeps per-profile entries suffixed with a hash, so the name can no longer be
- * hardcoded. `dump-keychain` without -d returns ATTRIBUTES ONLY: no secret is read, so it
- * cannot raise a Keychain access prompt. Nothing but the matching service names leaves
- * this function.
+ * Pairs, not bare service names: the service name is not unique. Claude Code keeps
+ * per-profile entries suffixed with a hash, AND more than one account can sit under a
+ * single service name — which is exactly how the real login got shadowed by an MCP-only
+ * entry sharing the name "Claude Code-credentials". Collapsing to a Set of names (what
+ * this used to return) made the duplicate invisible to the caller.
+ *
+ * `dump-keychain` without -d returns ATTRIBUTES ONLY: no secret is read, so it cannot
+ * raise a Keychain access prompt. Nothing but service and account names leaves here.
  *
  * @param {string} prefix
- * @returns {Promise<string[]>}
+ * @returns {Promise<Array<{ service: string, account: string|null }>>}
  */
-async function listKeychainServices(prefix) {
+async function listKeychainEntries(prefix) {
   const { stdout } = await execFileAsync('security', ['dump-keychain'], {
     encoding: 'utf8',
     maxBuffer: 128 * 1024 * 1024,
   });
-  const names = new Set();
-  const re = /"svce"<blob>="((?:[^"\\]|\\.)*)"/g;
-  let m;
-  while ((m = re.exec(stdout)) !== null) {
-    const name = m[1].replace(/\\(.)/g, '$1');
-    if (name.startsWith(prefix)) names.add(name);
+  const unescape = (s) => s.replace(/\\(.)/g, '$1');
+  const entries = [];
+  const seen = new Set();
+  // One item per "keychain: ..." block; svce and acct must be paired within the same block.
+  for (const block of stdout.split(/^keychain: /m)) {
+    const svce = /"svce"<blob>="((?:[^"\\]|\\.)*)"/.exec(block);
+    if (!svce) continue;
+    const service = unescape(svce[1]);
+    if (!service.startsWith(prefix)) continue;
+    const acct = /"acct"<blob>="((?:[^"\\]|\\.)*)"/.exec(block);
+    const account = acct ? unescape(acct[1]) : null;
+    const key = `${service}\u0000${account ?? ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    entries.push({ service, account });
   }
-  return [...names];
+  return entries;
 }
 
 /**
@@ -173,7 +194,7 @@ function readFile(p) {
 const ctx = {
   config,
   log,
-  secrets: { readKeychain, listKeychainServices, readFile },
+  secrets: { readKeychain, listKeychainEntries, readFile },
 };
 
 // ---------------------------------------------------------------------------
