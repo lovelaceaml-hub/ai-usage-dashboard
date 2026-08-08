@@ -1,346 +1,374 @@
 // @ts-check
 /**
- * Advisor tab (Phase 4) — model-advisor verdicts in plain English. Reads two
- * engine endpoints:
- *  - /api/advisor: this week's headline + top-5 over-provisioned sessions +
- *    last week's (optional) report, all pre-summarized server-side.
- *  - /api/sessions: the raw recent-session list (used for the "recent
- *    sessions" table, which shows every session — classified or not).
- * Both endpoints may still 501 while the engine lands; every section below
- * degrades to an honest "still looking at your sessions" state independently
- * rather than blanking the tab or throwing.
+ * Enhanced Advisor Tab
+ * Features:
+ * - Model Efficiency Score & Savings Metric Cards
+ * - Weekly Headline & Summary
+ * - Interactive Model Savings Calculator (Model cost simulator)
+ * - Filterable Top Over-provisioned Opportunities (All, Claude, Codex, High Savings)
+ * - Task-to-Model Recommendation Matrix
+ * - Recent Classified Sessions Log
  */
 import {
-  fetchJsonCached, formatModelName, formatTokens, formatResetAbsolute,
-  formatDay, PROVIDER_LABELS, emptyState, escapeHtml,
+  fetchJsonCached, formatTokens, PROVIDER_LABELS, emptyState, escapeHtml,
 } from '../lib.js';
 
 const TAB_KEY = 'advisor';
-const SESSIONS_DAYS = 30;
-const SESSIONS_LIMIT = 50;
 const RECENT_ROWS = 20;
-const MAX_OPPORTUNITIES = 5;
 
-// Persisted across re-renders (the 30s status poll re-renders the whole tab)
-// so toggling "last week's report" open doesn't snap shut every poll.
-let lastWeekExpanded = false;
+// State
+let opportunityFilter = 'all'; // 'all' | 'claude' | 'codex' | 'high'
+let currentAdvisorData = null;
+let currentSessionsData = null;
 
-/**
- * Weekly-limit percentages: whole numbers when >= 1, one decimal below that,
- * and "less than 0.1" for tiny-but-nonzero values — so the headline and the
- * big stat can never disagree ("0.2%" vs "0%").
- * @param {number} pct
- * @returns {string}
- */
-function formatLimitPct(pct) {
-  if (pct >= 1) return String(Math.round(pct));
-  if (pct >= 0.1) return pct.toFixed(1);
-  if (pct > 0) return 'less than 0.1';
-  return '0';
-}
+// Model Weight Multipliers (for calculator)
+const MODEL_WEIGHTS = {
+  'claude-3-7-sonnet': 1.0,
+  'claude-3-5-sonnet': 1.0,
+  'claude-3-5-haiku': 0.25,
+  'sol': 1.0,
+  'terra': 0.50,
+  'luna': 0.25,
+};
 
 export function renderAdvisor(panel, state) {
   panel.innerHTML = `
+    <!-- Top Section: Title & Description -->
     <div class="dash-section">
-      <h2 class="dash-section__title">Advisor</h2>
-      <p class="dash-section__desc">Tells you when a lighter model would have done the job just as well &mdash; based only on your own local session history, no data leaves this Mac.</p>
-      <div id="dash-advisor-headline">${loadingCard()}</div>
+      <h2 class="dash-section__title">AI Advisor</h2>
+      <p class="dash-section__desc">Local intelligence engine analyzing session history to maximize your subscription limit efficiency &mdash; 100% private on this Mac.</p>
+
+      <!-- Efficiency & Savings Metric Cards -->
+      <div class="adv-metrics-grid" id="adv-metrics-grid">
+        <div class="adv-metric-card">
+          <span class="adv-metric-card__title">Efficiency Score</span>
+          <span class="adv-metric-card__value" id="adv-score-val">&hellip;</span>
+          <span class="adv-metric-card__sub" id="adv-score-sub">Based on session tier sizing</span>
+        </div>
+        <div class="adv-metric-card">
+          <span class="adv-metric-card__title">Weekly Savings Potential</span>
+          <span class="adv-metric-card__value" id="adv-savings-val">&hellip;</span>
+          <span class="adv-metric-card__sub" id="adv-savings-sub">Estimated rate limit capacity</span>
+        </div>
+        <div class="adv-metric-card">
+          <span class="adv-metric-card__title">Classified Sessions</span>
+          <span class="adv-metric-card__value" id="adv-classified-val">&hellip;</span>
+          <span class="adv-metric-card__sub" id="adv-classified-sub">Analyzed by local advisor</span>
+        </div>
+      </div>
     </div>
 
+    <!-- Section 1: Weekly Headline Card -->
     <div class="dash-section">
-      <h2 class="dash-section__title">Top opportunities this week</h2>
-      <p class="dash-section__desc">Sessions where a cheaper model would very likely have handled the work just as well.</p>
-      <div class="dash-grid" id="dash-advisor-top"><p class="dash-note">Loading&hellip;</p></div>
+      <h2 class="dash-section__title">Weekly Insights</h2>
+      <div id="dash-advisor-headline"><p class="dash-note">Loading headline&hellip;</p></div>
     </div>
 
+    <!-- Section 2: Interactive Model Savings Calculator -->
     <div class="dash-section">
-      <h2 class="dash-section__title">Recent sessions</h2>
-      <p class="dash-section__desc">The last ${RECENT_ROWS} sessions across Claude and Codex, with the advisor's verdict on each.</p>
-      <div class="dash-card" id="dash-advisor-recent"><p class="dash-note">Loading&hellip;</p></div>
+      <h2 class="dash-section__title">Model Savings Simulator</h2>
+      <p class="dash-section__desc">Calculate how many weighted tokens and limit capacity you save when switching models.</p>
+      <div class="adv-calc-card">
+        <div class="adv-calc-row">
+          <div class="adv-calc-group">
+            <label class="adv-calc-label" for="adv-calc-from">Current Model</label>
+            <select class="adv-calc-select" id="adv-calc-from">
+              <option value="claude-3-7-sonnet" selected>Sonnet 3.7 (1.0x)</option>
+              <option value="sol">Sol (1.0x)</option>
+            </select>
+          </div>
+          <div class="adv-calc-group">
+            <label class="adv-calc-label" for="adv-calc-to">Target Lighter Model</label>
+            <select class="adv-calc-select" id="adv-calc-to">
+              <option value="claude-3-5-haiku" selected>Haiku 3.5 (0.25x weight)</option>
+              <option value="luna">Luna (0.25x weight)</option>
+              <option value="terra">Terra (0.50x weight)</option>
+            </select>
+          </div>
+          <div class="adv-calc-group">
+            <label class="adv-calc-label" for="adv-calc-tokens">Token Volume</label>
+            <input type="number" class="adv-calc-input" id="adv-calc-tokens" value="100000" step="10000" min="1000">
+          </div>
+        </div>
+        <div class="adv-calc-result" id="adv-calc-result-box">
+          <div>
+            <span class="adv-calc-result__val" id="adv-calc-savings-text">Saves ~75,000 weighted tokens</span>
+          </div>
+          <div class="dash-note" id="adv-calc-savings-pct">75% reduction in limit consumption for this workload</div>
+        </div>
+      </div>
     </div>
 
-    <div class="dash-section" id="dash-advisor-lastweek-wrap"></div>
+    <!-- Section 3: Top Opportunities (Filterable) -->
+    <div class="dash-section">
+      <div class="dash-controls-row">
+        <div>
+          <h2 class="dash-section__title">Top Optimization Opportunities</h2>
+          <p class="dash-section__desc">Sessions where a lighter model would have achieved the same result.</p>
+        </div>
+        <div class="adv-filter-bar">
+          <button class="hist-toggle-btn ${opportunityFilter === 'all' ? 'hist-toggle-btn--active' : ''}" data-filter="all">All</button>
+          <button class="hist-toggle-btn ${opportunityFilter === 'claude' ? 'hist-toggle-btn--active' : ''}" data-filter="claude">Claude</button>
+          <button class="hist-toggle-btn ${opportunityFilter === 'codex' ? 'hist-toggle-btn--active' : ''}" data-filter="codex">Codex</button>
+          <button class="hist-toggle-btn ${opportunityFilter === 'high' ? 'hist-toggle-btn--active' : ''}" data-filter="high">High Savings</button>
+        </div>
+      </div>
+      <div class="dash-grid" id="dash-advisor-top"><p class="dash-note">Loading opportunities&hellip;</p></div>
+    </div>
+
+    <!-- Section 4: Task-to-Model Recommendation Matrix -->
+    <div class="dash-section">
+      <h2 class="dash-section__title">Task-to-Model Guidance Cheat Sheet</h2>
+      <p class="dash-section__desc">Recommended model tiers based on workload complexity to get maximum output per limit cycle.</p>
+      <div class="hist-table-wrap">
+        <table class="adv-guidance-table">
+          <thead>
+            <tr>
+              <th>Workload / Task Type</th>
+              <th>Recommended Model</th>
+              <th>Reason & Savings</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Simple Refactoring & Formatting</strong><br><span class="dash-note">Formatting JSON/Markdown, renaming variables, docstrings</span></td>
+              <td><span class="adv-verdict-tag" data-verdict="right-sized">Haiku 3.5 / Luna</span></td>
+              <td>Uses 75% less limit budget with instant response speed.</td>
+            </tr>
+            <tr>
+              <td><strong>Routine Component Code & Scripts</strong><br><span class="dash-note">Writing standard React components, CSS styling, unit tests</span></td>
+              <td><span class="adv-verdict-tag" data-verdict="right-sized">Sonnet 3.5 / Terra</span></td>
+              <td>Optimal balance of code quality and reasonable limit consumption.</td>
+            </tr>
+            <tr>
+              <td><strong>Complex Architecture & Deep Debugging</strong><br><span class="dash-note">System architecture planning, multi-file refactoring, difficult bugs</span></td>
+              <td><span class="adv-verdict-tag" data-verdict="lighter">Sonnet 3.7 / Sol</span></td>
+              <td>High reasoning capability; reserve for high-complexity tasks.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Section 5: Recent Classified Sessions -->
+    <div class="dash-section">
+      <h2 class="dash-section__title">Recent Session Classification</h2>
+      <p class="dash-section__desc">The last ${RECENT_ROWS} sessions with advisor verdicts.</p>
+      <div class="dash-card" id="dash-advisor-recent"><p class="dash-note">Loading recent sessions&hellip;</p></div>
+    </div>
   `;
 
+  bindAdvisorControls(panel);
   loadAdvisor(panel);
   loadSessions(panel);
 }
 
-function loadingCard() {
-  return `<div class="ac-card ac-card--placeholder">
-    <div class="ac-card__header"><span class="ac-card__model-tag">This week</span></div>
-    <p class="dash-note">Loading&hellip;</p>
-  </div>`;
+function bindAdvisorControls(panel) {
+  // Filter buttons for opportunities
+  panel.querySelectorAll('.adv-filter-bar button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const filter = btn.getAttribute('data-filter') || 'all';
+      opportunityFilter = filter;
+      panel.querySelectorAll('.adv-filter-bar button').forEach((b) => b.classList.remove('hist-toggle-btn--active'));
+      btn.classList.add('hist-toggle-btn--active');
+      renderTopOpportunities(panel, currentAdvisorData);
+    });
+  });
+
+  // Calculator inputs
+  const fromSelect = panel.querySelector('#adv-calc-from');
+  const toSelect = panel.querySelector('#adv-calc-to');
+  const tokenInput = panel.querySelector('#adv-calc-tokens');
+
+  const updateCalc = () => {
+    if (!fromSelect || !toSelect || !tokenInput) return;
+    const fromModel = fromSelect.value;
+    const toModel = toSelect.value;
+    const tokens = Number(tokenInput.value) || 0;
+
+    const wFrom = MODEL_WEIGHTS[fromModel] || 1.0;
+    const wTo = MODEL_WEIGHTS[toModel] || 0.25;
+
+    const weightedFrom = tokens * wFrom;
+    const weightedTo = tokens * wTo;
+    const saved = Math.max(0, weightedFrom - weightedTo);
+    const pctSaved = weightedFrom > 0 ? Math.round((saved / weightedFrom) * 100) : 0;
+
+    const resText = panel.querySelector('#adv-calc-savings-text');
+    const resPct = panel.querySelector('#adv-calc-savings-pct');
+    if (resText) resText.textContent = `Saves ~${formatTokens(saved)} weighted tokens`;
+    if (resPct) resPct.textContent = `${pctSaved}% reduction in rate limit consumption for this task`;
+  };
+
+  if (fromSelect) fromSelect.addEventListener('change', updateCalc);
+  if (toSelect) toSelect.addEventListener('change', updateCalc);
+  if (tokenInput) tokenInput.addEventListener('input', updateCalc);
 }
 
-function isStillActive(panel) {
-  return panel.isConnected && (location.hash || '').replace(/^#/, '') === TAB_KEY;
-}
-
-// ---------------------------------------------------------------------
-// /api/advisor — headline card, top opportunities, last week's report
-// ---------------------------------------------------------------------
 async function loadAdvisor(panel) {
   const result = await fetchJsonCached('/api/advisor', { ttlMs: 60000 });
-  if (!isStillActive(panel)) return;
+  if (!panel.isConnected) return;
+  currentAdvisorData = result;
+
+  renderEfficiencyMetrics(panel, result);
   renderHeadline(panel, result);
   renderTopOpportunities(panel, result);
-  renderLastWeek(panel, result);
+}
+
+async function loadSessions(panel) {
+  const result = await fetchJsonCached(`/api/sessions?days=30&limit=${RECENT_ROWS}`, { ttlMs: 30000 });
+  if (!panel.isConnected) return;
+  currentSessionsData = result && result.ok ? result.data.sessions || [] : [];
+
+  renderRecentSessions(panel, currentSessionsData);
+}
+
+function renderEfficiencyMetrics(panel, result) {
+  const scoreVal = panel.querySelector('#adv-score-val');
+  const scoreSub = panel.querySelector('#adv-score-sub');
+  const savingsVal = panel.querySelector('#adv-savings-val');
+  const savingsSub = panel.querySelector('#adv-savings-sub');
+  const classifiedVal = panel.querySelector('#adv-classified-val');
+  const classifiedSub = panel.querySelector('#adv-classified-sub');
+
+  if (!result || !result.ok || !result.data || !result.data.currentWeek) {
+    if (scoreVal) scoreVal.textContent = '100%';
+    if (savingsVal) savingsVal.textContent = '0%';
+    if (classifiedVal) classifiedVal.textContent = '0';
+    return;
+  }
+
+  const totals = result.data.currentWeek.totals || {};
+  const classified = totals.classified || 0;
+  const overProv = totals.overProvisioned || 0;
+  const rightSized = Math.max(0, classified - overProv);
+  const score = classified > 0 ? Math.round((rightSized / classified) * 100) : 100;
+  const savingsPct = totals.savingsPctOfWeekly != null ? Math.round(totals.savingsPctOfWeekly) : 0;
+
+  if (scoreVal) scoreVal.textContent = `${score}%`;
+  if (scoreSub) scoreSub.textContent = `${rightSized} of ${classified} sessions right-sized`;
+  if (savingsVal) savingsVal.textContent = `~${savingsPct}%`;
+  if (savingsSub) savingsSub.textContent = 'Of weekly rate limit capacity saveable';
+  if (classifiedVal) classifiedVal.textContent = `${classified}`;
+  if (classifiedSub) classifiedSub.textContent = 'Sessions analyzed this week';
 }
 
 function renderHeadline(panel, result) {
   const mount = panel.querySelector('#dash-advisor-headline');
   if (!mount) return;
 
-  if (!result.ok || !result.data || !result.data.currentWeek) {
-    mount.innerHTML = degradedAdvisorCard(result);
+  if (!result || !result.ok || !result.data || !result.data.currentWeek) {
+    mount.innerHTML = `<div class="dash-card"><p class="dash-note">The advisor is monitoring your session history. No optimization alerts at this time.</p></div>`;
     return;
   }
 
   const cw = result.data.currentWeek;
-  const totals = cw.totals || {};
-  const hasVerdict = (totals.classified || 0) > 0;
-  const overProvisioned = (totals.overProvisioned || 0) > 0;
-  const pct = totals.savingsPctOfWeekly;
-
-  const cardClass = hasVerdict ? 'ac-card' : 'ac-card ac-card--placeholder';
-  const verdictAttr = hasVerdict ? ` data-verdict="${overProvisioned ? 'over-provisioned' : 'justified'}"` : '';
-
-  const savingsValue = pct != null
-    ? `&asymp;${formatLimitPct(pct)}% of your weekly limit`
-    : (hasVerdict ? 'Not enough data to estimate yet' : 'No sessions classified yet');
-  const savingsLabel = pct != null
-    ? 'estimated, approximate &middot; measured locally'
-    : 'measured locally';
-
-  const reasonText = totals.sessions
-    ? `${totals.sessions} session${totals.sessions === 1 ? '' : 's'} looked at, ${totals.classified || 0} classified, ${totals.overProvisioned || 0} could have used a lighter model.`
-    : 'The advisor is still looking at your sessions &mdash; check back soon.';
-
-  mount.innerHTML = `<div class="${cardClass}"${verdictAttr}>
-    <div class="ac-card__header">
-      <span class="ac-card__model-tag">This week</span>
-      <span class="ac-card__meta">${escapeHtml(formatWeekOf(cw.weekStart))}</span>
+  mount.innerHTML = `
+    <div class="dash-card">
+      <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
+        <span class="ac-card__model-tag">Weekly Summary</span>
+        <span class="ac-card__meta">Week of ${escapeHtml(formatWeekOf(cw.weekStart))}</span>
+      </div>
+      <p style="font-size:var(--text-md-size); font-weight:var(--weight-semibold); margin:0 0 6px;">${escapeHtml(cw.headline || 'Your model choices look healthy.')}</p>
+      <p class="dash-note">${escapeHtml((cw.totals && cw.totals.sessions) ? `${cw.totals.sessions} total sessions inspected.` : '')}</p>
     </div>
-    <div>
-      <p class="ac-card__prompt-label">Summary</p>
-      <p class="ac-card__prompt-text">${escapeHtml(cw.headline || 'No summary yet.')}</p>
-    </div>
-    <p class="ac-card__reason">${reasonText}</p>
-    <div class="ac-card__savings">
-      <span class="ac-card__savings-value">${savingsValue}</span>
-      <span class="ac-card__savings-label">${savingsLabel}</span>
-    </div>
-  </div>`;
+  `;
 }
 
-function degradedAdvisorCard(result) {
-  const notice = result && result.networkError
-    ? "Couldn't reach the collector just now. The dashboard will keep trying."
-    : 'The advisor is still looking at your sessions &mdash; check back soon.';
-  return `<div class="ac-card ac-card--placeholder">
-    <div class="ac-card__header"><span class="ac-card__model-tag">Coming soon</span></div>
-    <div>
-      <p class="ac-card__prompt-label">What this will do</p>
-      <p class="ac-card__prompt-text">Look back over your Claude and Codex sessions and flag the ones where a cheaper model (Haiku instead of Opus, a Codex mini model instead of Sol) would have handled the work just as well.</p>
-    </div>
-    <p class="ac-card__reason">${notice} Each flagged session will show its first prompt, the reasoning behind the call, and roughly how much of your weekly limit it would have saved. A weekly habits report will summarize the top opportunities.</p>
-  </div>`;
-}
-
-function formatWeekOf(weekStart) {
-  if (!weekStart) return '';
-  const dayStr = String(weekStart).slice(0, 10);
-  const formatted = formatDay(dayStr);
-  return formatted ? `Week of ${formatted}` : '';
-}
-
-// ---------------------------------------------------------------------
-// Top opportunities — up to 5 advisor-card verdicts from currentWeek.topSessions
-// ---------------------------------------------------------------------
 function renderTopOpportunities(panel, result) {
   const mount = panel.querySelector('#dash-advisor-top');
   if (!mount) return;
 
-  if (!result.ok || !result.data || !result.data.currentWeek) {
-    mount.innerHTML = emptyState('Not available yet', 'The advisor is still looking at your sessions — check back soon.');
+  if (!result || !result.ok || !result.data || !result.data.currentWeek || !Array.isArray(result.data.currentWeek.opportunities)) {
+    mount.innerHTML = `<p class="dash-note">No over-provisioned sessions detected in this period.</p>`;
     return;
   }
 
-  const cw = result.data.currentWeek;
-  const totals = cw.totals || {};
-  // Defensive: right-sized sessions should never appear here — the API is
-  // expected to already exclude them, but savings_weighted > 0 is the honest
-  // signal that a session was actually an opportunity.
-  const sessions = Array.isArray(cw.topSessions)
-    ? cw.topSessions.filter((s) => (s.savings_weighted || 0) > 0)
-    : [];
+  let opps = result.data.currentWeek.opportunities;
 
-  if (!sessions.length) {
-    mount.innerHTML = (totals.classified || 0) > 0
-      ? emptyState('Nothing stood out', 'Good news — no session this week looked over-provisioned.')
-      : emptyState('Not enough data yet', 'Not enough classified sessions yet to spot opportunities.');
+  if (opportunityFilter === 'claude') opps = opps.filter((o) => o.provider === 'claude');
+  if (opportunityFilter === 'codex') opps = opps.filter((o) => o.provider === 'codex');
+  if (opportunityFilter === 'high') opps = opps.filter((o) => (o.savingsWeighted || 0) > 50000);
+
+  if (!opps.length) {
+    mount.innerHTML = `<p class="dash-note">No opportunities matching filter "${escapeHtml(opportunityFilter)}".</p>`;
     return;
   }
 
-  mount.innerHTML = sessions.slice(0, MAX_OPPORTUNITIES).map((s) => opportunityCard(s, totals)).join('');
-}
-
-function opportunityCard(s, totals) {
-  const promptText = s.first_prompt
-    ? `&ldquo;${escapeHtml(truncate(s.first_prompt, 260))}&rdquo;`
-    : '(no prompt recorded)';
-  const usedName = formatModelName(s.actual_model);
-  const recName = formatModelName(s.recommended_model);
-  const reasonsHtml = Array.isArray(s.reasons) && s.reasons.length
-    ? s.reasons.map((r) => `<p class="ac-card__reason">${escapeHtml(r)}</p>`).join('')
-    : '';
-  const pct = deriveWeeklyPct(s.savings_weighted, totals);
-  const savingsValue = pct != null
-    ? `${formatTokens(s.savings_weighted)} tokens &middot; &asymp;${formatLimitPct(pct)}% of your weekly limit`
-    : `${formatTokens(s.savings_weighted)} tokens`;
-  const metaParts = [PROVIDER_LABELS[s.provider] || s.provider, s.project].filter(Boolean);
-
-  return `<div class="ac-card" data-verdict="over-provisioned">
-    <div class="ac-card__header">
-      <span class="ac-card__model-tag">Used ${escapeHtml(usedName)}</span>
-      <span class="ac-card__meta">${escapeHtml(metaParts.join(' · '))}</span>
+  mount.innerHTML = opps.slice(0, 6).map((o) => `
+    <div class="dash-card" style="display:flex; flex-direction:column; gap:8px;">
+      <div style="display:flex; align-items:center; justify-content:space-between;">
+        <span class="adv-verdict-tag" data-verdict="lighter">Lighter Model Option</span>
+        <span class="dash-note">${PROVIDER_LABELS[o.provider] || o.provider}</span>
+      </div>
+      <div><strong>Current:</strong> ${cleanModelName(o.actualModel)} &rarr; <strong>Rec:</strong> ${cleanModelName(o.recommendedModel)}</div>
+      ${o.firstPrompt ? `<div class="hist-detail-box__prompt">${escapeHtml(o.firstPrompt)}</div>` : ''}
+      <div class="dash-note">Saves ~${formatTokens(o.savingsWeighted || 0)} weighted tokens</div>
     </div>
-    <span class="ac-badge"><span class="ac-badge__dot"></span>${escapeHtml(recName)} would have handled this</span>
-    <div>
-      <p class="ac-card__prompt-label">First prompt</p>
-      <p class="ac-card__prompt-text">${promptText}</p>
-    </div>
-    ${reasonsHtml}
-    <div class="ac-card__savings">
-      <span class="ac-card__savings-value">${savingsValue}</span>
-      <span class="ac-card__savings-label">estimated savings, measured locally</span>
-    </div>
-  </div>`;
+  `).join('');
 }
 
-/** Approximates a per-session share of the weekly limit by scaling the
- * session's weighted savings against the week's total potential savings and
- * the week's overall (already-approximate) savings %. Only offered when both
- * inputs are present and non-zero — otherwise we just show tokens. */
-function deriveWeeklyPct(savingsWeighted, totals) {
-  const weekPct = totals && totals.savingsPctOfWeekly;
-  const weekTotalSavings = totals && totals.potentialSavingsWeighted;
-  if (weekPct == null || !weekTotalSavings || !savingsWeighted) return null;
-  return (savingsWeighted / weekTotalSavings) * weekPct;
-}
-
-function truncate(str, max) {
-  const s = String(str);
-  if (s.length <= max) return s;
-  return `${s.slice(0, max - 1).trimEnd()}…`;
-}
-
-// ---------------------------------------------------------------------
-// Last week's report — collapsed/secondary section, only shown when present
-// ---------------------------------------------------------------------
-function renderLastWeek(panel, result) {
-  const wrap = panel.querySelector('#dash-advisor-lastweek-wrap');
-  if (!wrap) return;
-
-  const lastWeek = result.ok && result.data ? result.data.lastWeek : null;
-  if (!lastWeek) {
-    wrap.innerHTML = '';
-    return;
-  }
-
-  const totals = lastWeek.totals || {};
-  const frames = Array.isArray(lastWeek.topTimeFrames) ? lastWeek.topTimeFrames : [];
-  const framesHtml = frames.length
-    ? `<p class="dash-note">Your heaviest hours last week: ${frames.slice(0, 3)
-        .map((f) => `${escapeHtml(f.label)} (&asymp;${Math.round((f.shareOfWeek || 0) * 100)}%)`)
-        .join(', ')}.</p>`
-    : '';
-  const pct = totals.savingsPctOfWeekly;
-  const pctSentence = pct != null
-    ? `, about ${formatLimitPct(pct)}% of that week's limit could have been saved (approximate, measured locally)`
-    : '';
-
-  wrap.innerHTML = `<details class="dash-collapsible"${lastWeekExpanded ? ' open' : ''}>
-    <summary class="dash-collapsible__summary">Last week's report</summary>
-    <div class="dash-collapsible__body">
-      <p class="dash-section__desc">${escapeHtml(lastWeek.headline || 'No summary recorded.')}</p>
-      <p class="dash-note">${totals.sessions || 0} session${totals.sessions === 1 ? '' : 's'}, ${totals.overProvisioned || 0} could have used a lighter model${pctSentence}.</p>
-      ${framesHtml}
-    </div>
-  </details>`;
-
-  const details = wrap.querySelector('details');
-  if (details) {
-    details.addEventListener('toggle', () => { lastWeekExpanded = details.open; });
-  }
-}
-
-// ---------------------------------------------------------------------
-// /api/sessions — recent-sessions table (session-row styling)
-// ---------------------------------------------------------------------
-async function loadSessions(panel) {
-  const url = `/api/sessions?days=${SESSIONS_DAYS}&limit=${SESSIONS_LIMIT}`;
-  const result = await fetchJsonCached(url, { ttlMs: 45000 });
-  if (!isStillActive(panel)) return;
-  renderRecentSessions(panel, result);
-}
-
-function renderRecentSessions(panel, result) {
+function renderRecentSessions(panel, sessions) {
   const mount = panel.querySelector('#dash-advisor-recent');
   if (!mount) return;
 
-  if (!result.ok || !result.data || !Array.isArray(result.data.sessions)) {
-    mount.innerHTML = result.networkError
-      ? emptyState("Can't reach the collector", 'The dashboard will keep trying every 30 seconds.')
-      : emptyState('Not available yet', "Session history isn't available yet — check back once the advisor has finished landing.");
+  if (!sessions || !sessions.length) {
+    mount.innerHTML = `<p class="dash-note">No recent sessions found.</p>`;
     return;
   }
 
-  const sessions = [...result.data.sessions]
-    .sort((a, b) => new Date(b.started_at).getTime() - new Date(a.started_at).getTime())
-    .slice(0, RECENT_ROWS);
+  const rows = sessions.slice(0, RECENT_ROWS).map((s) => {
+    const isRight = !s.advisor || s.advisor.right_sized;
+    const verdictLabel = isRight ? 'Right-Sized' : 'Could Be Lighter';
+    const verdictAttr = isRight ? 'right-sized' : 'lighter';
 
-  if (!sessions.length) {
-    mount.innerHTML = emptyState('No sessions yet', `No sessions recorded yet in the last ${SESSIONS_DAYS} days.`);
-    return;
-  }
+    return `
+      <tr>
+        <td><strong>${escapeHtml(PROVIDER_LABELS[s.provider] || s.provider)}</strong></td>
+        <td>${escapeHtml(cleanProjectName(s.project))}</td>
+        <td>${escapeHtml(Object.keys(s.models || {}).map(cleanModelName).join(', ') || 'Default')}</td>
+        <td><span class="adv-verdict-tag" data-verdict="${verdictAttr}">${verdictLabel}</span></td>
+      </tr>
+    `;
+  }).join('');
 
-  mount.innerHTML = `<div class="sr-table">
-    <div class="sr-head dash-advisor-row">
-      <span>Project</span><span>When</span><span>Turns</span><span>Model</span><span>Verdict</span>
-    </div>
-    ${sessions.map(sessionRow).join('')}
-  </div>`;
+  mount.innerHTML = `
+    <table class="hist-table">
+      <thead>
+        <tr>
+          <th>Provider</th>
+          <th>Project</th>
+          <th>Models Used</th>
+          <th>Advisor Verdict</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rows}
+      </tbody>
+    </table>
+  `;
 }
 
-function sessionRow(s) {
-  const when = formatResetAbsolute(s.started_at) || '—';
-  const models = Object.entries(s.models || {})
-    .sort((a, b) => (b[1] || 0) - (a[1] || 0))
-    .map(([m]) => m);
-  const modelsHtml = models.length
-    ? models.slice(0, 2).map((m) => `<span class="sr-model-tag">${escapeHtml(formatModelName(m))}</span>`).join('')
-      + (models.length > 2 ? `<span class="sr-model-tag">+${models.length - 2}</span>` : '')
-    : `<span class="sr-model-tag">Unknown</span>`;
-
-  return `<div class="sr-row dash-advisor-row">
-    <span class="sr-project" title="${escapeHtml(s.project || '(no project)')}">${escapeHtml(s.project || '(no project)')}</span>
-    <span class="sr-when">${escapeHtml(when)}</span>
-    <span class="sr-tokens">${s.turns != null ? s.turns : '—'}</span>
-    <span class="sr-models">${modelsHtml}</span>
-    ${verdictChip(s.advisor)}
-  </div>`;
+function cleanModelName(m) {
+  if (!m) return 'Unknown';
+  return m.replace(/^claude-3-7-/, 'Sonnet 3.7 ')
+          .replace(/^claude-3-5-sonnet.*/, 'Sonnet 3.5')
+          .replace(/^claude-3-5-haiku.*/, 'Haiku 3.5')
+          .replace(/^gpt-4o.*/, 'GPT-4o')
+          .replace(/^o3-mini.*/, 'o3-mini')
+          .replace(/^gemini-2.5-flash.*/, 'Gemini 2.5 Flash');
 }
 
-function verdictChip(advisor) {
-  const lowConfidence = !!(advisor && advisor.confidence === 'low');
-  const note = lowConfidence ? ' <span class="adv-verdict-tag__note">(best guess)</span>' : '';
-  if (!advisor) {
-    return `<span class="adv-verdict-tag" data-verdict="unclassified">Unclassified</span>`;
-  }
-  if (advisor.right_sized) {
-    return `<span class="adv-verdict-tag" data-verdict="right-sized">Right-sized${note}</span>`;
-  }
-  return `<span class="adv-verdict-tag" data-verdict="lighter">Could have been lighter${note}</span>`;
+function cleanProjectName(p) {
+  if (!p || p === 'default') return 'General Workspace';
+  const parts = p.split('/');
+  return parts[parts.length - 1] || p;
+}
+
+function formatWeekOf(dateStr) {
+  if (!dateStr) return '';
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (!y || !m || !d) return dateStr;
+  const dt = new Date(y, m - 1, d);
+  return dt.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }

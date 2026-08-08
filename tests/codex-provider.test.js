@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { windowFromRateLimit, createRolloutParser, pickNewestSnapshot, _resetLimitSnapshotCache } from '../collector/providers/codex.js';
@@ -457,4 +458,110 @@ test('codex.pickNewestSnapshot unparseable ts falls back to mtime', (t) => {
   assert.ok(picked, 'picked a snapshot');
   // Both have unparseable ts, so mtime wins. The first has newer mtime.
   assert.strictEqual(picked.snapshot.rateLimits.primary.used_percent, 50, 'chose by mtime when both ts unparse');
+});
+
+test('codex.windowFromRateLimit parses Spark window label correctly', (t) => {
+  const sparkWin = windowFromRateLimit('spark', {
+    used_percent: 0,
+    resets_at: 1786514400
+  });
+  assert.ok(sparkWin, 'spark window created');
+  assert.strictEqual(sparkWin.label, 'Weekly GPT-5.3 Codex Spark');
+  assert.strictEqual(sparkWin.utilization, 0);
+});
+
+test('codex.collectLimits does not synthesize Spark when rateLimits has no Spark key', async (t) => {
+  const { collectLimits } = await import('../collector/providers/codex.js');
+  const tempDir = mkdtempSync(join(os.tmpdir(), 'codex-no-spark-'));
+  const sessionsDir = join(tempDir, 'sessions', '2026', '08', '07');
+  const fixturePath = join(tempDir, 'sessions', '2026', '08', '07', `rollout-${Date.now()}.jsonl`);
+  try {
+    mkdirSync(sessionsDir, { recursive: true });
+    writeFileSync(
+      fixturePath,
+      [
+        JSON.stringify({
+          type: 'turn_context',
+          timestamp: '2026-08-07T12:00:00Z',
+          payload: { model: 'gpt-5.6-sol' },
+        }),
+        JSON.stringify({
+          type: 'event_msg',
+          timestamp: '2026-08-07T12:00:05Z',
+          payload: {
+            type: 'token_count',
+            rate_limits: {
+              primary: {
+                used_percent: 2,
+                window_minutes: 10080,
+                resets_at: 1733606400,
+              },
+            },
+          },
+        }),
+      ].join('\n') + '\n',
+      { encoding: 'utf8' }
+    );
+    const res = await collectLimits({
+      config: {
+        codexDir: tempDir,
+        providers: { codex: { scanHorizonHours: 100000 } },
+      },
+    });
+    assert.strictEqual(
+      res.windows.some((w) => w.key === 'spark'),
+      false,
+      'spark window must only appear when Spark data is provided'
+    );
+    const primaryWin = res.windows.find((w) => w.key === 'primary');
+    assert.ok(primaryWin, 'primary window is still collected');
+    assert.strictEqual(primaryWin.label, 'Weekly', 'primary window keeps its semantic label');
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('codex.collectLimits preserves explicit Spark window data', async (t) => {
+  const { collectLimits } = await import('../collector/providers/codex.js');
+  const tempDir = mkdtempSync(join(os.tmpdir(), 'codex-spark-explicit-'));
+  const sessionsDir = join(tempDir, 'sessions', '2026', '08', '07');
+  const fixturePath = join(tempDir, 'sessions', '2026', '08', '07', `rollout-${Date.now()}.jsonl`);
+  try {
+    mkdirSync(sessionsDir, { recursive: true });
+    writeFileSync(
+      fixturePath,
+      JSON.stringify({
+        type: 'event_msg',
+        timestamp: '2026-08-07T12:00:05Z',
+        payload: {
+          type: 'token_count',
+          rate_limits: {
+            primary: {
+              used_percent: 82,
+              window_minutes: 10080,
+              resets_at: 1733606400,
+            },
+            spark: {
+              used_percent: 15,
+              resets_at: 1733606400,
+            },
+          },
+        },
+      }) + '\n',
+      { encoding: 'utf8' }
+    );
+    const res = await collectLimits({
+      config: {
+        codexDir: tempDir,
+        providers: { codex: { scanHorizonHours: 100000 } },
+      },
+    });
+    assert.strictEqual(res.windows.some((w) => w.key === 'spark'), true, 'explicit spark key is preserved');
+    const sparkWin = res.windows.find((w) => w.key === 'spark');
+    assert.ok(sparkWin, 'spark window exists');
+    assert.strictEqual(sparkWin.utilization, 15, 'explicit spark utilization preserved');
+    assert.strictEqual(sparkWin.label, 'Weekly GPT-5.3 Codex Spark', 'explicit spark gets spark label');
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
 });

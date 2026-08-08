@@ -150,7 +150,7 @@ final class MenuController: NSObject, NSMenuDelegate {
     ///     label "5-hour", then the busiest live window) so the ring reflects
     ///     the fast-moving short window even while a longer window is maxed.
     ///   - Antigravity always prefers its Gemini pool.
-    ///   - Codex uses the busiest live window (only one today).
+    ///   - Codex prefers a non-Spark window so Spark usage stays separate.
     private func primaryWindow(name: String, provider p: Provider?) -> Window? {
         let live = (p?.windows ?? []).filter { $0.expired != true && $0.suspect != true && $0.utilization != nil }
         if name == "claude" {
@@ -165,7 +165,21 @@ final class MenuController: NSObject, NSMenuDelegate {
         if name == "antigravity", let gem = live.first(where: { $0.key == "gemini_bucket" }) {
             return gem
         }
+        if name == "codex" {
+            let nonSparkWindows = live.filter { !isSparkWindow($0) }
+            if let primary = nonSparkWindows.max(by: { ($0.utilization ?? 0) < ($1.utilization ?? 0) }) {
+                return primary
+            }
+        }
         return live.max { ($0.utilization ?? 0) < ($1.utilization ?? 0) }
+    }
+
+    private func isSparkWindow(_ window: Window) -> Bool {
+        // Returns true for any window that belongs to Codex Spark usage tracking.
+        // These windows keep Spark quota separate from the primary Codex indicator.
+        let key = window.key?.lowercased() ?? ""
+        let label = window.label?.lowercased() ?? ""
+        return key.contains("spark") || label.contains("spark")
     }
 
     /// Live windows that are effectively maxed out (>= 99.5%). "Live" means

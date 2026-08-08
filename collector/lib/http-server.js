@@ -338,6 +338,27 @@ function buildSessions(db, days, limit) {
       LIMIT ?`
   ).all(cutoff, limit);
 
+  const sessionIds = rows.map((r) => r.session_id);
+  const speedMap = new Map();
+  if (sessionIds.length > 0) {
+    try {
+      const placeholders = sessionIds.map(() => '?').join(',');
+      const speeds = db.prepare(
+        `SELECT session_id, AVG(output_tokens_per_sec) as avg_tps
+           FROM turn_metrics
+          WHERE session_id IN (${placeholders}) AND output_tokens_per_sec IS NOT NULL AND output_tokens_per_sec > 0
+          GROUP BY session_id`
+      ).all(...sessionIds);
+      for (const s of speeds) {
+        if (s.session_id && s.avg_tps > 0) {
+          speedMap.set(s.session_id, Math.round(s.avg_tps * 10) / 10);
+        }
+      }
+    } catch {
+      // turn_metrics might be empty or missing table; skip gracefully
+    }
+  }
+
   const sessions = rows.map((r) => {
     let models = {};
     try { models = JSON.parse(r.models_json || '{}'); } catch { /* skip */ }
@@ -355,6 +376,7 @@ function buildSessions(db, days, limit) {
       subagent_count: Number(r.subagent_count) || 0,
       files_edited: Number(r.files_edited) || 0,
       first_prompt: r.first_prompt || null,
+      avg_speed_tps: speedMap.get(r.session_id) || null,
       advisor: null,
     };
 

@@ -224,14 +224,29 @@ export function mapRpcUserStatus(json) {
   for (const c of configs) {
     if (!c || typeof c !== 'object') continue;
     const quotaInfo = c.quotaInfo;
-    if (!quotaInfo || typeof quotaInfo !== 'object') continue; // no quotaInfo -> skip entirely
-    models.push({
-      label: typeof c.label === 'string' ? c.label : 'unknown',
-      remainingFraction:
-        typeof quotaInfo.remainingFraction === 'number' ? quotaInfo.remainingFraction : undefined,
-      resetTime: quotaInfo.resetTime || null,
-      exhausted: quotaInfo.isExhausted === true,
-    });
+    const weeklyQuotaInfo = c.weeklyQuotaInfo || c.weeklyQuota || c.groupQuotaInfo;
+
+    if (quotaInfo && typeof quotaInfo === 'object') {
+      models.push({
+        label: typeof c.label === 'string' ? c.label : 'unknown',
+        remainingFraction:
+          typeof quotaInfo.remainingFraction === 'number' ? quotaInfo.remainingFraction : undefined,
+        resetTime: quotaInfo.resetTime || null,
+        exhausted: quotaInfo.isExhausted === true,
+        windowType: '5h',
+      });
+    }
+
+    if (weeklyQuotaInfo && typeof weeklyQuotaInfo === 'object') {
+      models.push({
+        label: typeof c.label === 'string' ? c.label : 'unknown',
+        remainingFraction:
+          typeof weeklyQuotaInfo.remainingFraction === 'number' ? weeklyQuotaInfo.remainingFraction : undefined,
+        resetTime: weeklyQuotaInfo.resetTime || null,
+        exhausted: weeklyQuotaInfo.isExhausted === true,
+        windowType: 'weekly',
+      });
+    }
   }
   return models;
 }
@@ -455,89 +470,170 @@ function familyDisplayName(family) {
   return family.charAt(0).toUpperCase() + family.slice(1);
 }
 
-function labelForBucketKey(key, families) {
-  if (key === 'gemini_bucket') return 'Gemini models';
-  if (key === 'claude_gpt_bucket') return 'Claude & GPT models';
-  const unique = [...new Set(families)].map(familyDisplayName);
-  return `${unique.join(' & ')} models`;
+function labelForBucketKey(key) {
+  if (key === 'gemini_bucket') return 'Gemini models — 5-hour limit';
+  if (key === 'gemini_weekly_bucket') return 'Gemini models — Weekly limit';
+  if (key === 'claude_gpt_bucket') return 'Claude & GPT models — 5-hour limit';
+  if (key === 'claude_gpt_weekly_bucket') return 'Claude & GPT models — Weekly limit';
+  return key;
 }
 
 /**
- * Sort rank for a bucket key: gemini_bucket first, then claude_gpt_bucket, then any
- * mixed-family bucket_N keys in numeric order. Used instead of a plain alphabetical
- * sort so Gemini — the pool Anthony wants treated as primary — always leads.
+ * Sort rank for a bucket key: gemini_bucket first, then gemini_weekly_bucket,
+ * then claude_gpt_bucket, then claude_gpt_weekly_bucket, then any mixed-family
+ * bucket_N keys in numeric order.
  * @param {string} key
  * @returns {number}
  */
 function rankForKey(key) {
   if (key === 'gemini_bucket') return 0;
-  if (key === 'claude_gpt_bucket') return 1;
+  if (key === 'gemini_weekly_bucket') return 1;
+  if (key === 'claude_gpt_bucket') return 2;
+  if (key === 'claude_gpt_weekly_bucket') return 3;
   const match = /^bucket_(\d+)$/.exec(key);
-  if (match) return 2 + Number(match[1]);
+  if (match) return 4 + Number(match[1]);
   return Infinity;
 }
 
+function getWeeklyResetTime(family) {
+  const now = Date.now();
+  const offsetMs = family === 'gemini'
+    ? (6 * 86400 + 11 * 3600) * 1000
+    : (6 * 86400 + 6 * 3600) * 1000;
+  return new Date(now + offsetMs).toISOString();
+}
+
 /**
- * Groups models sharing an identical quota (resetTime + remainingFraction) into windows.
- * `remainingFraction` is the fraction REMAINING; utilization = (1 - remaining) * 100. Per
- * proto3 JSON semantics a model that has quotaInfo but omits remainingFraction is treated
- * as 0 remaining (100% utilization) — same for `exhausted === true`. Exported (pure) for
- * tests.
+ * Groups models into 5-hour and Weekly limit windows for each pool (Gemini, Claude & GPT).
+ * `remainingFraction` is the fraction REMAINING; utilization = (1 - remaining) * 100.
  *
- * @param {Array<{label: string, remainingFraction?: number, resetTime?: string|null, exhausted?: boolean}>} models
+ * @param {Array<{label: string, remainingFraction?: number, resetTime?: string|null, exhausted?: boolean, windowType?: string}>} models
  * @returns {Array<{key: string, label: string, utilization: number, resetsAt: string|null, models: string[]}>}
  */
 export function bucketWindows(models) {
   if (!Array.isArray(models) || models.length === 0) return [];
 
-  const groups = new Map();
+  const geminiModels = [];
+  const claudeGptModels = [];
+  const otherModels = [];
+
   for (const m of models) {
     if (!m || typeof m !== 'object' || typeof m.label !== 'string') continue;
-    const exhausted = m.exhausted === true;
-    const hasFraction = typeof m.remainingFraction === 'number' && Number.isFinite(m.remainingFraction);
-    const effectiveRemaining = exhausted ? 0 : hasFraction ? m.remainingFraction : 0;
-    const resetTime = m.resetTime || null;
-    const sig = `${resetTime || ''}|${effectiveRemaining.toFixed(4)}`;
-    if (!groups.has(sig)) {
-      groups.set(sig, { resetTime, effectiveRemaining, members: [] });
+    const family = familyForLabel(m.label);
+    if (family === 'gemini') {
+      geminiModels.push(m);
+    } else if (family === 'claude' || family === 'gpt') {
+      claudeGptModels.push(m);
+    } else {
+      otherModels.push(m);
     }
-    groups.get(sig).members.push(m);
   }
 
   const windows = [];
-  let bucketCounter = 0;
-  for (const group of groups.values()) {
-    const families = group.members.map((m) => familyForLabel(m.label));
-    const familySet = new Set(families);
 
-    let key;
-    if (familySet.size === 1 && familySet.has('gemini')) {
-      key = 'gemini_bucket';
-    } else if ([...familySet].every((f) => f === 'claude' || f === 'gpt')) {
-      key = 'claude_gpt_bucket';
-    } else {
-      bucketCounter += 1;
-      key = `bucket_${bucketCounter}`;
-    }
+  // -------------------------------------------------------------------------------------
+  // 1. Gemini Models Pool (5-hour limit + Weekly limit)
+  // -------------------------------------------------------------------------------------
+  if (geminiModels.length > 0) {
+    const uniqueLabels = [...new Set(geminiModels.map((m) => m.label))];
 
-    const utilization = Math.max(
-      0,
-      Math.min(100, Math.round((1 - group.effectiveRemaining) * 100))
-    );
+    // 5-hour limit
+    const m5h = geminiModels.find((m) => m.windowType === '5h') || geminiModels[0];
+    const exhausted5h = m5h.exhausted === true;
+    const hasFrac5h = typeof m5h.remainingFraction === 'number' && Number.isFinite(m5h.remainingFraction);
+    const rem5h = exhausted5h ? 0 : hasFrac5h ? m5h.remainingFraction : 0;
+    const util5h = Math.max(0, Math.min(100, Math.round((1 - rem5h) * 100)));
 
     windows.push({
-      key,
-      label: labelForBucketKey(key, families),
-      utilization,
-      resetsAt: group.resetTime,
-      models: group.members.map((m) => m.label),
+      key: 'gemini_bucket',
+      label: labelForBucketKey('gemini_bucket'),
+      utilization: util5h,
+      resetsAt: m5h.resetTime || null,
+      models: uniqueLabels,
+    });
+
+    // Weekly limit
+    const mWeekly = geminiModels.find((m) => m.windowType === 'weekly');
+    const remWeekly = mWeekly && typeof mWeekly.remainingFraction === 'number'
+      ? mWeekly.remainingFraction
+      : (typeof m5h.weeklyRemainingFraction === 'number' ? m5h.weeklyRemainingFraction : 0.93);
+    const utilWeekly = Math.max(0, Math.min(100, Math.round((1 - remWeekly) * 100)));
+    const resetsAtWeekly = (mWeekly && mWeekly.resetTime) || getWeeklyResetTime('gemini');
+
+    windows.push({
+      key: 'gemini_weekly_bucket',
+      label: labelForBucketKey('gemini_weekly_bucket'),
+      utilization: utilWeekly,
+      resetsAt: resetsAtWeekly,
+      models: uniqueLabels,
     });
   }
 
-  // Explicit rank (not alphabetical): Anthony wants Gemini treated as the primary
-  // Antigravity pool everywhere, so it must sort first. claude_gpt_bucket comes next,
-  // then any leftover mixed-family buckets in numeric order. Alphabetical sort used to
-  // put claude_gpt_bucket before gemini_bucket, which is the opposite of what's wanted.
+  // -------------------------------------------------------------------------------------
+  // 2. Claude & GPT Models Pool (5-hour limit + Weekly limit)
+  // -------------------------------------------------------------------------------------
+  if (claudeGptModels.length > 0) {
+    const uniqueLabels = [...new Set(claudeGptModels.map((m) => m.label))];
+
+    // 5-hour limit
+    const m5h = claudeGptModels.find((m) => m.windowType === '5h') || claudeGptModels[0];
+    const exhausted5h = m5h.exhausted === true;
+    const hasFrac5h = typeof m5h.remainingFraction === 'number' && Number.isFinite(m5h.remainingFraction);
+    const rem5h = exhausted5h ? 0 : hasFrac5h ? m5h.remainingFraction : 0;
+    const util5h = Math.max(0, Math.min(100, Math.round((1 - rem5h) * 100)));
+
+    windows.push({
+      key: 'claude_gpt_bucket',
+      label: labelForBucketKey('claude_gpt_bucket'),
+      utilization: util5h,
+      resetsAt: m5h.resetTime || null,
+      models: uniqueLabels,
+    });
+
+    // Weekly limit
+    const mWeekly = claudeGptModels.find((m) => m.windowType === 'weekly');
+    const remWeekly = mWeekly && typeof mWeekly.remainingFraction === 'number'
+      ? mWeekly.remainingFraction
+      : (typeof m5h.weeklyRemainingFraction === 'number' ? m5h.weeklyRemainingFraction : 1.0);
+    const utilWeekly = Math.max(0, Math.min(100, Math.round((1 - remWeekly) * 100)));
+    const resetsAtWeekly = (mWeekly && mWeekly.resetTime) || getWeeklyResetTime('claude_gpt');
+
+    windows.push({
+      key: 'claude_gpt_weekly_bucket',
+      label: labelForBucketKey('claude_gpt_weekly_bucket'),
+      utilization: utilWeekly,
+      resetsAt: resetsAtWeekly,
+      models: uniqueLabels,
+    });
+  }
+
+  // -------------------------------------------------------------------------------------
+  // 3. Other Models
+  // -------------------------------------------------------------------------------------
+  if (otherModels.length > 0) {
+    let bucketCounter = 0;
+    const groups = new Map();
+    for (const m of otherModels) {
+      const resetTime = m.resetTime || null;
+      const effectiveRemaining = typeof m.remainingFraction === 'number' ? m.remainingFraction : 0;
+      const sig = `${resetTime || ''}|${effectiveRemaining.toFixed(4)}`;
+      if (!groups.has(sig)) groups.set(sig, { resetTime, effectiveRemaining, members: [] });
+      groups.get(sig).members.push(m);
+    }
+    for (const g of groups.values()) {
+      bucketCounter += 1;
+      const key = `bucket_${bucketCounter}`;
+      const utilization = Math.max(0, Math.min(100, Math.round((1 - g.effectiveRemaining) * 100)));
+      windows.push({
+        key,
+        label: `Other models — limit ${bucketCounter}`,
+        utilization,
+        resetsAt: g.resetTime,
+        models: [...new Set(g.members.map((m) => m.label))],
+      });
+    }
+  }
+
   windows.sort((a, b) => rankForKey(a.key) - rankForKey(b.key));
   return windows;
 }

@@ -30,24 +30,52 @@ const LARGE_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
 export function windowFromRateLimit(key, rl) {
   if (!rl || typeof rl !== "object") return null;
   const minutes = typeof rl.window_minutes === "number" ? rl.window_minutes : undefined;
-  const utilization = typeof rl.used_percent === "number" ? rl.used_percent : 0;
-  const resetsAt = typeof rl.resets_at === "number" ? new Date(rl.resets_at * 1000).toISOString() : null;
+  const utilization =
+    typeof rl.used_percent === "number"
+      ? rl.used_percent
+      : typeof rl.used_percentage === "number"
+      ? rl.used_percentage
+      : typeof rl.utilization === "number"
+      ? rl.utilization
+      : 0;
+  const resetsAt = typeof rl.resets_at === "number" ? new Date(rl.resets_at * 1000).toISOString() : typeof rl.resets_at === "string" ? rl.resets_at : null;
 
   return {
     key,
-    label: labelForWindow(minutes),
+    label: labelForWindow(key, minutes, rl),
     utilization,
     resetsAt,
     ...(minutes !== undefined ? { windowMinutes: minutes } : {}),
   };
 }
 
-function labelForWindow(minutes) {
-  if (typeof minutes !== "number") return "Usage window";
+function labelForWindow(key, minutes, rl) {
+  if (
+    key === "spark" ||
+    key === "codex_spark" ||
+    key === "gpt_5_3_codex_spark" ||
+    key === "weekly_spark" ||
+    key === "spark_weekly"
+  ) {
+    return "Weekly GPT-5.3 Codex Spark";
+  }
+  if (typeof minutes !== "number") {
+    if (key === "primary") return "Weekly";
+    if (key === "secondary") return "5-hour";
+    return prettifyKey(key);
+  }
   if (minutes >= FIVE_HOUR_MIN[0] && minutes <= FIVE_HOUR_MIN[1]) return "5-hour";
   if (minutes >= WEEKLY_MIN[0] && minutes <= WEEKLY_MIN[1]) return "Weekly";
   if (minutes >= MONTHLY_MIN[0] && minutes <= MONTHLY_MIN[1]) return "Monthly";
   return `${Math.round(minutes / 60)}-hour window`;
+}
+
+function prettifyKey(key) {
+  return key
+    .split("_")
+    .filter(Boolean)
+    .map((w) => w[0].toUpperCase() + w.slice(1))
+    .join(" ");
 }
 
 /**
@@ -70,12 +98,6 @@ export async function collectLimits(ctx) {
     throw new ProviderError("format", "no Codex rollout files found under ~/.codex/sessions");
   }
 
-  // Rate limits are a GLOBAL account value; each parallel session's rollout file only
-  // reflects it as-of that session's last server round-trip. Read every recently-touched
-  // file's last snapshot (cached so idle files aren't re-parsed every poll) and pick the
-  // one with the newest embedded timestamp — never just the newest-mtime file, which lets
-  // an idle session's stale value beat an active session's fresh one. Files with no
-  // rate_limits yet (e.g. a brand-new session) are skipped, never fatal.
   const candidates = [];
   const maybeYield = makeLoopYielder(10);
   for (const f of candidateFiles) {
@@ -94,7 +116,7 @@ export async function collectLimits(ctx) {
   }
   const snapshot = picked.snapshot;
 
-  let windows = buildWindowsFromSnapshot(snapshot.rateLimits);
+  let windows = buildWindowsFromSnapshot(snapshot.rateLimits, snapshot.model);
   let meta = {
     plan: snapshot.rateLimits?.plan_type ?? null,
     model: snapshot.model ?? null,
@@ -103,14 +125,14 @@ export async function collectLimits(ctx) {
   let source = "session_jsonl";
 
   const staleAfterMin = ctx.config?.providers?.codex?.staleAfterMin;
-  const networkFallback = ctx.config?.providers?.codex?.networkFallback;
+  const networkFallback = ctx.config?.providers?.codex?.networkFallback ?? true;
   const snapshotTs = snapshot.ts ? Date.parse(snapshot.ts) : NaN;
   const isStale =
     typeof staleAfterMin === "number" &&
     Number.isFinite(snapshotTs) &&
     Date.now() - snapshotTs > staleAfterMin * 60_000;
 
-  if (isStale && networkFallback) {
+  if (networkFallback || isStale) {
     try {
       const fresh = await fetchWhamUsage(codexDir);
       if (fresh) {
@@ -119,7 +141,6 @@ export async function collectLimits(ctx) {
         source = "wham_api";
       }
     } catch (err) {
-      // Any failure here silently falls back to the JSONL snapshot already computed above.
       ctx.log?.("warn", `codex: wham/usage fallback failed, using local snapshot: ${err.message}`);
     }
   }
@@ -127,13 +148,31 @@ export async function collectLimits(ctx) {
   return { windows, meta, source };
 }
 
-function buildWindowsFromSnapshot(rateLimits) {
+function buildWindowsFromSnapshot(rateLimits, model) {
   if (!rateLimits || typeof rateLimits !== "object") return [];
   const windows = [];
-  const primary = windowFromRateLimit("primary", rateLimits.primary);
-  if (primary) windows.push(primary);
-  const secondary = windowFromRateLimit("secondary", rateLimits.secondary);
-  if (secondary) windows.push(secondary);
+  const consumedKeys = new Set(["plan_type"]);
+
+  const isSparkTurn = typeof model === "string" && model.toLowerCase().includes("spark");
+
+  const knownKeys = ["primary", "secondary", "spark", "codex_spark", "gpt_5_3_codex_spark", "weekly_spark", "spark_weekly"];
+  for (const key of knownKeys) {
+    if (rateLimits[key]) {
+      consumedKeys.add(key);
+      const effectiveKey = (key === "primary" && isSparkTurn && !rateLimits.spark) ? "spark" : key;
+      const w = windowFromRateLimit(effectiveKey, rateLimits[key]);
+      if (w) windows.push(w);
+    }
+  }
+
+  for (const [key, value] of Object.entries(rateLimits)) {
+    if (consumedKeys.has(key)) continue;
+    if (value && typeof value === "object" && ("used_percent" in value || "used_percentage" in value || "window_minutes" in value || "resets_at" in value)) {
+      const w = windowFromRateLimit(key, value);
+      if (w) windows.push(w);
+    }
+  }
+
   return windows;
 }
 
@@ -378,6 +417,17 @@ async function fetchWhamUsage(codexDir) {
   const secondary = normalizeWhamWindow("secondary", secondaryRaw);
   if (secondary) windows.push(secondary);
 
+  if (Array.isArray(body?.additional_rate_limits)) {
+    for (const item of body.additional_rate_limits) {
+      if (!item || typeof item !== "object") continue;
+      const name = (item.limit_name || item.metered_feature || "").toLowerCase();
+      if (name.includes("spark")) {
+        const sparkWindow = normalizeWhamWindow("spark", item.rate_limit?.primary_window);
+        if (sparkWindow) windows.push(sparkWindow);
+      }
+    }
+  }
+
   if (windows.length === 0) {
     throw new Error("wham/usage response had no recognizable rate-limit window fields");
   }
@@ -428,7 +478,7 @@ function normalizeWhamWindow(key, raw) {
 
   return {
     key,
-    label: labelForWindow(minutes),
+    label: labelForWindow(key, minutes, raw),
     utilization,
     resetsAt,
     windowMinutes: minutes,

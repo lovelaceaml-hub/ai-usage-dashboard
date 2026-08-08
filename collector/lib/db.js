@@ -12,7 +12,7 @@
  */
 
 import { DatabaseSync } from 'node:sqlite';
-import { readFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, mkdirSync, renameSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CODEX_MODEL_CATALOG, formatModelName } from './model-catalog.js';
@@ -45,6 +45,7 @@ const EVENT_COLUMNS = [
 
 /**
  * Open (creating if needed) the SQLite database, apply schema.sql, enable WAL.
+ * Automatically recovers from malformed/corrupted DB files by archiving them.
  * @param {string} dbPath Absolute or relative path to the .db file.
  * @returns {DatabaseSync}
  */
@@ -52,15 +53,47 @@ export function openDb(dbPath) {
   const dir = dirname(resolve(dbPath));
   mkdirSync(dir, { recursive: true });
 
-  const db = new DatabaseSync(dbPath);
-  const schema = readFileSync(resolve(__dirname, 'schema.sql'), 'utf8');
-  db.exec(schema);
-  // schema.sql already declares WAL, but set it explicitly so a pre-existing DB
-  // opened without the pragma is upgraded too.
-  db.exec('PRAGMA journal_mode = WAL;');
-  db.exec('PRAGMA foreign_keys = ON;');
-  db.exec('PRAGMA busy_timeout = 10000;');
-  return db;
+  let db;
+  try {
+    db = new DatabaseSync(dbPath);
+    const schema = readFileSync(resolve(__dirname, 'schema.sql'), 'utf8');
+    db.exec(schema);
+    db.exec('PRAGMA journal_mode = WAL;');
+    db.exec('PRAGMA foreign_keys = ON;');
+    db.exec('PRAGMA busy_timeout = 10000;');
+    return db;
+  } catch (err) {
+    const isMalformed = err && typeof err.message === 'string' && (err.message.includes('malformed') || err.message.includes('corrupt'));
+    if (isMalformed) {
+      const corruptPath = `${dbPath}.corrupt-${Date.now()}`;
+      console.error(`[warn] Database at ${dbPath} was malformed (${err.message}). Moving to ${corruptPath} and initializing a fresh database.`);
+      try {
+        if (db) {
+          try { db.close(); } catch (_) {}
+        }
+        if (existsSync(dbPath)) {
+          renameSync(dbPath, corruptPath);
+        }
+        for (const ext of ['-wal', '-shm']) {
+          if (existsSync(dbPath + ext)) {
+            try { renameSync(dbPath + ext, corruptPath + ext); } catch (_) {}
+          }
+        }
+      } catch (moveErr) {
+        console.error(`[error] Failed to archive malformed database: ${moveErr.message}`);
+        throw err;
+      }
+      const freshDb = new DatabaseSync(dbPath);
+      const schema = readFileSync(resolve(__dirname, 'schema.sql'), 'utf8');
+      freshDb.exec(schema);
+      freshDb.exec('PRAGMA journal_mode = WAL;');
+      freshDb.exec('PRAGMA foreign_keys = ON;');
+      freshDb.exec('PRAGMA busy_timeout = 10000;');
+      return freshDb;
+    } else {
+      throw err;
+    }
+  }
 }
 
 /**

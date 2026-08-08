@@ -35,7 +35,7 @@
   },
   "providers": {
     "claude": { "enabled": true, "staleAfterMin": 60, "frozenAfterHours": 6, "autoRefresh": { "enabled": true, "intervalHours": 4, "cooldownMin": 60 } },
-    "codex": { "enabled": true, "networkFallback": false, "staleAfterMin": 120, "scanHorizonHours": 48 },
+    "codex": { "enabled": true, "networkFallback": true, "staleAfterMin": 120, "scanHorizonHours": 48 },
     "gemini": { "enabled": false, "staleAfterMin": 120 },
     "antigravity": { "enabled": true, "staleAfterMin": 30 }
   },

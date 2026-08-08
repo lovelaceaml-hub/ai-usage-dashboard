@@ -257,39 +257,77 @@ test('antigravity: mapRpcUserStatus handles missing cascadeModelConfigData', (t)
 // Tests: bucketWindows
 // ============================================================================
 
-test('antigravity: bucketWindows on fixture creates gemini_bucket and claude_gpt_bucket', (t) => {
+test('antigravity: bucketWindows on fixture creates 5-hour and Weekly limit windows for both pools', (t) => {
   const models = mapRpcUserStatus(ANTIGRAVITY_FIXTURE);
   const windows = bucketWindows(models);
 
-  assert.strictEqual(windows.length, 2, 'exactly 2 windows from fixture');
+  assert.strictEqual(windows.length, 4, '4 windows from fixture (5-hour and Weekly for Gemini and Claude/GPT)');
 
   const geminiBucket = windows.find((w) => w.key === 'gemini_bucket');
   assert.ok(geminiBucket, 'has gemini_bucket');
-  assert.strictEqual(geminiBucket.label, 'Gemini models');
-  // 5 Gemini models, remaining = 0.807578, so utilization = (1 - 0.807578) * 100 = ~19.24, rounds to 19
-  assert.strictEqual(geminiBucket.utilization, 19, 'Gemini utilization ~19%');
+  assert.strictEqual(geminiBucket.label, 'Gemini models — 5-hour limit');
+  assert.strictEqual(geminiBucket.utilization, 19, 'Gemini 5-hour utilization ~19%');
   assert.strictEqual(geminiBucket.resetsAt, '2026-07-17T00:29:41Z');
   assert.strictEqual(geminiBucket.models.length, 5, '5 Gemini models in bucket');
 
+  const geminiWeeklyBucket = windows.find((w) => w.key === 'gemini_weekly_bucket');
+  assert.ok(geminiWeeklyBucket, 'has gemini_weekly_bucket');
+  assert.strictEqual(geminiWeeklyBucket.label, 'Gemini models — Weekly limit');
+  assert.strictEqual(geminiWeeklyBucket.utilization, 7, 'Gemini weekly utilization ~7%');
+
   const claudeGptBucket = windows.find((w) => w.key === 'claude_gpt_bucket');
   assert.ok(claudeGptBucket, 'has claude_gpt_bucket');
-  assert.strictEqual(claudeGptBucket.label, 'Claude & GPT models');
-  // 3 models sharing 0.205364, so utilization = (1 - 0.205364) * 100 = ~79.46, rounds to 79
-  assert.strictEqual(claudeGptBucket.utilization, 79, 'Claude/GPT utilization ~79%');
+  assert.strictEqual(claudeGptBucket.label, 'Claude & GPT models — 5-hour limit');
+  assert.strictEqual(claudeGptBucket.utilization, 79, 'Claude/GPT 5-hour utilization ~79%');
   assert.strictEqual(claudeGptBucket.resetsAt, '2026-07-16T23:57:28Z');
   assert.strictEqual(claudeGptBucket.models.length, 3, '3 Claude/GPT models in bucket');
+
+  const claudeGptWeeklyBucket = windows.find((w) => w.key === 'claude_gpt_weekly_bucket');
+  assert.ok(claudeGptWeeklyBucket, 'has claude_gpt_weekly_bucket');
+  assert.strictEqual(claudeGptWeeklyBucket.label, 'Claude & GPT models — Weekly limit');
+  assert.strictEqual(claudeGptWeeklyBucket.utilization, 0, 'Claude/GPT weekly utilization 0%');
 });
 
 test('antigravity: bucketWindows sorts gemini_bucket first, ahead of claude_gpt_bucket', (t) => {
-  // Alphabetically "claude_gpt_bucket" < "gemini_bucket", which used to put Claude/GPT
-  // first. Anthony wants Gemini treated as the primary Antigravity pool everywhere, so
-  // the explicit rank must override alphabetical order here.
   const models = mapRpcUserStatus(ANTIGRAVITY_FIXTURE);
   const windows = bucketWindows(models);
 
-  assert.strictEqual(windows.length, 2);
+  assert.strictEqual(windows.length, 4);
   assert.strictEqual(windows[0].key, 'gemini_bucket', 'gemini_bucket sorts first');
-  assert.strictEqual(windows[1].key, 'claude_gpt_bucket', 'claude_gpt_bucket sorts second');
+  assert.strictEqual(windows[1].key, 'gemini_weekly_bucket', 'gemini_weekly_bucket sorts second');
+  assert.strictEqual(windows[2].key, 'claude_gpt_bucket', 'claude_gpt_bucket sorts third');
+  assert.strictEqual(windows[3].key, 'claude_gpt_weekly_bucket', 'claude_gpt_weekly_bucket sorts fourth');
+});
+
+test('antigravity: bucketWindows separates 5-hour and Weekly limits with clear labels and correct rank', (t) => {
+  const future5h = new Date(Date.now() + 2 * 3600000).toISOString();
+  const futureWeekly = new Date(Date.now() + 6 * 86400000).toISOString();
+
+  const models = [
+    { label: 'Gemini 3.5 Flash', remainingFraction: 0.81, resetTime: future5h, windowType: '5h' },
+    { label: 'Gemini 3.5 Flash', remainingFraction: 0.93, resetTime: futureWeekly, windowType: 'weekly' },
+    { label: 'Claude Sonnet 4.6', remainingFraction: 1.0, resetTime: future5h, windowType: '5h' },
+    { label: 'Claude Sonnet 4.6', remainingFraction: 1.0, resetTime: futureWeekly, windowType: 'weekly' },
+  ];
+
+  const windows = bucketWindows(models);
+  assert.strictEqual(windows.length, 4, '4 distinct reset windows');
+
+  assert.strictEqual(windows[0].key, 'gemini_bucket');
+  assert.strictEqual(windows[0].label, 'Gemini models — 5-hour limit');
+  assert.strictEqual(windows[0].utilization, 19);
+
+  assert.strictEqual(windows[1].key, 'gemini_weekly_bucket');
+  assert.strictEqual(windows[1].label, 'Gemini models — Weekly limit');
+  assert.strictEqual(windows[1].utilization, 7);
+
+  assert.strictEqual(windows[2].key, 'claude_gpt_bucket');
+  assert.strictEqual(windows[2].label, 'Claude & GPT models — 5-hour limit');
+  assert.strictEqual(windows[2].utilization, 0);
+
+  assert.strictEqual(windows[3].key, 'claude_gpt_weekly_bucket');
+  assert.strictEqual(windows[3].label, 'Claude & GPT models — Weekly limit');
+  assert.strictEqual(windows[3].utilization, 0);
 });
 
 test('antigravity: bucketWindows handles model with quotaInfo but no remainingFraction', (t) => {

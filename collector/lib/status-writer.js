@@ -288,6 +288,18 @@ function maxUtilizationWindow(windows) {
 }
 
 /**
+ * Returns true for any window that belongs to Codex Spark usage tracking.
+ * @param {LimitWindow} w
+ * @returns {boolean}
+ */
+function isSparkWindow(w) {
+  if (!w) return false;
+  const key = (w.key || '').toLowerCase();
+  const label = (w.label || '').toLowerCase();
+  return key.includes('spark') || label.includes('spark');
+}
+
+/**
  * Builds the { text, tooltip, attention } menubar summary.
  * @param {object} config
  * @param {Record<string, ProviderState>} providerStates
@@ -322,15 +334,14 @@ function buildMenubar(config, providerStates, generatedAt, suspectSets = {}) {
     );
     const maxWindow = maxUtilizationWindow(liveWindows);
 
-    // Antigravity only: Anthony wants Gemini treated as the primary Antigravity number
-    // everywhere, including the menubar "A %" figure. When a live (non-expired,
-    // non-suspect) gemini_bucket window exists, show it instead of whichever window has
-    // the highest utilization. The attention flag below still keys off maxWindow (the
-    // real max across ALL live windows), so an exhausted Claude/GPT pool still raises
-    // the alarm in the tooltip even while the bar shows Gemini's number.
+    // Antigravity prefers its gemini_bucket window; Codex prefers non-Spark windows
+    // so Spark usage stays separate from the primary menu-bar indicator.
+    const nonSparkWindows = liveWindows.filter((w) => !isSparkWindow(w));
     const displayWindow =
       name === 'antigravity'
         ? liveWindows.find((w) => w.key === 'gemini_bucket') || maxWindow
+        : name === 'codex'
+        ? maxUtilizationWindow(nonSparkWindows) || maxWindow
         : maxWindow;
 
     if (maxWindow && maxWindow.utilization >= attentionThreshold) attention = true;

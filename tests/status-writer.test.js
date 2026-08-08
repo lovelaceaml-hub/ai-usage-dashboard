@@ -1116,3 +1116,59 @@ test('status-writer.buildStatus menubar title segment omits countdown for suspec
     rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+// --- Codex Primary vs Spark Menubar Indicator tests -------------------------
+
+test('status-writer.buildStatus: codex primary indicator uses main Codex quota and ignores Spark window', () => {
+  // Case 1: Main Codex = 0% available (100% utilization), Spark = 100% available (0% utilization)
+  const case1States = {
+    codex: {
+      ok: true,
+      stale: false,
+      lastSuccessAt: '2026-08-07T12:00:00Z',
+      windows: [
+        { key: 'primary', label: 'Weekly', utilization: 100, resetsAt: FUTURE_RESET },
+        { key: 'spark', label: 'Weekly GPT-5.3 Codex Spark', utilization: 0, resetsAt: FUTURE_RESET }
+      ]
+    }
+  };
+  const config = {
+    ...testConfig,
+    providers: { codex: { enabled: true } },
+    menubar: { providerLabels: { codex: 'X' } }
+  };
+  const status1 = buildStatus({ config, providerStates: case1States });
+  assert.ok(status1.menubar.text.includes('X 100%'), `main 100% utilization (0% available) shown: got "${status1.menubar.text}"`);
+  assert.strictEqual(status1.providers.codex.windows.length, 2, 'both main and spark windows remain tracked in status.json');
+
+  // Case 2: Main Codex = 60% available (40% utilization), Spark = 100% available (0% utilization)
+  const case2States = {
+    codex: {
+      ok: true,
+      stale: false,
+      lastSuccessAt: '2026-08-07T12:00:00Z',
+      windows: [
+        { key: 'primary', label: 'Weekly', utilization: 40, resetsAt: FUTURE_RESET },
+        { key: 'spark', label: 'Weekly GPT-5.3 Codex Spark', utilization: 0, resetsAt: FUTURE_RESET }
+      ]
+    }
+  };
+  const status2 = buildStatus({ config, providerStates: case2States });
+  assert.ok(status2.menubar.text.includes('X 40%'), `main 40% utilization (60% available) shown: got "${status2.menubar.text}"`);
+
+  // Case 3: Main Codex = 100% available (0% utilization), Spark = 20% available (80% utilization)
+  const case3States = {
+    codex: {
+      ok: true,
+      stale: false,
+      lastSuccessAt: '2026-08-07T12:00:00Z',
+      windows: [
+        { key: 'primary', label: 'Weekly', utilization: 0, resetsAt: FUTURE_RESET },
+        { key: 'spark', label: 'Weekly GPT-5.3 Codex Spark', utilization: 80, resetsAt: FUTURE_RESET }
+      ]
+    }
+  };
+  const status3 = buildStatus({ config, providerStates: case3States });
+  assert.ok(status3.menubar.text.includes('X 0%'), `main 0% utilization (100% available) shown even when Spark is 80% used: got "${status3.menubar.text}"`);
+});
+
