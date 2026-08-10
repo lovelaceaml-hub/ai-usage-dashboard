@@ -4,10 +4,12 @@
 > usage endpoint reports an unused GPT-5.3 Codex Spark allowance as a rolling “resets in
 > one week” estimate. The old every-rollover detector mistook each poll-driven movement
 > for a reset and queued 49 dialogs. `checkEveryWindowResets()` now requires a substantial
-> advance when a provider gives the actual window length, re-bases a rolling estimate, and
-> keeps the normal Claude/Codex reset pings intact. The 49 false pending dialogs and 16
-> duplicate dashboard-queue entries were cleared; the current readings are Claude OAuth,
-> Codex/ChatGPT WHAM, and Antigravity’s local IDE cache. **266 tests pass.**
+> advance when a provider gives the actual window length and re-bases a rolling estimate.
+> The 49 false pending dialogs and 16 duplicate dashboard-queue entries were cleared; the
+> current readings are Claude OAuth, Codex/ChatGPT WHAM, and Antigravity’s local IDE
+> cache. **266 tests pass.**
+> Reset pings were then disabled entirely at Anthony's request after the already-loaded
+> Heads Up app continued presenting old dialogs; usage collection is unaffected.
 
 > **Newest first (2026-08-07, eighteenth session): the OAuth path was never gone — a
 > duplicate Keychain item was hiding the login, and Claude is live again.**

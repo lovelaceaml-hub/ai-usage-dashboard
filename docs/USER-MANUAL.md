@@ -46,11 +46,10 @@ Weekly limit is the one that's used up, it shows the weekly reset even though th
 window resets sooner and wouldn't actually free you up; if only the 5-hour window is
 maxed (Weekly still has room), it shows the 5-hour reset instead.
 
-**A pop-up when a tracked limit genuinely resets.** The dashboard can let you know when
-Claude's 5-hour or weekly limit, or Codex's normal weekly limit, begins a new period.
-It only fires once for a real rollover — not for an unused model allowance whose provider
-reports a moving "resets in N days" estimate. This is separate from the 80%/95% warning
-notifications described below, so it can be turned off on its own without affecting them.
+**Reset pop-ups are currently off.** Your Claude, Codex, and Antigravity figures continue
+to update normally; the dashboard simply will not interrupt you with a "limit has reset"
+dialog. The safeguard remains in place so a future re-enable still ignores an unused
+model allowance whose provider reports a moving "resets in N days" estimate.
 
 **Left-click a provider's name to jump straight to its app:**
 

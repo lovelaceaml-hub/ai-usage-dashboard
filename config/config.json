@@ -10,10 +10,10 @@
   },
   "alertThresholds": [80, 95],
   "notifications": {
-    "comment": "Anthony wants ONLY 'limit has reset' pings, on every rollover of Claude's 5-hour and weekly windows and Codex's weekly window. enabled=false silences everything; notifyOnThreshold controls the 80%/95% warnings; resetPingMode 'every' pings on every rollover, 'maxed' only after a limit actually hit 100%.",
+    "comment": "Reset pings are disabled at Anthony's request (2026-08-10) because queued dialogs were interrupting work. Usage collection remains fully active. enabled=false silences everything; notifyOnThreshold controls the 80%/95% warnings; resetPingMode 'every' is retained for a future deliberate re-enable.",
     "enabled": true,
     "notifyOnThreshold": false,
-    "notifyOnReset": true,
+    "notifyOnReset": false,
     "authFailureComment": "Fires when a provider's sign-in dies (today only Claude can report this). Without it the only symptom is the numbers going blank, which is how the 2026-08-04 outage sat unnoticed for 20 hours. Repeats every authAlertCooldownHours until the sign-in is fixed.",
     "notifyOnAuthFailure": true,
     "authAlertCooldownHours": 6,
