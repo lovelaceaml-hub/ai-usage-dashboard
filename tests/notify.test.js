@@ -268,6 +268,36 @@ test('every-mode: sub-second jitter in resets_at is not a rollover', () => {
   });
 });
 
+test('every-mode: a rolling unused Codex window is not a reset', () => {
+  withDb((db) => {
+    const { calls, fire } = fireCollector();
+    const state = (resetsAt) => ({
+      codex: {
+        windows: [{
+          key: 'spark',
+          label: 'Weekly GPT-5.3 Codex Spark',
+          utilization: 0,
+          resetsAt,
+          windowMinutes: 10080,
+        }],
+      },
+    });
+
+    // The WHAM endpoint can describe an unused allowance as "resets in seven
+    // days". Each poll therefore advances the reported timestamp by its poll
+    // interval even though the quota did not roll over.
+    checkResetNotifications(db, state('2026-08-17T16:00:00Z'), EVERY_CONFIG, () => {}, { fire });
+    checkResetNotifications(db, state('2026-08-17T16:15:00Z'), EVERY_CONFIG, () => {}, { fire });
+    checkResetNotifications(db, state('2026-08-17T16:30:00Z'), EVERY_CONFIG, () => {}, { fire });
+
+    assert.deepEqual(calls, []);
+    const armed = db.prepare(
+      'SELECT armed_resets_at FROM reset_arm_window WHERE provider = ? AND window_key = ?'
+    ).get('codex', 'spark');
+    assert.equal(armed.armed_resets_at, '2026-08-17T16:30:00Z', 'moving timestamp is re-based');
+  });
+});
+
 test('every-mode: 5-hour and weekly are tracked independently and both can fire', () => {
   withDb((db) => {
     const { calls, fire } = fireCollector();

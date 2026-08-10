@@ -163,6 +163,26 @@ const DEFAULT_RESET_PING_PROVIDERS = ['claude', 'codex'];
 const RESET_ADVANCE_TOLERANCE_MS = 5 * 60 * 1000;
 
 /**
+ * A provider may report an unused quota as "resets in one week" instead of
+ * giving the fixed end of a real period. That makes the reported timestamp
+ * move forward by the poll interval on every read. It is not a reset.
+ *
+ * When a provider supplies the actual window length, require a substantial
+ * fraction of that length before calling a forward timestamp change a
+ * rollover. Keep the existing jitter-only rule for providers that do not
+ * expose a window length (Claude's OAuth payload is one of those).
+ *
+ * @param {{windowMinutes?: number}} window
+ * @param {number} advanceMs
+ * @returns {boolean}
+ */
+function isPlausibleRolloverAdvance(window, advanceMs) {
+  const minutes = Number(window?.windowMinutes);
+  if (!Number.isFinite(minutes) || minutes <= 0) return true;
+  return advanceMs >= minutes * 60 * 1000 * 0.5;
+}
+
+/**
  * Ping once for EVERY window rollover on the tracked providers, whatever the
  * utilization was. A rollover is detected by the window's reset boundary
  * advancing past the one we last recorded for that same window.
@@ -211,8 +231,17 @@ function checkEveryWindowResets(db, providerStates, config, log, opts) {
           continue;
         }
 
+        const advanceMs = currentMs - armedMs;
         // Only a forward jump beyond the jitter tolerance counts as a rollover.
-        if (currentMs - armedMs <= RESET_ADVANCE_TOLERANCE_MS) continue;
+        if (advanceMs <= RESET_ADVANCE_TOLERANCE_MS) continue;
+
+        // An unused Codex quota can report a rolling "reset in N days" value
+        // rather than a fixed reset boundary. Re-base that moving value so its
+        // small increments cannot accumulate into a false reset notification.
+        if (!isPlausibleRolloverAdvance(window, advanceMs)) {
+          setArm.run(provider, window.key, window.resetsAt);
+          continue;
+        }
 
         const providerName = PROVIDER_NAMES[provider] || provider;
         const windowLabel = window.label || friendlyLabel(window.key);

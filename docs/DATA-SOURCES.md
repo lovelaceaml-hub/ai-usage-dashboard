@@ -320,6 +320,10 @@ usable again.
   `true`). Set to `false` to disable this notification entirely without touching code;
   the 80%/95% threshold alerts are unaffected either way, since they're a separate code
   path.
+- **Rolling estimates are not resets.** An unused Codex model allowance can be returned
+  as a fresh "resets in one week" estimate on every poll. The detector re-bases that
+  moving timestamp and requires a substantial advance for a provider that supplies its
+  window length, so an estimate never becomes a repeated reset pop-up.
 - Covered by `tests/notify.test.js` (arm-on-maxed, clear-and-fire-on-reset,
   binding-window selection, kill-switch behavior).
 

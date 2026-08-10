@@ -46,14 +46,11 @@ Weekly limit is the one that's used up, it shows the weekly reset even though th
 window resets sooner and wouldn't actually free you up; if only the 5-hour window is
 maxed (Weekly still has room), it shows the 5-hour reset instead.
 
-**New: a pop-up when a maxed-out limit frees up.** When a limit that was maxed out
-resets and you can use that service again, you'll get a normal Mac notification like
-"Claude's Weekly limit has reset — you're good to go." It only fires once per reset (not
-repeatedly), and it's tied to the same "binding" reset described above — for example, if
-Claude's 5-hour window resets but the Weekly limit is still maxed out, you won't get a
-pop-up yet, since you're still not able to use Claude. This is separate from, and in
-addition to, the existing 80%/95% warning notifications described below — you can turn
-it off on its own (see Notifications below) without affecting those.
+**A pop-up when a tracked limit genuinely resets.** The dashboard can let you know when
+Claude's 5-hour or weekly limit, or Codex's normal weekly limit, begins a new period.
+It only fires once for a real rollover — not for an unused model allowance whose provider
+reports a moving "resets in N days" estimate. This is separate from the 80%/95% warning
+notifications described below, so it can be turned off on its own without affecting them.
 
 **Left-click a provider's name to jump straight to its app:**
 

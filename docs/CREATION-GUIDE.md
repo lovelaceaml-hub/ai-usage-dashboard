@@ -227,7 +227,9 @@ left,' not 'how much have I burned'":
   weekly and Codex's weekly, not only maxed ones. That path is `checkEveryWindowResets`
   with the per-window `reset_arm_window` table, selected by
   `notifications.resetPingMode: "every"`. The maxed-only behaviour described here is
-  still available as `"maxed"`.)* Keying off the *binding* window (not just any window resetting) means a
+  still available as `"maxed"`.)* A provider that supplies a window length must advance by
+  a substantial fraction of that window before this path accepts a new reset boundary;
+  this rejects an unused quota's rolling “resets in N days” estimate. Keying off the *binding* window (not just any window resetting) means a
   5-hour reset while the Weekly limit is still maxed correctly does NOT fire a pop-up,
   since the provider still isn't usable. The whole feature is gated by a new config key,
   `notifications.notifyOnReset` (`config/config.json`) — set to `false` to disable without
