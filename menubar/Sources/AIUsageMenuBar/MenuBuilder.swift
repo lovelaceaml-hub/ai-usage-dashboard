@@ -146,21 +146,25 @@ final class MenuController: NSObject, NSMenuDelegate {
     }
 
     /// The window whose percentage represents the provider's ring:
-    ///   - Claude prefers its 5-hour window (key "five_hour", falling back to
-    ///     label "5-hour", then the busiest live window) so the ring reflects
-    ///     the fast-moving short window even while a longer window is maxed.
+    ///   - Claude shows its weekly window once it reaches 90% utilization;
+    ///     otherwise it shows its 5-hour window (key "five_hour").
     ///   - Antigravity always prefers its Gemini pool.
     ///   - Codex prefers a non-Spark window so Spark usage stays separate.
     private func primaryWindow(name: String, provider p: Provider?) -> Window? {
         let live = (p?.windows ?? []).filter { $0.expired != true && $0.suspect != true && $0.utilization != nil }
         if name == "claude" {
+            let weekly = live.first(where: { $0.key == "seven_day" })
+                ?? live.first(where: { $0.label?.lowercased().contains("week") ?? false })
+            if let weekly = weekly, let u = weekly.utilization, u >= 90.0 {
+                return weekly
+            }
             if let fiveHour = live.first(where: { $0.key == "five_hour" }) {
                 return fiveHour
             }
             if let fiveHour = live.first(where: { $0.label == "5-hour" }) {
                 return fiveHour
             }
-            return live.max { ($0.utilization ?? 0) < ($1.utilization ?? 0) }
+            return weekly ?? live.max { ($0.utilization ?? 0) < ($1.utilization ?? 0) }
         }
         if name == "antigravity", let gem = live.first(where: { $0.key == "gemini_bucket" }) {
             return gem

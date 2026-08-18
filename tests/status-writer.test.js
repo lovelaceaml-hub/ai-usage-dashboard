@@ -1172,3 +1172,73 @@ test('status-writer.buildStatus: codex primary indicator uses main Codex quota a
   assert.ok(status3.menubar.text.includes('X 0%'), `main 0% utilization (100% available) shown even when Spark is 80% used: got "${status3.menubar.text}"`);
 });
 
+// --- Claude Weekly >= 90% vs 5-Hour Indicator tests -------------------------
+
+test('status-writer.buildStatus: claude shows weekly window once it reaches 90%, otherwise 5-hour', () => {
+  const config = {
+    ...testConfig,
+    providers: { claude: { enabled: true } },
+    menubar: { providerLabels: { claude: 'C' } }
+  };
+
+  // Case 1: Weekly is 98%, 5-hour is 2% -> shows Weekly (98%)
+  const case1 = {
+    claude: {
+      ok: true,
+      stale: false,
+      lastSuccessAt: '2026-08-18T12:00:00Z',
+      windows: [
+        { key: 'five_hour', label: '5-hour', utilization: 2, resetsAt: FUTURE_RESET },
+        { key: 'seven_day', label: 'Weekly', utilization: 98, resetsAt: FUTURE_RESET }
+      ]
+    }
+  };
+  const status1 = buildStatus({ config, providerStates: case1 });
+  assert.ok(status1.menubar.text.includes('C 98%'), `shows weekly 98% when weekly >= 90%: got "${status1.menubar.text}"`);
+
+  // Case 2: Weekly is 85%, 5-hour is 2% -> shows 5-hour (2%)
+  const case2 = {
+    claude: {
+      ok: true,
+      stale: false,
+      lastSuccessAt: '2026-08-18T12:00:00Z',
+      windows: [
+        { key: 'five_hour', label: '5-hour', utilization: 2, resetsAt: FUTURE_RESET },
+        { key: 'seven_day', label: 'Weekly', utilization: 85, resetsAt: FUTURE_RESET }
+      ]
+    }
+  };
+  const status2 = buildStatus({ config, providerStates: case2 });
+  assert.ok(status2.menubar.text.includes('C 2%'), `shows 5-hour 2% when weekly < 90%: got "${status2.menubar.text}"`);
+
+  // Case 3: Weekly is 85%, 5-hour is 60% -> shows 5-hour (60%)
+  const case3 = {
+    claude: {
+      ok: true,
+      stale: false,
+      lastSuccessAt: '2026-08-18T12:00:00Z',
+      windows: [
+        { key: 'five_hour', label: '5-hour', utilization: 60, resetsAt: FUTURE_RESET },
+        { key: 'seven_day', label: 'Weekly', utilization: 85, resetsAt: FUTURE_RESET }
+      ]
+    }
+  };
+  const status3 = buildStatus({ config, providerStates: case3 });
+  assert.ok(status3.menubar.text.includes('C 60%'), `shows 5-hour 60% when weekly < 90%: got "${status3.menubar.text}"`);
+
+  // Case 4: Weekly is exactly 90%, 5-hour is 10% -> shows Weekly (90%)
+  const case4 = {
+    claude: {
+      ok: true,
+      stale: false,
+      lastSuccessAt: '2026-08-18T12:00:00Z',
+      windows: [
+        { key: 'five_hour', label: '5-hour', utilization: 10, resetsAt: FUTURE_RESET },
+        { key: 'seven_day', label: 'Weekly', utilization: 90, resetsAt: FUTURE_RESET }
+      ]
+    }
+  };
+  const status4 = buildStatus({ config, providerStates: case4 });
+  assert.ok(status4.menubar.text.includes('C 90%'), `shows weekly 90% at exact threshold: got "${status4.menubar.text}"`);
+});
+

@@ -300,6 +300,28 @@ function isSparkWindow(w) {
 }
 
 /**
+ * Picks the primary display window for Claude:
+ * If weekly usage (seven_day) is >= 90%, returns the weekly window.
+ * Otherwise, returns the 5-hour window (five_hour) if available, falling back to weekly/maxWindow.
+ * @param {LimitWindow[]} liveWindows
+ * @param {LimitWindow|null} maxWindow
+ * @returns {LimitWindow|null}
+ */
+function getClaudeDisplayWindow(liveWindows, maxWindow) {
+  const weekly =
+    liveWindows.find((w) => w.key === 'seven_day') ||
+    liveWindows.find((w) => (w.label || '').toLowerCase().includes('week'));
+  if (weekly && typeof weekly.utilization === 'number' && weekly.utilization >= 90) {
+    return weekly;
+  }
+  const fiveHour =
+    liveWindows.find((w) => w.key === 'five_hour') ||
+    liveWindows.find((w) => (w.label || '').toLowerCase().includes('5-hour'));
+  if (fiveHour) return fiveHour;
+  return weekly || maxWindow;
+}
+
+/**
  * Builds the { text, tooltip, attention } menubar summary.
  * @param {object} config
  * @param {Record<string, ProviderState>} providerStates
@@ -334,14 +356,16 @@ function buildMenubar(config, providerStates, generatedAt, suspectSets = {}) {
     );
     const maxWindow = maxUtilizationWindow(liveWindows);
 
-    // Antigravity prefers its gemini_bucket window; Codex prefers non-Spark windows
-    // so Spark usage stays separate from the primary menu-bar indicator.
+    // Antigravity prefers its gemini_bucket window; Codex prefers non-Spark windows;
+    // Claude shows weekly at >= 90%, otherwise 5-hour.
     const nonSparkWindows = liveWindows.filter((w) => !isSparkWindow(w));
     const displayWindow =
       name === 'antigravity'
         ? liveWindows.find((w) => w.key === 'gemini_bucket') || maxWindow
         : name === 'codex'
         ? maxUtilizationWindow(nonSparkWindows) || maxWindow
+        : name === 'claude'
+        ? getClaudeDisplayWindow(liveWindows, maxWindow)
         : maxWindow;
 
     if (maxWindow && maxWindow.utilization >= attentionThreshold) attention = true;
