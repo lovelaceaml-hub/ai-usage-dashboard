@@ -214,6 +214,7 @@ test('antigravity: parseLsofOutput handles empty input', (t) => {
 test('antigravity: mapRpcUserStatus on real fixture returns 8 models', (t) => {
   const models = mapRpcUserStatus(ANTIGRAVITY_FIXTURE);
   assert.strictEqual(models.length, 8, '8 models from fixture');
+  assert.ok(models.every((m) => !('windowType' in m)), 'mapped payload contains only source quota rows');
 
   // Check one of each type
   const gemini = models.find((m) => m.label.includes('Gemini 3.5 Flash (High)'));
@@ -253,15 +254,47 @@ test('antigravity: mapRpcUserStatus handles missing cascadeModelConfigData', (t)
   assert.deepStrictEqual(models, []);
 });
 
+test('antigravity: mapRpcUserStatus ignores unsupported weekly-looking fields', (t) => {
+  const json = {
+    userStatus: {
+      cascadeModelConfigData: {
+        clientModelConfigs: [
+          {
+            label: 'Gemini 3.5 Flash',
+            quotaInfo: { remainingFraction: 0.81, resetTime: '2026-07-17T00:00:00Z' },
+            weeklyQuotaInfo: { remainingFraction: 0.93, resetTime: '2026-07-24T00:00:00Z' },
+            weeklyQuota: { remainingFraction: 0.92, resetTime: '2026-07-25T00:00:00Z' },
+            groupQuotaInfo: { remainingFraction: 0.91, resetTime: '2026-07-26T00:00:00Z' },
+          },
+        ],
+      },
+    },
+  };
+
+  const models = mapRpcUserStatus(json);
+  assert.strictEqual(models.length, 1, 'only the actual quotaInfo row is mapped');
+  assert.deepStrictEqual(models[0], {
+    label: 'Gemini 3.5 Flash',
+    remainingFraction: 0.81,
+    resetTime: '2026-07-17T00:00:00Z',
+    exhausted: false,
+  });
+});
+
 // ============================================================================
 // Tests: bucketWindows
 // ============================================================================
 
-test('antigravity: bucketWindows on fixture creates 5-hour and Weekly limit windows for both pools', (t) => {
+test('antigravity: bucketWindows on fixture creates only the two source-backed 5-hour pools', (t) => {
   const models = mapRpcUserStatus(ANTIGRAVITY_FIXTURE);
   const windows = bucketWindows(models);
 
-  assert.strictEqual(windows.length, 4, '4 windows from fixture (5-hour and Weekly for Gemini and Claude/GPT)');
+  assert.strictEqual(windows.length, 2, '2 windows from fixture (one 5-hour pool per family)');
+  assert.deepStrictEqual(
+    windows.map((w) => w.key),
+    ['gemini_bucket', 'claude_gpt_bucket'],
+    'no weekly windows are synthesized'
+  );
 
   const geminiBucket = windows.find((w) => w.key === 'gemini_bucket');
   assert.ok(geminiBucket, 'has gemini_bucket');
@@ -270,64 +303,101 @@ test('antigravity: bucketWindows on fixture creates 5-hour and Weekly limit wind
   assert.strictEqual(geminiBucket.resetsAt, '2026-07-17T00:29:41Z');
   assert.strictEqual(geminiBucket.models.length, 5, '5 Gemini models in bucket');
 
-  const geminiWeeklyBucket = windows.find((w) => w.key === 'gemini_weekly_bucket');
-  assert.ok(geminiWeeklyBucket, 'has gemini_weekly_bucket');
-  assert.strictEqual(geminiWeeklyBucket.label, 'Gemini models — Weekly limit');
-  assert.strictEqual(geminiWeeklyBucket.utilization, 7, 'Gemini weekly utilization ~7%');
-
   const claudeGptBucket = windows.find((w) => w.key === 'claude_gpt_bucket');
   assert.ok(claudeGptBucket, 'has claude_gpt_bucket');
   assert.strictEqual(claudeGptBucket.label, 'Claude & GPT models — 5-hour limit');
   assert.strictEqual(claudeGptBucket.utilization, 79, 'Claude/GPT 5-hour utilization ~79%');
   assert.strictEqual(claudeGptBucket.resetsAt, '2026-07-16T23:57:28Z');
   assert.strictEqual(claudeGptBucket.models.length, 3, '3 Claude/GPT models in bucket');
-
-  const claudeGptWeeklyBucket = windows.find((w) => w.key === 'claude_gpt_weekly_bucket');
-  assert.ok(claudeGptWeeklyBucket, 'has claude_gpt_weekly_bucket');
-  assert.strictEqual(claudeGptWeeklyBucket.label, 'Claude & GPT models — Weekly limit');
-  assert.strictEqual(claudeGptWeeklyBucket.utilization, 0, 'Claude/GPT weekly utilization 0%');
 });
 
 test('antigravity: bucketWindows sorts gemini_bucket first, ahead of claude_gpt_bucket', (t) => {
   const models = mapRpcUserStatus(ANTIGRAVITY_FIXTURE);
   const windows = bucketWindows(models);
 
-  assert.strictEqual(windows.length, 4);
+  assert.strictEqual(windows.length, 2);
   assert.strictEqual(windows[0].key, 'gemini_bucket', 'gemini_bucket sorts first');
-  assert.strictEqual(windows[1].key, 'gemini_weekly_bucket', 'gemini_weekly_bucket sorts second');
-  assert.strictEqual(windows[2].key, 'claude_gpt_bucket', 'claude_gpt_bucket sorts third');
-  assert.strictEqual(windows[3].key, 'claude_gpt_weekly_bucket', 'claude_gpt_weekly_bucket sorts fourth');
+  assert.strictEqual(windows[1].key, 'claude_gpt_bucket', 'claude_gpt_bucket sorts second');
 });
 
-test('antigravity: bucketWindows separates 5-hour and Weekly limits with clear labels and correct rank', (t) => {
-  const future5h = new Date(Date.now() + 2 * 3600000).toISOString();
-  const futureWeekly = new Date(Date.now() + 6 * 86400000).toISOString();
-
+test('antigravity: bucketWindows does not synthesize weekly windows from 5-hour rows', (t) => {
+  const reset5h = '2026-07-17T00:00:00Z';
   const models = [
-    { label: 'Gemini 3.5 Flash', remainingFraction: 0.81, resetTime: future5h, windowType: '5h' },
-    { label: 'Gemini 3.5 Flash', remainingFraction: 0.93, resetTime: futureWeekly, windowType: 'weekly' },
-    { label: 'Claude Sonnet 4.6', remainingFraction: 1.0, resetTime: future5h, windowType: '5h' },
-    { label: 'Claude Sonnet 4.6', remainingFraction: 1.0, resetTime: futureWeekly, windowType: 'weekly' },
+    {
+      label: 'Gemini 3.5 Flash',
+      remainingFraction: 0.81,
+      resetTime: reset5h,
+      weeklyRemainingFraction: 0.93,
+    },
+    {
+      label: 'Claude Sonnet 4.6',
+      remainingFraction: 1.0,
+      resetTime: reset5h,
+      weeklyRemainingFraction: 1.0,
+    },
   ];
 
   const windows = bucketWindows(models);
-  assert.strictEqual(windows.length, 4, '4 distinct reset windows');
+  assert.strictEqual(windows.length, 2, 'only rows with real quota signatures become windows');
+  assert.deepStrictEqual(windows.map((w) => w.key), ['gemini_bucket', 'claude_gpt_bucket']);
+  assert.ok(windows.every((w) => !w.key.includes('weekly')), 'no weekly key is emitted');
 
   assert.strictEqual(windows[0].key, 'gemini_bucket');
   assert.strictEqual(windows[0].label, 'Gemini models — 5-hour limit');
   assert.strictEqual(windows[0].utilization, 19);
+  assert.strictEqual(windows[0].resetsAt, reset5h, 'reset is copied from source row');
+  assert.strictEqual(windows[1].key, 'claude_gpt_bucket');
+  assert.strictEqual(windows[1].utilization, 0);
+  assert.strictEqual(windows[1].resetsAt, reset5h, 'reset is copied from source row');
+});
 
-  assert.strictEqual(windows[1].key, 'gemini_weekly_bucket');
-  assert.strictEqual(windows[1].label, 'Gemini models — Weekly limit');
-  assert.strictEqual(windows[1].utilization, 7);
+test('antigravity: bucketWindows keeps keys unique when one family has multiple source quotas', () => {
+  const windows = bucketWindows([
+    { label: 'Gemini 3.5 Flash', remainingFraction: 0.8, resetTime: '2026-07-17T00:00:00Z' },
+    { label: 'Gemini 3.5 Pro', remainingFraction: 0.6, resetTime: '2026-07-17T01:00:00Z' },
+    { label: 'Claude Sonnet 4.6', remainingFraction: 0.5, resetTime: '2026-07-17T02:00:00Z' },
+    { label: 'GPT-OSS 120B', remainingFraction: 0.4, resetTime: '2026-07-17T03:00:00Z' },
+  ]);
 
-  assert.strictEqual(windows[2].key, 'claude_gpt_bucket');
-  assert.strictEqual(windows[2].label, 'Claude & GPT models — 5-hour limit');
-  assert.strictEqual(windows[2].utilization, 0);
+  assert.deepStrictEqual(
+    windows.map((window) => window.key),
+    ['gemini_bucket', 'gemini_bucket_2', 'claude_gpt_bucket', 'claude_gpt_bucket_2']
+  );
+  assert.strictEqual(new Set(windows.map((window) => window.key)).size, windows.length);
+  assert.strictEqual(windows[1].label, 'Gemini models — additional 5-hour limit');
+  assert.strictEqual(windows[3].label, 'Claude & GPT models — additional 5-hour limit');
+});
 
-  assert.strictEqual(windows[3].key, 'claude_gpt_weekly_bucket');
-  assert.strictEqual(windows[3].label, 'Claude & GPT models — Weekly limit');
-  assert.strictEqual(windows[3].utilization, 0);
+test('antigravity: close but distinct source fractions remain separate quotas', () => {
+  const reset = '2026-07-17T00:00:00Z';
+  const windows = bucketWindows([
+    { label: 'Gemini 3.7 Flash', remainingFraction: 0.80001, resetTime: reset },
+    { label: 'Gemini 3.7 Pro', remainingFraction: 0.80004, resetTime: reset },
+  ]);
+
+  assert.deepStrictEqual(windows.map((window) => window.key), ['gemini_bucket', 'gemini_bucket_2']);
+  assert.deepStrictEqual(windows.map((window) => window.utilization), [20, 20]);
+});
+
+test('antigravity: other-family source pools keep a neutral friendly label', () => {
+  const [window] = bucketWindows([
+    { label: 'Future Model', remainingFraction: 0.5, resetTime: '2026-07-17T00:00:00Z' },
+  ]);
+  assert.strictEqual(window.key, 'bucket_1');
+  assert.strictEqual(window.label, 'Other models — limit 1');
+});
+
+test('antigravity: identical quota signatures do not merge separate provider families', () => {
+  const sharedReset = '2026-07-17T00:00:00Z';
+  const windows = bucketWindows([
+    { label: 'Gemini 3.7 Flash', remainingFraction: 1, resetTime: sharedReset },
+    { label: 'Claude Sonnet 4.6', remainingFraction: 1, resetTime: sharedReset },
+    { label: 'GPT-OSS 120B', remainingFraction: 1, resetTime: sharedReset },
+  ]);
+
+  assert.deepStrictEqual(windows.map((window) => window.key), ['gemini_bucket', 'claude_gpt_bucket']);
+  assert.deepStrictEqual(windows[0].models, ['Gemini 3.7 Flash']);
+  assert.deepStrictEqual(windows[1].models, ['Claude Sonnet 4.6', 'GPT-OSS 120B']);
 });
 
 test('antigravity: bucketWindows handles model with quotaInfo but no remainingFraction', (t) => {
@@ -470,6 +540,11 @@ test('antigravity: decodeUserStatus handles nested-envelope vscdb format', (t) =
 
   // Decoded shape feeds bucketWindows just like the RPC path.
   const windows = bucketWindows(result.models);
+  assert.deepStrictEqual(
+    windows.map((w) => w.key),
+    ['gemini_bucket', 'claude_gpt_bucket'],
+    'vscdb payload exposes only the two source-backed pools'
+  );
   assert.strictEqual(windows[0].key, 'gemini_bucket', 'gemini bucket leads');
 });
 
@@ -563,6 +638,11 @@ test('antigravity: collectLimits vscdb fallback reports read-time as capturedAt,
 
   assert.strictEqual(result.source, 'state_vscdb', 'used the vscdb fallback (no live RPC in this environment)');
   assert.ok(result.windows.length > 0, 'decoded windows from the fixture snapshot');
+  assert.deepStrictEqual(
+    result.windows.map((w) => w.key),
+    ['gemini_bucket', 'claude_gpt_bucket'],
+    'vscdb fallback preserves both real pools without inventing weekly windows'
+  );
 
   const capturedAtMs = new Date(result.meta.capturedAt).getTime();
   assert.ok(

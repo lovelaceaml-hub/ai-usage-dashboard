@@ -624,20 +624,66 @@ export function hasEventSince(db, provider, sinceIso) {
 export function historySnapshots(db, { days, provider } = { days: 30 }) {
   const n = Math.max(1, Number(days) || 30);
   const cutoff = new Date(Date.now() - n * 86400000).toISOString();
+  let rows;
   if (provider) {
-    return db
+    rows = db
       .prepare(
         `SELECT * FROM limit_snapshots WHERE captured_at >= ? AND provider = ?
            ORDER BY captured_at ASC, id ASC`
       )
       .all(cutoff, provider);
+  } else {
+    rows = db
+      .prepare(
+        `SELECT * FROM limit_snapshots WHERE captured_at >= ?
+           ORDER BY captured_at ASC, id ASC`
+      )
+      .all(cutoff);
   }
-  return db
-    .prepare(
-      `SELECT * FROM limit_snapshots WHERE captured_at >= ?
-         ORDER BY captured_at ASC, id ASC`
-    )
-    .all(cutoff);
+
+  // Two older collector revisions created rows that were never supplied by a provider:
+  // Antigravity weekly pools were inferred from its 5-hour quota, and Claude's Fable row
+  // was copied from the account-wide weekly window at 0%. Preserve the raw database for
+  // audit/recovery, but never graph or export those fabricated observations. A genuine
+  // Claude Fable series starts at its first non-zero provider-supplied observation; later
+  // zeroes remain valid and are retained. One integration poll also briefly collapsed
+  // Antigravity's two families into a generic bucket; only that exact observation is hidden.
+  // Find the trust boundary across all history, not only the requested chart range.
+  // Otherwise a legitimate 0% after reset would disappear once the first real non-zero
+  // observation ages outside a 7/14/30-day query.
+  const firstRealFableAt = new Map(db.prepare(
+    `SELECT window_key, MIN(captured_at) AS captured_at FROM limit_snapshots
+       WHERE provider = 'claude'
+         AND window_key IN ('seven_day_fable', 'seven_day_fable_5')
+         AND utilization > 0
+       GROUP BY window_key`
+  ).all().map((row) => [row.window_key, row.captured_at]));
+
+  return rows.filter((row) => {
+    const wasTransientMixedAntigravityBucket =
+      row.provider === 'antigravity' &&
+      row.window_key === 'bucket_1' &&
+      Number(row.utilization) === 0 &&
+      row.captured_at === '2026-08-21T17:43:49.962Z';
+    if (
+      row.provider === 'antigravity' &&
+      (
+        row.window_key === 'gemini_weekly_bucket' ||
+        row.window_key === 'claude_gpt_weekly_bucket' ||
+        wasTransientMixedAntigravityBucket
+      )
+    ) {
+      return false;
+    }
+    if (
+      row.provider === 'claude' &&
+      (row.window_key === 'seven_day_fable' || row.window_key === 'seven_day_fable_5')
+    ) {
+      const trustedAt = firstRealFableAt.get(row.window_key);
+      return trustedAt != null && row.captured_at >= trustedAt;
+    }
+    return true;
+  });
 }
 
 /**

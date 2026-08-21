@@ -1,0 +1,51 @@
+# Usage accuracy and whole-app review plan
+
+Date: 2026-08-21
+
+## Setup
+
+- **Lead/controller:** Codex · gpt-5.6-sol (current session effort; the desktop runtime did not expose an exact rung)
+- **Implementation lane:** Codex only · bounded edits delegated to the tuned `executor_luna` role (gpt-5.6-luna · max); controller owns integration and documentation
+- **Fallback:** gpt-5.6-terra · high, only if the tuned executor role is unavailable
+- **Agents:** yes · two non-overlapping bounded provider-parser capsules, followed by a fresh read-only reviewer
+- **Review:** reviewer_terra (gpt-5.6-terra · high) · requirements, accuracy, regression, security, accessibility, documentation, and false-completion evidence
+
+## Requested outcome
+
+1. Remove the unexplained Claude "Nimbus Quill" row.
+2. Record Claude's real Weekly Fable limit correctly.
+3. Review the entire collector, database, dashboard, phone layout, menu-bar data contract, provider honesty, accessibility, runtime health, documentation, and backup state.
+4. Correct material problems found by the review, verify the real installed app, and preserve Anthony's local history and unrelated work.
+
+## Sections
+
+### 1. Reproduce and trace
+
+- Compare `data/status.json` with a read-only, credential-safe summary of each provider's current response.
+- Inspect service logs, database integrity, source history, and existing tests.
+- Record exact causes before editing.
+
+### 2. Correct provider accuracy
+
+- Parse Claude's current structured `limits` response, including model-scoped weekly limits.
+- Stop exposing undocumented internal Claude placeholders and stop fabricating a 0% Fable limit.
+- Remove Antigravity weekly bars that its source does not provide.
+- Label Codex Spark from its reported window length rather than assuming weekly.
+
+### 3. Whole-app quality review
+
+- Check all API routes, calculations, stale/expired behavior, database invariants, navigation, keyboard access, desktop/phone composition, error/empty states, and documentation claims.
+- Make only small, evidence-backed corrections within the established design.
+
+### 4. Verify and hand off
+
+- Run focused tests, the full suite, syntax checks, database integrity, and a real browser walkthrough.
+- Use a fresh independent reviewer and resolve important findings.
+- Restart the live collector, confirm current values, update project records, commit, and push to the existing private backup.
+
+## Build log
+
+- **2026-08-21 — Section 1 complete.** Reproduced Claude status as Weekly 68%, synthetic Weekly Fable 0%, and internal `nimbus_quill` 0%. A credential-safe live response inspection showed the official `limits` list reports `weekly_scoped` Fable at 100% with the same weekly reset. Database `PRAGMA quick_check` returned `ok`; no negative token rows were found. Review also found fabricated Antigravity weekly windows, a Spark 300-minute window mislabeled weekly, and keyboard-inaccessible roving tabs. Implementation lane and review setup matched the plan; no lane switch.
+- **2026-08-21 — Section 2 complete.** The Claude parser now reads the structured `limits[]` list, accepts valid inactive account-wide entries, maps known friendly scoped models, suppresses undocumented buckets, and no longer fabricates Fable. Antigravity emits only source-backed 5-hour pools; Codex Spark labels follow `windowMinutes`. Provider-focused regressions passed.
+- **2026-08-21 — Section 3 complete.** The wider review fixed ARIA tab keyboard navigation and prevented formerly fabricated Antigravity/Fable snapshots from appearing in History or exports while retaining the raw database for audit. It also hardened Antigravity grouping so coincident reset/percentage signatures cannot merge separate provider families or create duplicate keys.
+- **2026-08-21 — Section 4 complete.** Full Node suite passed 278/278; JavaScript syntax, diff, and SQLite integrity checks passed. The restarted live collector reported Claude 5-hour 60%, Weekly 68%, Weekly Fable 100%; Codex Weekly 4% and 5-hour Spark 0%; Antigravity exactly two expired 5-hour family pools. Desktop (1440 × 900) and phone (390 × 844) walkthroughs showed no overflow or browser errors; keyboard tabs worked; axe reported zero violations after one contrast correction; local vitals were TTFB 11.3 ms, FCP 148 ms, LCP 180 ms, CLS 0; and a clean Swift release build passed. Terra's independent review found history-provenance and Antigravity-grouping edge cases; all were fixed, regression-tested, and re-reviewed with no actionable finding remaining. The existing GitHub backup was confirmed private on `main`; this reviewed commit is the backup payload. No lane switch.

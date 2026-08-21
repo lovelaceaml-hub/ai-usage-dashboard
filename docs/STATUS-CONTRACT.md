@@ -65,7 +65,7 @@ Antigravity, one pooled bucket shared by several models.
 
 | Field | Type | Notes |
 |---|---|---|
-| `key` | string | Stable identifier for the window (e.g. `five_hour`, `gemini_bucket`). Used to correlate a window across snapshots (freeze detection) and, for Antigravity, to pick which bucket's number the menu bar shows. |
+| `key` | string | Stable identifier for the window (e.g. `five_hour`, `seven_day_fable`, `gemini_bucket`). Used to correlate a window across snapshots (freeze detection) and, for Antigravity, to pick which bucket's number the menu bar shows. Claude accepts only the known account-wide and friendly model-scoped keys; an undocumented upstream object never becomes a window automatically. |
 | `label` | string | Human label, e.g. `"5-hour"`. |
 | `utilization` | number | Percentage 0–100. |
 | `resetsAt` | string\|null (ISO 8601) | When this window's quota period ends. |
@@ -73,8 +73,11 @@ Antigravity, one pooled bucket shared by several models.
 | `resetsCountdown` | string\|null | Precomputed countdown phrasing, e.g. `"in 2h 15m"`. Same fallback rule as `resetsFriendly`. Null when `resetsAt` is missing, invalid, or already in the past — never fabricated. |
 | `expired` | boolean | True when `resetsAt` has already passed — the percentage describes a finished period and must not be shown as current. |
 | `suspect` | boolean (optional; present only when true) | The collector's own verdict that this window's number looks frozen (unchanged for hours while local usage kept accumulating) — see `detectSuspectWindows`. Only ever computed for the Claude statusline-fallback source. When present and true, no consumer may present the number as current, same as `expired`. |
-| `windowMinutes` | number (optional) | Present only when the provider reports a window length. |
+| `windowMinutes` | number (optional) | Present only when the provider reports a window length. Labels must follow this value: 300 minutes is 5-hour, 10080 is weekly, and an omitted/unknown duration gets a neutral “limit” label rather than an invented cadence. |
 | `models` | string[] (optional) | Present only for pooled windows shared by more than one model (Antigravity's buckets) — names which models draw from this window. Omitted entirely for providers that don't send it (Claude, Codex). |
+
+Antigravity exposes only its source-backed 5-hour family pools. It has no weekly window,
+so `gemini_weekly_bucket` and `claude_gpt_weekly_bucket` are invalid contract keys.
 
 ## Menubar block (`menubar`)
 

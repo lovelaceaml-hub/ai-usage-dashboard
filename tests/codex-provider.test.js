@@ -460,14 +460,32 @@ test('codex.pickNewestSnapshot unparseable ts falls back to mtime', (t) => {
   assert.strictEqual(picked.snapshot.rateLimits.primary.used_percent, 50, 'chose by mtime when both ts unparse');
 });
 
-test('codex.windowFromRateLimit parses Spark window label correctly', (t) => {
+test('codex.windowFromRateLimit labels Spark from its reported window length', (t) => {
   const sparkWin = windowFromRateLimit('spark', {
     used_percent: 0,
+    window_minutes: 300,
     resets_at: 1786514400
   });
   assert.ok(sparkWin, 'spark window created');
-  assert.strictEqual(sparkWin.label, 'Weekly GPT-5.3 Codex Spark');
+  assert.strictEqual(sparkWin.label, '5-hour GPT-5.3 Codex Spark');
   assert.strictEqual(sparkWin.utilization, 0);
+
+  const weeklySparkWin = windowFromRateLimit('spark', {
+    used_percent: 12,
+    window_minutes: 10080,
+    resets_at: 1786514400
+  });
+  assert.strictEqual(weeklySparkWin.label, 'Weekly GPT-5.3 Codex Spark');
+
+  const unknownLengthSparkWin = windowFromRateLimit('spark', {
+    used_percent: 15,
+    resets_at: 1786514400
+  });
+  assert.strictEqual(
+    unknownLengthSparkWin.label,
+    'GPT-5.3 Codex Spark limit',
+    'does not invent a weekly cadence when the provider omits it'
+  );
 });
 
 test('codex.collectLimits does not synthesize Spark when rateLimits has no Spark key', async (t) => {
@@ -560,7 +578,11 @@ test('codex.collectLimits preserves explicit Spark window data', async (t) => {
     const sparkWin = res.windows.find((w) => w.key === 'spark');
     assert.ok(sparkWin, 'spark window exists');
     assert.strictEqual(sparkWin.utilization, 15, 'explicit spark utilization preserved');
-    assert.strictEqual(sparkWin.label, 'Weekly GPT-5.3 Codex Spark', 'explicit spark gets spark label');
+    assert.strictEqual(
+      sparkWin.label,
+      'GPT-5.3 Codex Spark limit',
+      'explicit Spark data without a duration does not invent a weekly cadence'
+    );
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
   }

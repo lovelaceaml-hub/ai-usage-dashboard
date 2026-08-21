@@ -105,6 +105,28 @@ export function formatCountdown(iso, now = new Date()) {
 /** How close a reset has to be before the dashboard calls it out. */
 export const RESET_SOON_MS = 60 * 60 * 1000;
 
+/**
+ * Returns the tab that should receive focus for the standard horizontal ARIA
+ * tab-list keys. Keeping this pure makes the keyboard contract testable
+ * without a browser DOM.
+ * @param {string} currentKey
+ * @param {string} pressedKey
+ * @param {string[]} orderedKeys
+ * @returns {string|null}
+ */
+export function tabKeyForNavigation(currentKey, pressedKey, orderedKeys) {
+  if (!Array.isArray(orderedKeys) || orderedKeys.length === 0) return null;
+  const currentIndex = orderedKeys.indexOf(currentKey);
+  if (currentIndex < 0) return null;
+  if (pressedKey === 'Home') return orderedKeys[0];
+  if (pressedKey === 'End') return orderedKeys[orderedKeys.length - 1];
+  if (pressedKey === 'ArrowRight') return orderedKeys[(currentIndex + 1) % orderedKeys.length];
+  if (pressedKey === 'ArrowLeft') {
+    return orderedKeys[(currentIndex - 1 + orderedKeys.length) % orderedKeys.length];
+  }
+  return null;
+}
+
 /** "soon" when a reset lands within RESET_SOON_MS, null when it is further
  * out, already past, or unknown. Drives the urgency colour on the countdown
  * chip and the Overview reset line, and the "resetting soon" banners.

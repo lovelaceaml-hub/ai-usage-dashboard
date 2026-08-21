@@ -1,0 +1,27 @@
+# AI Usage Dashboard project contract
+
+## Orientation
+
+This is Anthony's local AI subscription-usage collector, web dashboard, and macOS menu-bar app. It runs on `http://127.0.0.1:8990` and is available to Anthony's phone through the documented Tailscale URL. Read `README.md`, `docs/HANDOFF.md`, and the active plan before changing it.
+
+## Active plan and Build log
+
+The active plan is `docs/PLAN-2026-08-USAGE-ACCURACY-REVIEW.md`; its `## Build log` is the cross-runtime source of truth for this review and repair.
+
+## Verification
+
+- Focused provider or UI tests for every changed module.
+- Full suite: `npm test`.
+- JavaScript syntax check for collector, dashboard, scripts, and tests.
+- Database: `sqlite3 data/usage.db 'PRAGMA quick_check;'` must return `ok`.
+- Real dashboard walkthrough on desktop and a narrow phone viewport, including tab keyboard navigation and current provider values.
+
+## Traps and boundaries
+
+- The live SQLite database and status files under `data/` are local application state, not source; never commit them.
+- Never print, store, or commit Claude/Codex credentials. Provider diagnostics may print only quota fields.
+- The collector binds to loopback. Phone access is provided by the existing authenticated Tailscale path; do not broaden the bind address.
+- `scripts/install.sh` replaces LaunchAgents and the installed app. Use it only when a full reinstall is actually required; collector-only parser changes need a collector restart, not a menu-bar rebuild.
+- Unknown provider fields and expired snapshots are not usage headroom. Do not invent percentages, reset times, plan names, or quota windows.
+- Reset pop-ups are intentionally disabled in `config/config.json`; do not re-enable them without Anthony's request.
+- The existing private GitHub remote is the authorized source backup. Confirm visibility before pushing; no source push deploys this local-only app.

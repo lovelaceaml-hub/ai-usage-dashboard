@@ -1,4 +1,18 @@
-# Handoff — read this first (updated 2026-08-07, Claude is back on live OAuth numbers)
+# Handoff — read this first (updated 2026-08-21, provider limits audited against live sources)
+
+> **Newest first (2026-08-21): Claude's current structured limits are now parsed
+> honestly.** The OAuth response added a `limits[]` list and also carried an internal
+> `nimbus_quill` object. The dashboard had exposed that internal key while inventing a 0%
+> Weekly Fable row; the real scoped Fable entry was 100%. The collector now maps the
+> account-wide session/weekly entries and recognized friendly scoped models, ignores
+> undocumented internal buckets, and never creates Fable when it is absent. The same
+> whole-app review removed fabricated Antigravity weekly windows, labeled Codex Spark's
+> reported 300-minute window as 5-hour, hid the old fabricated chart series without
+> deleting the audit rows, and added standard arrow/Home/End keyboard navigation to the
+> main tabs. Live collector verification showed Claude 5-hour 60%, Weekly 68%, Weekly
+> Fable 100%; Codex Weekly 4% and 5-hour Spark 0%. A fresh Terra review found history
+> provenance and Antigravity grouping edge cases; all were corrected and re-reviewed with
+> no actionable regression remaining. **278 tests pass.**
 
 > **Newest first (2026-08-10): false Codex reset-dialog loop fixed.** The ChatGPT
 > usage endpoint reports an unused GPT-5.3 Codex Spark allowance as a rolling “resets in

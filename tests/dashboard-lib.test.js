@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert';
-import { resetUrgency, limitGaugeBar, limitGaugeRing, RESET_SOON_MS } from '../dashboard/lib.js';
+import {
+  resetUrgency,
+  limitGaugeBar,
+  limitGaugeRing,
+  RESET_SOON_MS,
+  tabKeyForNavigation,
+} from '../dashboard/lib.js';
 import { renderOverview } from '../dashboard/tabs/overview.js';
 
 const NOW = new Date('2026-07-31T02:00:00.000Z');
@@ -12,6 +18,17 @@ const fromRealNow = (msFromNow) => new Date(Date.now() + msFromNow).toISOString(
 
 const MIN = 60_000;
 const HOUR = 3_600_000;
+
+test('tabKeyForNavigation supports the horizontal ARIA tabs keyboard pattern', () => {
+  const keys = ['overview', 'claude', 'codex', 'history'];
+  assert.strictEqual(tabKeyForNavigation('claude', 'ArrowRight', keys), 'codex');
+  assert.strictEqual(tabKeyForNavigation('claude', 'ArrowLeft', keys), 'overview');
+  assert.strictEqual(tabKeyForNavigation('history', 'ArrowRight', keys), 'overview', 'wraps right');
+  assert.strictEqual(tabKeyForNavigation('overview', 'ArrowLeft', keys), 'history', 'wraps left');
+  assert.strictEqual(tabKeyForNavigation('codex', 'Home', keys), 'overview');
+  assert.strictEqual(tabKeyForNavigation('claude', 'End', keys), 'history');
+  assert.strictEqual(tabKeyForNavigation('claude', 'Tab', keys), null, 'leaves ordinary Tab alone');
+});
 
 test('resetUrgency flags only live resets inside the hour', () => {
   assert.strictEqual(resetUrgency(null, NOW), null, 'missing');

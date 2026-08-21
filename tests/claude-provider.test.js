@@ -310,6 +310,92 @@ test('claude.collectLimits handles Fable limit buckets in OAuth API & statusline
   }
 });
 
+test('claude.collectLimits maps the current limits array and hides internal buckets', async () => {
+  const { collectLimits, resetKeychainResolution } = await import('../collector/providers/claude.js');
+  resetKeychainResolution();
+  const fakeSecrets = {
+    readKeychain: () => Promise.resolve(JSON.stringify({
+      claudeAiOauth: { accessToken: 'fake-token', expiresAt: Date.now() + 100000 }
+    }))
+  };
+  const sessionReset = '2026-08-21T18:00:00Z';
+  const weeklyReset = '2026-08-26T18:00:00Z';
+  const fableReset = '2026-08-26T17:30:00Z';
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      five_hour: { utilization: 57, resets_at: sessionReset },
+      seven_day: { utilization: 68, resets_at: weeklyReset },
+      nimbus_quill: { utilization: 0, resets_at: null },
+      limits: [
+        { kind: 'session', group: 'session', percent: 57, resets_at: sessionReset, is_active: false },
+        { kind: 'weekly_all', group: 'weekly', percent: 68, resets_at: weeklyReset, is_active: false },
+        {
+          kind: 'weekly_scoped',
+          group: 'weekly',
+          percent: 100,
+          resets_at: fableReset,
+          scope: { model: { id: null, display_name: 'Fable' }, surface: null },
+          is_active: true
+        }
+      ]
+    })
+  });
+
+  try {
+    const res = await collectLimits({ secrets: fakeSecrets, config: {} });
+    assert.deepStrictEqual(
+      res.windows.map(({ key, label, utilization, resetsAt }) => ({ key, label, utilization, resetsAt })),
+      [
+        { key: 'five_hour', label: '5-hour', utilization: 57, resetsAt: sessionReset },
+        { key: 'seven_day', label: 'Weekly', utilization: 68, resetsAt: weeklyReset },
+        { key: 'seven_day_fable', label: 'Weekly Fable', utilization: 100, resetsAt: fableReset }
+      ],
+      'official limits array values replace/extend legacy buckets'
+    );
+    assert.ok(!res.windows.some((window) => /nimbus/i.test(window.key + window.label)), 'Nimbus is not a window');
+  } finally {
+    globalThis.fetch = originalFetch;
+    resetKeychainResolution();
+  }
+});
+
+test('claude.collectLimits does not invent Fable when the official scoped limit is absent', async () => {
+  const { collectLimits, resetKeychainResolution } = await import('../collector/providers/claude.js');
+  resetKeychainResolution();
+  const fakeSecrets = {
+    readKeychain: () => Promise.resolve(JSON.stringify({
+      claudeAiOauth: { accessToken: 'fake-token', expiresAt: Date.now() + 100000 }
+    }))
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      five_hour: { utilization: 57, resets_at: '2026-08-21T18:00:00Z' },
+      seven_day: { utilization: 68, resets_at: '2026-08-26T18:00:00Z' },
+      nimbus_quill: { utilization: 0, resets_at: null },
+      limits: [
+        { kind: 'session', group: 'session', percent: 57, is_active: false },
+        { kind: 'weekly_all', group: 'weekly', percent: 68, is_active: false }
+      ]
+    })
+  });
+
+  try {
+    const res = await collectLimits({ secrets: fakeSecrets, config: {} });
+    assert.deepStrictEqual(res.windows.map((window) => window.key), ['five_hour', 'seven_day']);
+    assert.ok(!res.windows.some((window) => window.key.includes('fable')), 'no synthetic Fable row');
+    assert.ok(!res.windows.some((window) => window.key === 'nimbus_quill'), 'no internal bucket row');
+  } finally {
+    globalThis.fetch = originalFetch;
+    resetKeychainResolution();
+  }
+});
+
 // ---------------------------------------------------------------------------------------
 // data/claude-auth-state.json may sharpen or briefly excuse a live auth failure — never
 // bury one. On 2026-08-06 it was stuck at authenticated:true from 11 hours earlier because

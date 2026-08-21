@@ -15,7 +15,10 @@ import { fetchJsonCached, formatTokens, formatDay, PROVIDER_LABELS, emptyState }
 const DOW_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const WINDOW_KEY_LABELS = {
   five_hour: '5-hour', seven_day: 'Weekly', seven_day_opus: 'Weekly Opus',
-  seven_day_sonnet: 'Weekly Sonnet', primary: 'Weekly', secondary: 'Secondary',
+  seven_day_sonnet: 'Weekly Sonnet', seven_day_fable: 'Weekly Fable',
+  seven_day_fable_5: 'Weekly Fable 5', primary: 'Weekly', secondary: 'Secondary',
+  spark: 'GPT-5.3 Codex Spark limit', gemini_bucket: 'Gemini models — 5-hour limit',
+  claude_gpt_bucket: 'Claude & GPT models — 5-hour limit',
 };
 
 let activeCharts = [];

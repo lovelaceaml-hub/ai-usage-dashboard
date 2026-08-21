@@ -1,7 +1,7 @@
 # Data sources (the exact contracts this app depends on)
 
 This file records where every number on the dashboard comes from, so a future session can
-re-verify or repair quickly if a source changes. Last verified: 2026-08-03 on this Mac.
+re-verify or repair quickly if a source changes. Last verified: 2026-08-21 on this Mac.
 
 ## Claude — official limit percentages (authoritative)
 
@@ -11,9 +11,15 @@ re-verify or repair quickly if a source changes. Last verified: 2026-08-03 on th
   - `anthropic-beta: oauth-2025-04-20`
   - `User-Agent: claude-code/<version>` — without a claude-code UA the request lands in an
     aggressively rate-limited bucket and 429s persistently.
-- Response: `five_hour`, `seven_day`, `seven_day_opus`, `seven_day_sonnet` (each
-  `{utilization: 0-100, resets_at: ISO8601}`, per-model buckets null when unused) and
-  `extra_usage {is_enabled, monthly_limit, used_credits, utilization}`.
+- Response: legacy named buckets such as `five_hour`, `seven_day`, `seven_day_opus`, and
+  `seven_day_sonnet`, plus the current `limits[]` list. Current entries use `kind:
+  session`, `weekly_all`, or `weekly_scoped`, with `percent`, `resets_at`, and (for a
+  scoped limit) `scope.model.display_name`. The collector maps the account-wide session
+  and weekly entries plus a closed list of known friendly model names (including Fable).
+  Unknown top-level objects and unknown model/capacity codenames are deliberately ignored;
+  on 2026-08-21 an internal `nimbus_quill` object was present but was not a user-facing
+  plan or model limit. `extra_usage {is_enabled, monthly_limit, used_credits,
+  utilization}` remains passthrough metadata.
 - These numbers cover the whole shared pool: claude.ai web, mobile, desktop, and Claude Code.
 - Token: macOS Keychain, service `Claude Code-credentials`, **account `$USER`**, JSON field
   `claudeAiOauth.accessToken`; `claudeAiOauth.expiresAt` is epoch-ms (~1 hour life).
@@ -228,6 +234,12 @@ dashboard can show which models share each bar. Resets are ~5-hour rolling windo
 Google AI Pro; NO weekly window exists in the payload (nothing invented). There is no
 per-request token stream, so `collectEvents` returns empty — the quota bars are the
 authoritative measure.
+
+**Accuracy correction (2026-08-21):** a short-lived regression synthesized weekly
+Gemini and Claude/GPT windows even though neither source publishes them. Those rows are
+no longer created. The history API suppresses the fabricated series while preserving the
+raw SQLite rows for audit/recovery. It similarly starts Claude Fable history at the first
+real, provider-supplied non-zero observation instead of graphing the former synthetic 0%.
 
 **Gemini-first ordering (added 2026-07-17):** `bucketWindows()` used to sort the two
 pools alphabetically by key, which put `claude_gpt_bucket` before `gemini_bucket` — the

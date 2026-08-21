@@ -50,6 +50,17 @@ const STATUSLINE_BUCKETS = {
   fable: "Weekly Fable",
 };
 
+// The OAuth endpoint now also returns an explicit `limits` array. Only model names that
+// are already part of the dashboard's public vocabulary get a model-scoped window. This
+// is deliberately a closed mapping: an internal model/capacity codename must not become a
+// user-facing dashboard row just because it happens to carry a numeric percentage.
+const MODEL_SCOPED_LIMITS = [
+  { key: "seven_day_fable_5", label: "Weekly Fable 5", names: ["fable 5", "fable-5"] },
+  { key: "seven_day_fable", label: "Weekly Fable", names: ["fable"] },
+  { key: "seven_day_opus", label: "Weekly Opus", names: ["opus"] },
+  { key: "seven_day_sonnet", label: "Weekly Sonnet", names: ["sonnet"] },
+];
+
 // The desktop app's statusline payload fabricates five_hour.resets_at as exactly
 // capturedAt + 3600s (it doesn't actually know the real reset time). We detect that
 // signature and refuse to present it as a real reset.
@@ -375,46 +386,24 @@ async function collectLimitsViaOAuth(ctx) {
     throw new ProviderError("format", `Claude usage endpoint returned non-JSON body: ${err.message}`);
   }
 
-  const windows = [];
-  const consumedKeys = new Set(["extra_usage"]);
-
+  // Keep the legacy named buckets for older OAuth responses, then let the explicit
+  // `limits` array override them when both shapes are present. The Map also prevents a
+  // duplicate row when the endpoint reports the same official window in both places.
+  const windowsByKey = new Map();
   for (const [key, label] of Object.entries(LIMIT_BUCKETS)) {
-    consumedKeys.add(key);
-    const bucket = body?.[key];
-    if (!bucket || typeof bucket !== "object") continue; // null when that bucket is unused
-    if (typeof bucket.utilization !== "number") continue;
-    windows.push({
-      key,
-      label,
-      utilization: bucket.utilization,
-      resetsAt: bucket.resets_at ?? null,
-    });
+    const window = parseLegacyLimitBucket(key, label, body?.[key]);
+    if (window) windowsByKey.set(key, window);
   }
 
-  // Unknown extra buckets: any top-level object with a numeric `utilization` and a
-  // `resets_at` field becomes a window too, so a new bucket the API adds later doesn't
-  // just silently disappear.
-  for (const [key, value] of Object.entries(body ?? {})) {
-    if (consumedKeys.has(key)) continue;
-    if (
-      value &&
-      typeof value === "object" &&
-      typeof value.utilization === "number" &&
-      "resets_at" in value
-    ) {
-      windows.push({
-        key,
-        label: prettifyKey(key),
-        utilization: value.utilization,
-        resetsAt: value.resets_at ?? null,
-      });
+  if (Array.isArray(body?.limits)) {
+    for (const entry of body.limits) {
+      const window = parseCurrentLimitEntry(entry);
+      if (window) windowsByKey.set(window.key, window);
     }
   }
 
-  ensureFableWindow(windows);
-
   return {
-    windows,
+    windows: [...windowsByKey.values()],
     meta: { plan: "max", extraUsage: body?.extra_usage ?? null },
     source: "oauth_api",
   };
@@ -449,10 +438,8 @@ async function tryStatuslineFallback(ctx, authError) {
   const windows = [];
   const bucketCapturedAt = {};
   let maxCapturedMs = NaN;
-  const consumedKeys = new Set();
 
   for (const [key, label] of Object.entries(STATUSLINE_BUCKETS)) {
-    consumedKeys.add(key);
     const bucket = rl[key];
     if (!bucket || typeof bucket !== "object") continue;
     const utilization =
@@ -479,41 +466,6 @@ async function tryStatuslineFallback(ctx, authError) {
     }
 
     windows.push({ key, label, utilization, resetsAt });
-
-    if (capturedAtIso) {
-      bucketCapturedAt[key] = capturedAtIso;
-      const ms = Date.parse(capturedAtIso);
-      if (Number.isFinite(ms) && (!Number.isFinite(maxCapturedMs) || ms > maxCapturedMs)) {
-        maxCapturedMs = ms;
-      }
-    }
-  }
-
-  // Extra unknown buckets in statusline snapshot
-  for (const [key, value] of Object.entries(rl)) {
-    if (consumedKeys.has(key)) continue;
-    if (!value || typeof value !== "object") continue;
-    const utilization =
-      typeof value.used_percentage === "number"
-        ? value.used_percentage
-        : typeof value.utilization === "number"
-        ? value.utilization
-        : null;
-    if (utilization == null) continue;
-
-    const capturedAtIso = typeof value.capturedAt === "string" ? value.capturedAt : data.capturedAt ?? null;
-    let resetsAt = null;
-    if (typeof value.resets_at === "number" || typeof value.resets_at === "string") {
-      if (isFabricatedReset(value.resets_at, capturedAtIso)) {
-        resetsAt = null;
-      } else if (typeof value.resets_at === "number") {
-        resetsAt = new Date(value.resets_at * 1000).toISOString();
-      } else {
-        resetsAt = value.resets_at;
-      }
-    }
-
-    windows.push({ key, label: prettifyKey(key), utilization, resetsAt });
 
     if (capturedAtIso) {
       bucketCapturedAt[key] = capturedAtIso;
@@ -573,8 +525,6 @@ async function tryStatuslineFallback(ctx, authError) {
     // No state file: the live auth error stands on its own.
   }
 
-  ensureFableWindow(windows);
-
   return {
     windows,
     // capturedAt lets the caller decide staleness; we never refuse to return old data here.
@@ -591,21 +541,87 @@ async function tryStatuslineFallback(ctx, authError) {
   };
 }
 
-function ensureFableWindow(windows) {
-  const hasFableWindow = windows.some(
-    (w) => w.key === "seven_day_fable" || w.key === "fable" || w.key === "seven_day_fable_5"
-  );
-  if (!hasFableWindow) {
-    const sevenDayWin = windows.find((w) => w.key === "seven_day");
-    if (sevenDayWin) {
-      windows.push({
-        key: "seven_day_fable",
-        label: "Weekly Fable",
-        utilization: 0,
-        resetsAt: sevenDayWin.resetsAt ?? null,
-      });
-    }
+function parseLegacyLimitBucket(key, label, bucket) {
+  const utilization =
+    typeof bucket === "number"
+      ? bucket
+      : bucket && typeof bucket === "object"
+      ? bucket.utilization ?? bucket.percent
+      : null;
+  if (!isValidUtilization(utilization)) return null;
+
+  return {
+    key,
+    label,
+    utilization,
+    resetsAt: normalizeResetAt(bucket && typeof bucket === "object" ? bucket.resets_at ?? bucket.reset_at : null),
+  };
+}
+
+/**
+ * Maps one entry from the OAuth endpoint's current `limits` array. The endpoint has both
+ * account-wide entries and model-scoped weekly entries; only those documented categories
+ * are accepted. Unknown kinds are intentionally ignored. `is_active` is not a validity
+ * flag: live account-wide session/weekly entries may report it as false and remain valid.
+ */
+function parseCurrentLimitEntry(entry) {
+  if (!entry || typeof entry !== "object") return null;
+
+  const utilization = entry.percent ?? entry.utilization;
+  if (!isValidUtilization(utilization)) return null;
+
+  const kind = typeof entry.kind === "string" ? entry.kind : "";
+  const group = typeof entry.group === "string" ? entry.group : "";
+  const resetsAt = normalizeResetAt(entry.resets_at ?? entry.reset_at ?? entry.resetAt);
+
+  if (kind === "session" && (!group || group === "session")) {
+    return { key: "five_hour", label: "5-hour", utilization, resetsAt };
   }
+
+  if (kind === "weekly_all" && (!group || group === "weekly")) {
+    return { key: "seven_day", label: "Weekly", utilization, resetsAt };
+  }
+
+  if (kind !== "weekly_scoped" || (group && group !== "weekly")) return null;
+  const modelLimit = modelScopedLimit(entry.scope?.model);
+  if (!modelLimit) return null;
+
+  return { ...modelLimit, utilization, resetsAt };
+}
+
+function modelScopedLimit(model) {
+  if (!model || typeof model !== "object") return null;
+
+  // Prefer the provider's friendly display name. The id fallback covers older responses
+  // that omit it, but still goes through the same closed vocabulary below.
+  const candidates = [model.display_name, model.id].filter(
+    (value) => typeof value === "string" && value.trim()
+  );
+  for (const candidate of candidates) {
+    const normalized = candidate.trim().toLowerCase().replace(/[_-]+/g, " ");
+    const match = MODEL_SCOPED_LIMITS.find((definition) =>
+      definition.names.some(
+        (name) => normalized === name || normalized.includes(` ${name}`) || normalized.startsWith(`${name} `)
+      )
+    );
+    if (match) return { key: match.key, label: match.label };
+  }
+  return null;
+}
+
+function isValidUtilization(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100;
+}
+
+function normalizeResetAt(value) {
+  if (typeof value === "string") return value.trim() || null;
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+
+  // OAuth responses use epoch seconds when they return a number. Accept milliseconds too
+  // for old fixtures and tolerate either without leaking a non-ISO value downstream.
+  const ms = Math.abs(value) < 1e12 ? value * 1000 : value;
+  const date = new Date(ms);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
 }
 
 function resolveStatuslineFilePath(ctx) {
@@ -633,14 +649,6 @@ async function getClaudeCodeVersion() {
     // fall through to the pinned default
   }
   return "2.0.0";
-}
-
-function prettifyKey(key) {
-  return key
-    .split("_")
-    .filter(Boolean)
-    .map((w) => w[0].toUpperCase() + w.slice(1))
-    .join(" ");
 }
 
 // ---------------------------------------------------------------------------------------

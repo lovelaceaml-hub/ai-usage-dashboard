@@ -9,6 +9,7 @@ import {
   upsertTurnMetrics,
   performanceSummary,
   recordSnapshots,
+  historySnapshots,
   getCursor,
   saveCursor,
   todayTotals,
@@ -175,6 +176,107 @@ test('db.recordSnapshots skips identical consecutive snapshots', (t) => {
     // Check total snapshots: should be 2 (first + changed, not the duplicate)
     const rows = db.prepare('SELECT COUNT(*) as cnt FROM limit_snapshots').get();
     assert.strictEqual(rows.cnt, 2, 'total 2 snapshots (skipped duplicate)');
+
+    db.close();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('db.historySnapshots hides fabricated weekly series without deleting raw rows', () => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'db-test-'));
+  try {
+    const db = openDb(join(tmpDir, 'test.db'));
+    const now = Date.now();
+    const at = (minutesAgo) => new Date(now - minutesAgo * 60000).toISOString();
+
+    recordSnapshots(db, 'antigravity', [
+      { key: 'gemini_weekly_bucket', utilization: 7, resetsAt: at(-10080) },
+      { key: 'claude_gpt_weekly_bucket', utilization: 0, resetsAt: at(-10080) },
+      { key: 'bucket_1', utilization: 0, resetsAt: at(-300) },
+      { key: 'gemini_bucket', utilization: 19, resetsAt: at(-300) },
+    ], at(20));
+    recordSnapshots(db, 'claude', [
+      { key: 'seven_day_fable', utilization: 0, resetsAt: at(-10080) },
+      { key: 'seven_day', utilization: 68, resetsAt: at(-10080) },
+    ], at(15));
+    recordSnapshots(db, 'claude', [
+      { key: 'seven_day_fable', utilization: 100, resetsAt: at(-10080) },
+    ], at(10));
+    recordSnapshots(db, 'claude', [
+      { key: 'seven_day_fable', utilization: 0, resetsAt: at(-20160) },
+    ], at(5));
+
+    const visible = historySnapshots(db, { days: 1 });
+    assert.deepStrictEqual(
+      visible.map((row) => [row.provider, row.window_key, row.utilization]),
+      [
+        ['antigravity', 'bucket_1', 0],
+        ['antigravity', 'gemini_bucket', 19],
+        ['claude', 'seven_day', 68],
+        ['claude', 'seven_day_fable', 100],
+        ['claude', 'seven_day_fable', 0],
+      ],
+      'keeps real limits and begins Fable history at the first provider-supplied usage'
+    );
+    assert.strictEqual(
+      db.prepare('SELECT COUNT(*) AS count FROM limit_snapshots').get().count,
+      8,
+      'raw audit rows are preserved'
+    );
+
+    db.close();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('db.historySnapshots removes only the known transient mixed Antigravity bucket', () => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'db-test-'));
+  try {
+    const db = openDb(join(tmpDir, 'test.db'));
+    recordSnapshots(db, 'antigravity', [
+      { key: 'bucket_1', utilization: 0, resetsAt: null },
+    ], '2026-08-21T17:43:49.962Z');
+    recordSnapshots(db, 'antigravity', [
+      { key: 'bucket_1', utilization: 25, resetsAt: null },
+    ], '2026-08-22T17:43:49.962Z');
+
+    assert.deepStrictEqual(
+      historySnapshots(db, { days: 36500, provider: 'antigravity' }).map((row) => row.utilization),
+      [25],
+      'a later source-backed generic pool remains visible'
+    );
+
+    db.close();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('db.historySnapshots keeps valid Fable zeroes after the trust boundary leaves the chart range', () => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'db-test-'));
+  try {
+    const db = openDb(join(tmpDir, 'test.db'));
+    const now = Date.now();
+    const at = (daysAgo) => new Date(now - daysAgo * 86400000).toISOString();
+
+    recordSnapshots(db, 'claude', [
+      { key: 'seven_day_fable', utilization: 0, resetsAt: at(-7) },
+    ], at(3));
+    recordSnapshots(db, 'claude', [
+      { key: 'seven_day_fable', utilization: 100, resetsAt: at(-7) },
+    ], at(2));
+    recordSnapshots(db, 'claude', [
+      { key: 'seven_day_fable', utilization: 0, resetsAt: at(-14) },
+      { key: 'seven_day_fable_5', utilization: 0, resetsAt: at(-14) },
+    ], at(0.1));
+
+    assert.deepStrictEqual(
+      historySnapshots(db, { days: 1, provider: 'claude' }).map((row) => [row.window_key, row.utilization]),
+      [['seven_day_fable', 0]],
+      'each all-time trust boundary keeps its own real reset and hides an untrusted sibling series'
+    );
 
     db.close();
   } finally {

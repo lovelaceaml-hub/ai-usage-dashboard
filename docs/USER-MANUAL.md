@@ -110,6 +110,8 @@ Bars showing every Claude limit window — the rolling 5-hour window, the weekly
 and (when the data is available) separate weekly windows per model, since Fable and Opus
 count differently against your weekly allowance than Sonnet or Haiku. These bars are the
 **official numbers** — the same ones Claude itself uses to decide when you're capped.
+Internal provider codenames are hidden; only account-wide limits and recognized friendly
+model limits such as Weekly Fable appear.
 
 Below that are two breakdowns that are **not official numbers, just locally counted**:
 how many tokens (units of text Claude reads and writes) you've used today by model, and
@@ -136,6 +138,8 @@ into these two "buckets" rather than giving each model its own limit). Under eac
 you'll see small chips listing exactly which models draw from that pool. The menu bar's
 "A" percentage also reflects the Gemini pool specifically, rather than whichever pool
 happens to be busier at the moment.
+Antigravity does not publish weekly quota windows, so the dashboard shows only these two
+source-backed 5-hour pools and never estimates a weekly percentage or reset.
 
 Each bar now also shows its own reset countdown chip, same as Claude and Codex. Because
 Antigravity's usage only changes while the Antigravity app is actually open, a bar can

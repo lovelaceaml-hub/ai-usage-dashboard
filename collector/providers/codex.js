@@ -50,14 +50,24 @@ export function windowFromRateLimit(key, rl) {
 }
 
 function labelForWindow(key, minutes, rl) {
-  if (
+  const isSpark =
     key === "spark" ||
     key === "codex_spark" ||
     key === "gpt_5_3_codex_spark" ||
     key === "weekly_spark" ||
-    key === "spark_weekly"
-  ) {
-    return "Weekly GPT-5.3 Codex Spark";
+    key === "spark_weekly";
+  if (isSpark) {
+    if (typeof minutes !== "number") return "GPT-5.3 Codex Spark limit";
+    if (minutes >= FIVE_HOUR_MIN[0] && minutes <= FIVE_HOUR_MIN[1]) {
+      return "5-hour GPT-5.3 Codex Spark";
+    }
+    if (minutes >= WEEKLY_MIN[0] && minutes <= WEEKLY_MIN[1]) {
+      return "Weekly GPT-5.3 Codex Spark";
+    }
+    if (minutes >= MONTHLY_MIN[0] && minutes <= MONTHLY_MIN[1]) {
+      return "Monthly GPT-5.3 Codex Spark";
+    }
+    return `${Math.round(minutes / 60)}-hour GPT-5.3 Codex Spark`;
   }
   if (typeof minutes !== "number") {
     if (key === "primary") return "Weekly";
@@ -474,14 +484,16 @@ function normalizeWhamWindow(key, raw) {
       ? Math.round(raw.limit_window_seconds / 60)
       : key === "primary"
       ? 300
-      : 10080;
+      : key === "secondary"
+      ? 10080
+      : undefined;
 
   return {
     key,
     label: labelForWindow(key, minutes, raw),
     utilization,
     resetsAt,
-    windowMinutes: minutes,
+    ...(minutes !== undefined ? { windowMinutes: minutes } : {}),
   };
 }
 

@@ -12,7 +12,9 @@
   - [Handoff](docs/HANDOFF.md) — briefing for picking up the project
   - [Data Sources](docs/DATA-SOURCES.md) — where every dashboard number comes from
   - [Status Contract](docs/STATUS-CONTRACT.md) — the exact shape of status.json, for the Swift app and dashboard to stay in sync
-  - [Plan](docs/PLAN.md) — historical original build plan, now superseded
+  - [UI Quality Report](docs/UI-QUALITY-REPORT.md) — latest desktop, phone, accessibility, and performance verification
+  - [Active plan](docs/PLAN-2026-08-USAGE-ACCURACY-REVIEW.md) — current accuracy repair, whole-app review, and Build log
+  - [Original plan](docs/PLAN.md) — historical original build plan, now superseded
   - [All documents →](docs/)
 
 A Mac menu bar widget + local dashboard that shows Anthony everything about his AI

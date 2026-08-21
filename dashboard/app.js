@@ -4,7 +4,7 @@
  * tab routing, and a 30s status poll that re-renders whichever tab is active.
  * Vanilla JS ES modules, no build step, no framework.
  */
-import { fetchJson } from './lib.js';
+import { fetchJson, tabKeyForNavigation } from './lib.js';
 import { renderOverview } from './tabs/overview.js';
 import { renderClaude } from './tabs/claude.js';
 import { renderCodex } from './tabs/codex.js';
@@ -66,6 +66,7 @@ function initTheme() {
 // matching design/components/tabs.
 // ---------------------------------------------------------------------
 let activeTabKey = 'overview';
+let pendingTabFocusKey = null;
 
 function tabFromHash() {
   const key = (location.hash || '').replace(/^#/, '');
@@ -85,6 +86,22 @@ function renderTabList() {
     btn.addEventListener('click', () => {
       const key = btn.getAttribute('data-tab-key');
       if (key && key !== activeTabKey) location.hash = key;
+    });
+    btn.addEventListener('keydown', (event) => {
+      const nextKey = tabKeyForNavigation(
+        activeTabKey,
+        event.key,
+        TABS.map((tab) => tab.key),
+      );
+      if (!nextKey) return;
+      event.preventDefault();
+      pendingTabFocusKey = nextKey;
+      if (nextKey === activeTabKey) {
+        document.getElementById(`tab-${nextKey}`)?.focus();
+        pendingTabFocusKey = null;
+      } else {
+        location.hash = nextKey;
+      }
     });
   });
 }
@@ -113,6 +130,10 @@ function onHashChange() {
   activeTabKey = tabFromHash();
   renderTabList();
   renderActiveTab();
+  if (pendingTabFocusKey) {
+    document.getElementById(`tab-${pendingTabFocusKey}`)?.focus();
+    pendingTabFocusKey = null;
+  }
 }
 
 // ---------------------------------------------------------------------
