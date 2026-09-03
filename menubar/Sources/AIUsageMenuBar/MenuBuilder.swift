@@ -7,22 +7,11 @@ import AppKit
 /// timer and renders everything defensively so malformed/missing JSON never
 /// crashes the app.
 final class MenuController: NSObject, NSMenuDelegate {
-    /// Display order, left to right.
-    private let providerOrder = ["claude", "codex", "antigravity"]
-
-    /// Which app each provider name opens on left-click.
-    private let bundleIds: [String: String] = [
-        "claude": "com.anthropic.claudefordesktop",
-        "codex": "com.openai.codex",          // the ChatGPT desktop app — Codex's home
-        "antigravity": "com.google.antigravity",
-    ]
-
-    /// The initial drawn inside each provider's ring in the merged menu-bar item.
-    private let providerLetters: [String: String] = [
-        "claude": "C",
-        "codex": "X",
-        "antigravity": "A",
-    ]
+    /// Display order, letters, and target apps are shared with the desktop
+    /// sheep so the two surfaces can never disagree. See ProviderInsight.
+    private let providerOrder = ProviderInsight.order
+    private let bundleIds = ProviderInsight.bundleIds
+    private let providerLetters = ProviderInsight.letters
 
     /// ONE status item holding all three rings. Three separate items cost about
     /// three times the width, which matters on a notched MacBook.
@@ -32,6 +21,9 @@ final class MenuController: NSObject, NSMenuDelegate {
     private let statusPath: String
     private var lastStatus: Status?
     private let notifications: NotificationBridge
+    /// The floating desktop sheep. Fed from this class's existing refresh so
+    /// status.json is read once per cycle, not twice.
+    private let pets: PetController
 
     private let titleFont = NSFont.systemFont(ofSize: 13, weight: .regular)
     private let fallbackDashboardURL = "http://127.0.0.1:8990"
@@ -40,11 +32,14 @@ final class MenuController: NSObject, NSMenuDelegate {
         statusPath = ProcessInfo.processInfo.environment["AI_USAGE_STATUS_PATH"]
             ?? "/Users/anthony/Projects/ai-usage-dashboard/data/status.json"
         // The collector queues notifications beside status.json.
-        notifications = NotificationBridge(
-            queuePath: (statusPath as NSString).deletingLastPathComponent + "/notify-queue.json"
-        )
+        let queuePath = (statusPath as NSString).deletingLastPathComponent + "/notify-queue.json"
+        notifications = NotificationBridge(queuePath: queuePath)
+        pets = PetController(notifyQueuePath: queuePath)
         super.init()
         notifications.requestAuthorization()
+
+        pets.onOpenDashboard = { [weak self] in self?.openDashboard() }
+        pets.onQuit = { [weak self] in self?.quit() }
 
         detailMenu.delegate = self
         detailMenu.autoenablesItems = false
@@ -54,6 +49,7 @@ final class MenuController: NSObject, NSMenuDelegate {
         statusItem = item
 
         refresh()
+        pets.restoreVisibility()
 
         let t = Timer(timeInterval: 30, target: self, selector: #selector(refresh), userInfo: nil, repeats: true)
         t.tolerance = 5
@@ -84,6 +80,8 @@ final class MenuController: NSObject, NSMenuDelegate {
         lastStatus = status
         updateStatusItems(status)
         notifications.drainQueue()
+        pets.update(status: status,
+                    stale: status == nil || StatusHelpers.isStale(generatedAt: status?.generatedAt))
     }
 
     // MARK: - Menu-bar items (name + ring)
@@ -145,68 +143,15 @@ final class MenuController: NSObject, NSMenuDelegate {
         return (CGFloat(remaining / 100.0), MenuTheme.remainingColor(remaining), true)
     }
 
-    /// The window whose percentage represents the provider's ring:
-    ///   - Claude shows its weekly window once it reaches 90% utilization;
-    ///     otherwise it shows its 5-hour window (key "five_hour").
-    ///   - Antigravity always prefers its Gemini pool.
-    ///   - Codex prefers a non-Spark window so Spark usage stays separate.
+    /// The window whose percentage represents the provider's ring. The rules
+    /// live in ProviderInsight so the sheep pick the same window.
     private func primaryWindow(name: String, provider p: Provider?) -> Window? {
-        let live = (p?.windows ?? []).filter { $0.expired != true && $0.suspect != true && $0.utilization != nil }
-        if name == "claude" {
-            let weekly = live.first(where: { $0.key == "seven_day" })
-                ?? live.first(where: { $0.label?.lowercased().contains("week") ?? false })
-            if let weekly = weekly, let u = weekly.utilization, u >= 90.0 {
-                return weekly
-            }
-            if let fiveHour = live.first(where: { $0.key == "five_hour" }) {
-                return fiveHour
-            }
-            if let fiveHour = live.first(where: { $0.label == "5-hour" }) {
-                return fiveHour
-            }
-            return weekly ?? live.max { ($0.utilization ?? 0) < ($1.utilization ?? 0) }
-        }
-        if name == "antigravity", let gem = live.first(where: { $0.key == "gemini_bucket" }) {
-            return gem
-        }
-        if name == "codex" {
-            let nonSparkWindows = live.filter { !isSparkWindow($0) }
-            if let primary = nonSparkWindows.max(by: { ($0.utilization ?? 0) < ($1.utilization ?? 0) }) {
-                return primary
-            }
-        }
-        return live.max { ($0.utilization ?? 0) < ($1.utilization ?? 0) }
+        ProviderInsight.primaryWindow(name: name, provider: p)
     }
 
-    private func isSparkWindow(_ window: Window) -> Bool {
-        // Returns true for any window that belongs to Codex Spark usage tracking.
-        // These windows keep Spark quota separate from the primary Codex indicator.
-        let key = window.key?.lowercased() ?? ""
-        let label = window.label?.lowercased() ?? ""
-        return key.contains("spark") || label.contains("spark")
-    }
-
-    /// Live windows that are effectively maxed out (>= 99.5%). "Live" means
-    /// not expired, not suspect, and has a utilization value.
-    private func maxedWindows(provider p: Provider?) -> [Window] {
-        (p?.windows ?? []).filter {
-            $0.expired != true && $0.suspect != true &&
-            ($0.utilization ?? 0) >= 99.5
-        }
-    }
-
-    /// Among the maxed windows, the one that binds longest — the latest
-    /// resetsAt that we can actually parse. Windows with nil/unparseable
-    /// resetsAt can't be the binding window (we'd have nothing to count down).
+    /// Among the provider's maxed-out windows, the one that binds longest.
     private func bindingMaxedWindow(provider p: Provider?) -> Window? {
-        let maxed = maxedWindows(provider: p)
-        return maxed
-            .compactMap { w -> (Window, Date)? in
-                guard let d = StatusHelpers.parseISO(w.resetsAt) else { return nil }
-                return (w, d)
-            }
-            .max { $0.1 < $1.1 }
-            .map { $0.0 }
+        ProviderInsight.bindingMaxedWindow(provider: p)
     }
 
     // MARK: - Clicks
@@ -300,6 +245,11 @@ final class MenuController: NSObject, NSMenuDelegate {
             detailMenu.addItem(reauth)
         }
 
+        let petsItem = NSMenuItem(title: pets.isVisible ? "Hide Desktop Sheep" : "Show Desktop Sheep",
+                                  action: #selector(togglePets), keyEquivalent: "")
+        petsItem.target = self
+        detailMenu.addItem(petsItem)
+
         let open = NSMenuItem(title: "Open Dashboard", action: #selector(openDashboard), keyEquivalent: "d")
         open.target = self
         detailMenu.addItem(open)
@@ -329,6 +279,14 @@ final class MenuController: NSObject, NSMenuDelegate {
         var error: NSDictionary?
         if let appleScript = NSAppleScript(source: script) {
             appleScript.executeAndReturnError(&error)
+        }
+    }
+
+    @objc private func togglePets() {
+        pets.toggle()
+        if pets.isVisible {
+            pets.update(status: lastStatus,
+                        stale: lastStatus == nil || StatusHelpers.isStale(generatedAt: lastStatus?.generatedAt))
         }
     }
 

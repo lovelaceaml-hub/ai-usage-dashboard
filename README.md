@@ -51,7 +51,9 @@ subscription usage in one place:
 - `collector/` — a small always-running program (Node.js, zero dependencies) that gathers
   the data, stores it in `data/usage.db` (SQLite), writes `data/status.json`, serves the
   dashboard at http://127.0.0.1:8990, and fires notifications.
-- `menubar/` — a tiny native Mac menu bar app (Swift) that shows e.g. `C 63% · X 56% · A 23%`.
+- `menubar/` — a tiny native Mac menu bar app (Swift) that shows e.g. `C 63% · X 56% · A 23%`,
+  and the three winged desktop sheep that float above every app and Space with the same
+  numbers always visible under them (see the User Manual).
 - `dashboard/` — the web dashboard the menu bar opens.
 - `design/` — the visual design system, kept in sync with the "AI Usage Dashboard" project
   on claude.ai/design.

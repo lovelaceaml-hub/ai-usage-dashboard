@@ -88,6 +88,57 @@ to that).
 items left or right in your menu bar, just like rearranging any other menu bar icon on
 a Mac.
 
+## The desktop sheep
+
+Three little winged sheep float above everything on your screen: one for Claude, one for
+Codex, one for Antigravity. They follow you to every desktop and stay visible over
+full-screen apps, so the numbers are always there without you opening anything.
+
+**Reading them at a glance.** Under each sheep is a pill that always shows the
+percentage of that provider's main limit you have used, with a bar that fills as it goes:
+green while you have room, orange past 70%, red past 90%. The sheep itself carries the
+same news without any reading at all:
+
+| The sheep is | It means |
+| --- | --- |
+| Flying high, wings beating, wide awake | More than half your headroom is left |
+| Airborne but calmer | You are past the halfway mark |
+| Flying low and slow, eyes half shut | 20% or less is left |
+| Landed, wings folded, asleep with "z"s | That limit is used up |
+| Faded, with a question mark | No usable number right now, so it is not pretending |
+
+Each sheep wears a collar in its provider's colour with its initial on the tag: C for
+Claude, X for Codex, A for Antigravity, matching the rings in your menu bar.
+
+**They talk.** A speech bubble pops up when something actually changes:
+
+- A provider crosses 70%, 90%, or runs out entirely.
+- A window resets and your headroom comes back.
+- A number stops being readable, so you know the sheep has gone blind rather than quiet.
+- Anything the collector would have sent you as a notification banner, said out loud in
+  a bubble too.
+- Every 15 minutes, a short check-in from whichever provider is tightest.
+
+Only one sheep talks at a time and each bubble fades after about 9 seconds, so it never
+turns into a wall of text.
+
+**What you can do with them.**
+
+| Action | What happens |
+| --- | --- |
+| Hover a sheep | Its full status appears in a bubble: window, percent used, percent left, reset time |
+| Click a sheep | Same status, pinned for 10 seconds so you can read it after moving the mouse |
+| Double-click a sheep | Opens that provider's app |
+| Drag anywhere on the flock | Moves them; the spot is remembered next time |
+| Right-click | Open Dashboard, Hide Sheep, Move to Bottom Right, or Quit |
+
+**Turning them off and on.** Right-click any menu bar ring, then "Hide Desktop Sheep" or
+"Show Desktop Sheep". The choice sticks across restarts. They start out visible.
+
+**Where they live.** Bottom-right of your main screen by default, just above the Dock.
+If you drag them somewhere and later disconnect that display, they come back to the
+bottom right rather than getting stranded off-screen.
+
 ## The dashboard, tab by tab
 
 Clicking "Open Dashboard" opens a page in your browser at `http://127.0.0.1:8990` (this
