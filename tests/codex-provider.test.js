@@ -587,3 +587,131 @@ test('codex.collectLimits preserves explicit Spark window data', async (t) => {
     rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test('codex.collectLimits keeps the weekly Spark window instead of reporting only the empty 5-hour one', async (t) => {
+  const { collectLimits } = await import('../collector/providers/codex.js');
+  const tempDir = mkdtempSync(join(os.tmpdir(), 'codex-spark-weekly-'));
+  const sessionsDir = join(tempDir, 'sessions', '2026', '09', '03');
+  const fixturePath = join(sessionsDir, `rollout-${Date.now()}.jsonl`);
+  try {
+    mkdirSync(sessionsDir, { recursive: true });
+    // Verbatim shape of a real refused Spark turn recorded 2026-09-03: the 5-hour
+    // window is genuinely empty while the weekly window is exhausted.
+    writeFileSync(
+      fixturePath,
+      JSON.stringify({
+        type: 'event_msg',
+        timestamp: '2026-09-03T16:28:14Z',
+        payload: {
+          type: 'token_count',
+          rate_limits: {
+            limit_id: 'codex_bengalfox',
+            limit_name: 'GPT-5.3-Codex-Spark',
+            primary: { used_percent: 0.0, window_minutes: 300, resets_at: 1788496096 },
+            secondary: { used_percent: 100.0, window_minutes: 10080, resets_at: 1788907332 },
+          },
+        },
+      }) + '\n',
+      { encoding: 'utf8' }
+    );
+    const res = await collectLimits({
+      config: {
+        codexDir: tempDir,
+        providers: { codex: { scanHorizonHours: 100000 } },
+      },
+    });
+
+    const sparkFiveHour = res.windows.find((w) => w.key === 'spark');
+    assert.ok(sparkFiveHour, 'the 5-hour Spark window is still reported');
+    assert.strictEqual(sparkFiveHour.utilization, 0, '5-hour Spark window is genuinely empty');
+
+    const sparkWeekly = res.windows.find((w) => w.key === 'spark_weekly');
+    assert.ok(sparkWeekly, 'the weekly Spark window must not be dropped');
+    assert.strictEqual(sparkWeekly.utilization, 100, 'weekly Spark window is exhausted');
+    assert.strictEqual(sparkWeekly.label, 'Weekly GPT-5.3 Codex Spark');
+    assert.strictEqual(
+      sparkWeekly.resetsAt,
+      new Date(1788907332 * 1000).toISOString(),
+      'weekly Spark reset is the real one, not the 5-hour reset'
+    );
+
+    assert.strictEqual(
+      res.windows.some((w) => w.key === 'primary' || w.key === 'secondary'),
+      false,
+      'a Spark snapshot must not be reported as main-pool Codex usage'
+    );
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('codex.collectLimits surfaces the weekly Spark window and the provider limit flag from wham/usage', async (t) => {
+  const { collectLimits } = await import('../collector/providers/codex.js');
+  const tempDir = mkdtempSync(join(os.tmpdir(), 'codex-wham-spark-'));
+  const sessionsDir = join(tempDir, 'sessions', '2026', '09', '03');
+  const originalFetch = globalThis.fetch;
+  try {
+    mkdirSync(sessionsDir, { recursive: true });
+    writeFileSync(
+      join(tempDir, 'auth.json'),
+      JSON.stringify({ tokens: { access_token: 'test-token', account_id: 'test-account' } }),
+      { encoding: 'utf8' }
+    );
+    // A snapshot must exist or collectLimits throws before it ever reaches the network.
+    writeFileSync(
+      join(sessionsDir, `rollout-${Date.now()}.jsonl`),
+      JSON.stringify({
+        type: 'event_msg',
+        timestamp: '2026-09-03T16:28:14Z',
+        payload: {
+          type: 'token_count',
+          rate_limits: { primary: { used_percent: 5, window_minutes: 300, resets_at: 1788496096 } },
+        },
+      }) + '\n',
+      { encoding: 'utf8' }
+    );
+
+    // Verbatim shape returned by the live API on 2026-09-03 while Spark was refusing calls.
+    globalThis.fetch = async () => ({
+      ok: true,
+      json: async () => ({
+        plan_type: 'prolite',
+        rate_limit: {
+          primary_window: { used_percent: 100, limit_window_seconds: 604800, reset_at: 1788907331 },
+        },
+        additional_rate_limits: [
+          {
+            limit_name: 'GPT-5.3-Codex-Spark',
+            metered_feature: 'codex_bengalfox',
+            rate_limit: {
+              allowed: false,
+              limit_reached: true,
+              primary_window: { used_percent: 0, limit_window_seconds: 18000, reset_at: 1788497237 },
+              secondary_window: { used_percent: 100, limit_window_seconds: 604800, reset_at: 1788907331 },
+            },
+          },
+        ],
+      }),
+    });
+
+    const res = await collectLimits({
+      config: { codexDir: tempDir, providers: { codex: { scanHorizonHours: 100000 } } },
+    });
+    assert.strictEqual(res.source, 'wham_api', 'the network path is what production uses');
+
+    const sparkFiveHour = res.windows.find((w) => w.key === 'spark');
+    assert.ok(sparkFiveHour, '5-hour Spark window still reported');
+    assert.strictEqual(sparkFiveHour.utilization, 0);
+    assert.strictEqual(sparkFiveHour.limitReached, true, 'an empty window still reports the refusal');
+
+    const sparkWeekly = res.windows.find((w) => w.key === 'spark_weekly');
+    assert.ok(sparkWeekly, 'the weekly Spark window must not be dropped');
+    assert.strictEqual(sparkWeekly.utilization, 100);
+    assert.strictEqual(sparkWeekly.label, 'Weekly GPT-5.3 Codex Spark');
+    assert.strictEqual(sparkWeekly.resetsAt, new Date(1788907331 * 1000).toISOString());
+    assert.strictEqual(sparkWeekly.limitReached, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+});

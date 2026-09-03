@@ -165,11 +165,25 @@ function buildWindowsFromSnapshot(rateLimits, model) {
 
   const isSparkTurn = typeof model === "string" && model.toLowerCase().includes("spark");
 
+  // A Spark snapshot names itself in limit_name ("GPT-5.3-Codex-Spark"), which is
+  // more reliable than sniffing the turn's model string.
+  const limitName = typeof rateLimits.limit_name === "string" ? rateLimits.limit_name.toLowerCase() : "";
+  const isSparkSnapshot = limitName.includes("spark") || isSparkTurn;
+
   const knownKeys = ["primary", "secondary", "spark", "codex_spark", "gpt_5_3_codex_spark", "weekly_spark", "spark_weekly"];
   for (const key of knownKeys) {
     if (rateLimits[key]) {
       consumedKeys.add(key);
-      const effectiveKey = (key === "primary" && isSparkTurn && !rateLimits.spark) ? "spark" : key;
+      // In a Spark snapshot, primary and secondary describe the SPARK pool, not the
+      // main Codex pool, so both must be remapped. Mapping only primary dropped
+      // Spark's weekly window entirely: on 2026-09-03 the dashboard reported Spark
+      // at 0 percent (its empty 5-hour window) while the weekly window was at 100
+      // percent and the provider refused every Spark call for five more days.
+      let effectiveKey = key;
+      if (isSparkSnapshot && !rateLimits.spark) {
+        if (key === "primary") effectiveKey = "spark";
+        else if (key === "secondary") effectiveKey = "spark_weekly";
+      }
       const w = windowFromRateLimit(effectiveKey, rateLimits[key]);
       if (w) windows.push(w);
     }
@@ -432,8 +446,22 @@ async function fetchWhamUsage(codexDir) {
       if (!item || typeof item !== "object") continue;
       const name = (item.limit_name || item.metered_feature || "").toLowerCase();
       if (name.includes("spark")) {
-        const sparkWindow = normalizeWhamWindow("spark", item.rate_limit?.primary_window);
+        // The provider states availability outright. Carry it, because a percentage
+        // alone cannot express "this pool is refusing calls right now".
+        const limitReached =
+          item.rate_limit?.limit_reached === true || item.rate_limit?.allowed === false;
+        const mark = (w) => (w && limitReached ? { ...w, limitReached: true } : w);
+
+        const sparkWindow = mark(normalizeWhamWindow("spark", item.rate_limit?.primary_window));
         if (sparkWindow) windows.push(sparkWindow);
+        // Spark's SECONDARY window is the weekly one, and it is what actually gates
+        // Spark for days at a time. Reading only primary_window reported Spark at 0
+        // percent and fully available on 2026-09-03 while its weekly window sat at
+        // 100 percent and every Spark call was refused until 2026-09-08.
+        const sparkWeekly = mark(
+          normalizeWhamWindow("spark_weekly", item.rate_limit?.secondary_window)
+        );
+        if (sparkWeekly) windows.push(sparkWeekly);
       }
     }
   }

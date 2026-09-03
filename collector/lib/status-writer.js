@@ -24,6 +24,8 @@ import { CODEX_MODEL_CATALOG, formatModelName } from './model-catalog.js';
  * @property {number} utilization
  * @property {string|null} resetsAt
  * @property {number} [windowMinutes]
+ * @property {boolean} [limitReached]  Present (true) only when the provider itself reports
+ *   the window as unavailable, independent of its reported utilization.
  * @property {boolean} [suspect]  Present (true) only when the window's utilization looks
  *   frozen while local usage kept accumulating — see detectSuspectWindows.
  */
@@ -114,9 +116,14 @@ function providerHint(name, state, suspectSet) {
     // writes on every prompt is now the source, and it is live.
     if (meta.credentialsUnreadable) {
       if (state.stale || suspectSet.size) {
+        // Say TERMINAL. The statusline command only runs in the terminal TUI, so the
+        // desktop app updates nothing. On 2026-08-31 the old wording ("whenever a
+        // session is open") read as true to Anthony while he sat in the desktop app,
+        // and the numbers stayed frozen from Sat 1:44 PM until a terminal came up.
         return (
-          `Claude's numbers come from your own Claude Code sessions and have stopped ` +
-          `updating. They refresh whenever a session is open — start one to bring them back.`
+          `Claude's numbers are written by its statusline, which only runs in the ` +
+          `Terminal app. The desktop app does not update them. Open Terminal, run ` +
+          `claude, and leave it open for a minute to bring these numbers back.`
         );
       }
       return null;
@@ -586,6 +593,10 @@ export function buildStatus({ config, providerStates, db, alerts }) {
           resetsCountdown: formatCountdownWords(w.resetsAt, now),
         };
         if (w.windowMinutes !== undefined) win.windowMinutes = w.windowMinutes;
+        // The provider's own availability flag. A percentage cannot say "this pool
+        // is refusing calls right now", and a 0 percent window that is nonetheless
+        // refused is exactly the case that misled routing on 2026-09-03.
+        if (w.limitReached === true) win.limitReached = true;
         if (Array.isArray(w.models)) win.models = w.models;
         if (suspectSet.has(w.key)) win.suspect = true;
         return win;
