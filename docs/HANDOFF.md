@@ -14,9 +14,10 @@
 > falling back to the old 5-hour-only path when it is unavailable. Live verification
 > against the IDE's own panel: Gemini 5-hour 100% used, Gemini weekly 17% used,
 > Claude/GPT 5-hour 0% used, Claude/GPT weekly 45% used, all four resets matching.
-> **287 of 288 tests pass**; the one failure is a pre-existing `claude-auth-recovery`
-> expectation left behind by an uncommitted local edit to `scripts/refresh-claude-auth.sh`
-> and is unrelated to this change.
+> **All 299 tests pass.** A separate stale `claude-auth-recovery` expectation surfaced
+> during this work and was cleared in its own commit: the refresher had been calling a
+> perfectly good Claude sign-in "expired" and pointing Anthony at `/login`, and its test
+> still expected that wording.
 
 > **Same day, second half: Antigravity now has a "This week by model" list.** Anthony
 > asked for the one thing Claude and Codex have that Antigravity lacked. Antigravity
@@ -32,7 +33,7 @@
 > `antigravity_quota_attribution` and `antigravity_quota_cursor`; the status field is
 > `weeklyModels[].weeklyPercent` instead of `tokens`. The menu-bar card and the
 > Antigravity dashboard tab both render it, so the app was rebuilt and reinstalled via
-> `scripts/install.sh`. The list starts empty and fills in as the pools move.
+> `scripts/install.sh`. The list starts empty and fills in as the pools move. Suite 299/299.
 
 
 > **Newest first (2026-08-21): Claude's current structured limits are now parsed
