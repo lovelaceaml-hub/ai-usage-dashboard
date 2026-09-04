@@ -10,6 +10,9 @@ import {
   collectEvents,
   collectLimits,
   parsePsOutput,
+  parseAntigravityProcesses,
+  quotaSummaryWindows,
+  modelsByPoolFromUserStatus,
   parseLsofOutput,
   walkProto,
   decodeUserStatus,
@@ -32,6 +35,15 @@ function loadFixture(filename) {
 }
 
 const ANTIGRAVITY_FIXTURE = loadFixture('antigravity-userstatus.json');
+const QUOTA_SUMMARY_FIXTURE = loadFixture('antigravity-quota-summary.json');
+
+// A real `ps -axww -o pid=,command=` line from Antigravity 2.12, trimmed to the flags
+// discovery reads. The binary is `.../Resources/bin/language_server` — the rename from
+// `language_server_macos` is what broke live collection on 2026-09-03.
+const MODERN_PS_LINE =
+  '16078 /Applications/Antigravity.app/Contents/Resources/bin/language_server --standalone ' +
+  '--override_ide_name antigravity --csrf_token modern-csrf-1 --app_data_dir antigravity ' +
+  '--api_server_url https://generativelanguage.googleapis.com';
 
 // ============================================================================
 // Protobuf helpers for synthetic encoding
@@ -770,4 +782,97 @@ test('antigravity: extractCredits handles non-finite numbers', (t) => {
   assert.strictEqual('prompt' in credits, false, 'prompt omitted when monthly non-finite');
   assert.ok(credits.flow, 'flow included');
   assert.strictEqual(credits.flow.available, 0, 'NaN available coerced to 0');
+});
+
+// ============================================================================
+// Tests: parseAntigravityProcesses (binary rename + multiple candidates)
+// ============================================================================
+
+test('antigravity: finds the 2.12 language_server binary, not just language_server_macos', () => {
+  assert.deepStrictEqual(parseAntigravityProcesses(MODERN_PS_LINE), [
+    { pid: 16078, csrf: 'modern-csrf-1' },
+  ]);
+  // The single-result wrapper must see it too — this is the call discovery makes.
+  assert.deepStrictEqual(parsePsOutput(MODERN_PS_LINE), { pid: 16078, csrf: 'modern-csrf-1' });
+});
+
+test('antigravity: returns every candidate, -ide build first', () => {
+  const psOutput = [
+    MODERN_PS_LINE,
+    '5678 /old/path/language_server_macos --app_data_dir antigravity-ide --csrf_token ide-csrf-2',
+  ].join('\n');
+  assert.deepStrictEqual(parseAntigravityProcesses(psOutput), [
+    { pid: 5678, csrf: 'ide-csrf-2' },
+    { pid: 16078, csrf: 'modern-csrf-1' },
+  ]);
+});
+
+test("antigravity: ignores another vendor's language server", () => {
+  const psOutput = [
+    '111 /Applications/Windsurf.app/Contents/Resources/bin/language_server --app_data_dir windsurf --csrf_token nope',
+    '222 /somewhere/language_server_macos --csrf_token also-nope',
+  ].join('\n');
+  assert.deepStrictEqual(parseAntigravityProcesses(psOutput), []);
+});
+
+test('antigravity: no processes gives an empty list, never a partial record', () => {
+  assert.deepStrictEqual(parseAntigravityProcesses(''), []);
+  assert.deepStrictEqual(parseAntigravityProcesses('1234 /path/to/unrelated_binary'), []);
+});
+
+// ============================================================================
+// Tests: quotaSummaryWindows (the weekly limits)
+// ============================================================================
+
+test('antigravity: quota summary yields both 5-hour and both weekly windows', () => {
+  const windows = quotaSummaryWindows(QUOTA_SUMMARY_FIXTURE);
+  assert.deepStrictEqual(
+    windows.map((w) => [w.key, w.utilization, w.resetsAt]),
+    [
+      ['gemini_bucket', 100, '2026-09-04T02:21:19Z'],
+      ['gemini_weekly_bucket', 17, '2026-09-10T21:21:19Z'],
+      ['claude_gpt_bucket', 0, '2026-09-04T05:46:16Z'],
+      ['claude_gpt_weekly_bucket', 45, '2026-09-05T02:00:10Z'],
+    ]
+  );
+  assert.strictEqual(windows[1].label, 'Gemini models — weekly limit');
+  assert.strictEqual(windows[3].label, 'Claude & GPT models — weekly limit');
+});
+
+test('antigravity: an omitted remainingFraction is a spent bucket, not free headroom', () => {
+  // proto3 JSON drops a zero-valued field. GetUserStatus does exactly this for an
+  // exhausted pool (its quotaInfo arrives as resetTime alone), and reading that absence
+  // as "untouched" is what reported 3% used while every Gemini call was being refused.
+  // The quota summary happens to emit the explicit 0 today, but the same wire format
+  // permits the omission, so both readings must land on 100% used.
+  const payload = {
+    response: {
+      groups: [
+        {
+          displayName: 'Gemini Models',
+          buckets: [{ bucketId: 'gemini-5h', window: '5h', resetTime: '2026-09-04T02:21:19Z' }],
+        },
+      ],
+    },
+  };
+  const [gemini5h] = quotaSummaryWindows(payload);
+  assert.strictEqual(gemini5h.key, 'gemini_bucket');
+  assert.strictEqual(gemini5h.utilization, 100);
+});
+
+test('antigravity: quota summary lists each pool member model on its windows', () => {
+  const byPool = modelsByPoolFromUserStatus(ANTIGRAVITY_FIXTURE);
+  const windows = quotaSummaryWindows(QUOTA_SUMMARY_FIXTURE, byPool);
+  const gemini = windows.find((w) => w.key === 'gemini_weekly_bucket');
+  const thirdParty = windows.find((w) => w.key === 'claude_gpt_weekly_bucket');
+  assert.ok(gemini.models.length > 0);
+  assert.ok(gemini.models.every((m) => /gemini/i.test(m)));
+  assert.ok(thirdParty.models.every((m) => /claude|gpt/i.test(m)));
+});
+
+test('antigravity: an unusable quota payload returns null so the caller can fall back', () => {
+  assert.strictEqual(quotaSummaryWindows(null), null);
+  assert.strictEqual(quotaSummaryWindows({}), null);
+  assert.strictEqual(quotaSummaryWindows({ response: { groups: [] } }), null);
+  assert.strictEqual(quotaSummaryWindows({ response: { groups: [{ buckets: [] }] } }), null);
 });

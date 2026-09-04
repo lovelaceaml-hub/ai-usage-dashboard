@@ -1,4 +1,23 @@
-# Handoff — read this first (updated 2026-08-21, provider limits audited against live sources)
+# Handoff — read this first (updated 2026-09-03, Antigravity reads its real quota RPC)
+
+> **Newest first (2026-09-03): Antigravity's numbers were stale, and its weekly limits
+> were missing entirely.** Two separate causes. Antigravity 2.12 renamed its language
+> server from `language_server_macos` to plain `language_server`, so process discovery
+> found nothing on every poll and silently fell back to the cached `state.vscdb`
+> snapshot, which sat almost three hours behind reality (it reported the Gemini 5-hour
+> pool at 3% used while every Gemini call was being refused). Separately, `GetUserStatus`
+> only ever carried the 5-hour buckets, which is why the 2026-08-21 review correctly
+> removed the weekly bars as unsourced. The weekly limits do have a source: the
+> `RetrieveUserQuotaSummary` RPC on the same local port, which is what the IDE's own
+> limits panel reads. The provider now matches the binary by name at a path boundary,
+> tries every Antigravity language-server candidate, and takes its windows from that RPC,
+> falling back to the old 5-hour-only path when it is unavailable. Live verification
+> against the IDE's own panel: Gemini 5-hour 100% used, Gemini weekly 17% used,
+> Claude/GPT 5-hour 0% used, Claude/GPT weekly 45% used, all four resets matching.
+> **287 of 288 tests pass**; the one failure is a pre-existing `claude-auth-recovery`
+> expectation left behind by an uncommitted local edit to `scripts/refresh-claude-auth.sh`
+> and is unrelated to this change.
+
 
 > **Newest first (2026-08-21): Claude's current structured limits are now parsed
 > honestly.** The OAuth response added a `limits[]` list and also carried an internal

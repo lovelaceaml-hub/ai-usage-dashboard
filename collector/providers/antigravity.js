@@ -10,8 +10,11 @@
  * ps/lsof output.
  *
  * Two sources, tried in order:
- *   1. local_rpc     - the running Antigravity language server's own GetUserStatus RPC.
- *   2. state_vscdb   - a cached snapshot of the same payload, read from the IDE's own
+ *   1. local_rpc     - the running Antigravity language server's own RPCs:
+ *                       RetrieveUserQuotaSummary for the quota windows (the same four
+ *                       buckets the IDE's own limits panel shows) and GetUserStatus for
+ *                       the plan, credits, and model names.
+ *   2. state_vscdb   - a cached snapshot of the GetUserStatus payload, read from the IDE's own
  *                       sqlite state db when the IDE isn't running. state.vscdb also
  *                       contains refresh tokens under OTHER keys — we read only the
  *                       'antigravityUnifiedStateSync.userStatus' key, never anything else.
@@ -27,6 +30,7 @@ import { ProviderError } from '../lib/provider-error.js';
 const execFileAsync = promisify(execFile);
 
 const RPC_PATH = '/exa.language_server_pb.LanguageServerService/GetUserStatus';
+const QUOTA_RPC_PATH = '/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary';
 const RPC_TIMEOUT_MS = 3000;
 const USER_STATUS_KEY = 'antigravityUnifiedStateSync.userStatus';
 const MAX_WALK_DEPTH = 6;
@@ -58,11 +62,55 @@ export function _resetDiscoveryCache() {
 }
 
 /**
- * Finds the Antigravity language server line in `ps -axww -o pid=,command=` output and
- * extracts its pid + csrf token. Prefers a process started with
- * `--app_data_dir antigravity-ide`; falls back to the older `--app_data_dir antigravity`
- * (no "-ide" suffix) only when no antigravity-ide process exists — an old daily build may
- * still be running alongside the current one.
+ * Every Antigravity language-server process in `ps -axww -o pid=,command=` output, most
+ * preferred first, each with its pid + csrf token.
+ *
+ * A line qualifies when it runs a binary named `language_server` (Antigravity 2.12 and
+ * later, at .../Antigravity.app/Contents/Resources/bin/language_server) or the older
+ * `language_server_macos`, AND carries an Antigravity `--app_data_dir`. Matching only the
+ * old `language_server_macos` name is what silently broke live collection when the binary
+ * was renamed: discovery found nothing and every reading fell back to the cached vscdb
+ * snapshot. The `--app_data_dir` guard is what keeps another vendor's identically named
+ * language server (Windsurf, Codeium) out of the results.
+ *
+ * Order: `--app_data_dir antigravity-ide` first, then plain `--app_data_dir antigravity`.
+ * Both shapes have shipped and an old build can still be running beside the current one,
+ * so callers try each candidate in turn rather than trusting the first.
+ *
+ * Exported (pure) for tests.
+ *
+ * @param {string} psText
+ * @returns {Array<{pid: number, csrf: string}>}
+ */
+export function parseAntigravityProcesses(psText) {
+  if (!psText) return [];
+
+  const ide = [];
+  const legacy = [];
+  for (const line of String(psText).split('\n')) {
+    if (!/(?:^|[/\s])language_server(?:_macos)?(?=\s|$)/.test(line)) continue;
+    const isIde = /--app_data_dir\s+antigravity-ide(?:\s|$)/.test(line);
+    const isLegacy = !isIde && /--app_data_dir\s+antigravity(?:\s|$)/.test(line);
+    if (!isIde && !isLegacy) continue;
+
+    const trimmed = line.trim();
+    const spaceIdx = trimmed.indexOf(' ');
+    if (spaceIdx === -1) continue;
+    const pid = Number.parseInt(trimmed.slice(0, spaceIdx), 10);
+    if (!Number.isFinite(pid)) continue;
+
+    const csrfMatch = line.match(/--csrf_token[=\s]+(\S+)/);
+    if (!csrfMatch) continue;
+
+    (isIde ? ide : legacy).push({ pid, csrf: csrfMatch[1] });
+  }
+
+  return [...ide, ...legacy];
+}
+
+/**
+ * The single most preferred Antigravity language-server process, or null when none is
+ * running. Thin wrapper over parseAntigravityProcesses.
  *
  * Exported (pure) for tests.
  *
@@ -70,34 +118,8 @@ export function _resetDiscoveryCache() {
  * @returns {{pid: number, csrf: string}|null}
  */
 export function parsePsOutput(psText) {
-  if (!psText) return null;
-
-  let ideLine = null;
-  let legacyLine = null;
-  for (const line of String(psText).split('\n')) {
-    if (!line.includes('language_server_macos')) continue;
-    if (/--app_data_dir\s+antigravity-ide(?:\s|$)/.test(line)) {
-      ideLine = line;
-      break; // preferred match — stop looking
-    }
-    if (!legacyLine && /--app_data_dir\s+antigravity(?:\s|$)/.test(line)) {
-      legacyLine = line;
-    }
-  }
-
-  const chosen = ideLine || legacyLine;
-  if (!chosen) return null;
-
-  const trimmed = chosen.trim();
-  const spaceIdx = trimmed.indexOf(' ');
-  if (spaceIdx === -1) return null;
-  const pid = Number.parseInt(trimmed.slice(0, spaceIdx), 10);
-  if (!Number.isFinite(pid)) return null;
-
-  const csrfMatch = chosen.match(/--csrf_token[=\s]+(\S+)/);
-  if (!csrfMatch) return null;
-
-  return { pid, csrf: csrfMatch[1] };
+  const [first] = parseAntigravityProcesses(psText);
+  return first || null;
 }
 
 /**
@@ -133,9 +155,9 @@ export function parseLsofOutput(lsofText) {
  * @param {string} csrf
  * @returns {Promise<object|null>}
  */
-async function tryRpcCall(port, csrf) {
+async function postRpc(port, csrf, rpcPath) {
   try {
-    const res = await fetch(`http://127.0.0.1:${port}${RPC_PATH}`, {
+    const res = await fetch(`http://127.0.0.1:${port}${rpcPath}`, {
       method: 'POST',
       headers: {
         'Connect-Protocol-Version': '1',
@@ -147,11 +169,34 @@ async function tryRpcCall(port, csrf) {
     });
     if (res.status !== 200) return null;
     const json = await res.json();
-    if (!json || typeof json !== 'object' || !json.userStatus) return null;
-    return json;
+    return json && typeof json === 'object' ? json : null;
   } catch {
     return null;
   }
+}
+
+async function tryRpcCall(port, csrf) {
+  const json = await postRpc(port, csrf, RPC_PATH);
+  if (!json || !json.userStatus) return null;
+  return json;
+}
+
+/**
+ * Asks the language server for the quota summary that backs the IDE's own limits panel:
+ * one group per model family, each with a weekly and a 5-hour bucket. Returns null when
+ * the RPC is unavailable (older build, server not reachable) so the caller can fall back
+ * to the per-model quotas in GetUserStatus, which carry the 5-hour buckets only.
+ *
+ * Only ever called with a port + csrf that GetUserStatus has already answered on.
+ *
+ * @param {number} port
+ * @param {string} csrf
+ * @returns {Promise<object|null>}
+ */
+async function tryQuotaSummaryCall(port, csrf) {
+  const json = await postRpc(port, csrf, QUOTA_RPC_PATH);
+  if (!json || !json.response || !Array.isArray(json.response.groups)) return null;
+  return json;
 }
 
 /** Runs ps + lsof, tries every candidate port, and caches the first one that answers. */
@@ -165,31 +210,32 @@ async function discoverAndFetch(ctx) {
     return null;
   }
 
-  const discovered = parsePsOutput(psText);
-  if (!discovered) return null; // no antigravity language server running
+  const candidates = parseAntigravityProcesses(psText);
+  if (candidates.length === 0) return null; // no antigravity language server running
 
-  let lsofText;
-  try {
-    const { stdout } = await execFileAsync('lsof', [
-      '-nP',
-      '-iTCP',
-      '-sTCP:LISTEN',
-      '-a',
-      '-p',
-      String(discovered.pid),
-    ]);
-    lsofText = stdout;
-  } catch (err) {
-    ctx?.log?.('warn', `antigravity: lsof failed: ${(err && err.message) || err}`);
-    return null;
-  }
+  for (const candidate of candidates) {
+    let lsofText;
+    try {
+      const { stdout } = await execFileAsync('lsof', [
+        '-nP',
+        '-iTCP',
+        '-sTCP:LISTEN',
+        '-a',
+        '-p',
+        String(candidate.pid),
+      ]);
+      lsofText = stdout;
+    } catch (err) {
+      ctx?.log?.('warn', `antigravity: lsof failed: ${(err && err.message) || err}`);
+      continue;
+    }
 
-  const ports = parseLsofOutput(lsofText);
-  for (const port of ports) {
-    const json = await tryRpcCall(port, discovered.csrf);
-    if (json) {
-      discoveryCache = { pid: discovered.pid, port, csrf: discovered.csrf };
-      return json;
+    for (const port of parseLsofOutput(lsofText)) {
+      const json = await tryRpcCall(port, candidate.csrf);
+      if (json) {
+        discoveryCache = { pid: candidate.pid, port, csrf: candidate.csrf };
+        return json;
+      }
     }
   }
   return null;
@@ -452,6 +498,8 @@ function familyForLabel(label) {
 
 function labelForBucketKey(key) {
   if (key === 'gemini_bucket') return 'Gemini models — 5-hour limit';
+  if (key === 'gemini_weekly_bucket') return 'Gemini models — weekly limit';
+  if (key === 'claude_gpt_weekly_bucket') return 'Claude & GPT models — weekly limit';
   if (/^gemini_bucket_\d+$/.test(key)) return 'Gemini models — additional 5-hour limit';
   if (key === 'claude_gpt_bucket') return 'Claude & GPT models — 5-hour limit';
   if (/^claude_gpt_bucket_\d+$/.test(key)) return 'Claude & GPT models — additional 5-hour limit';
@@ -468,6 +516,8 @@ function labelForBucketKey(key) {
  */
 function rankForKey(key) {
   if (key === 'gemini_bucket') return 0;
+  if (key === 'gemini_weekly_bucket') return 50;
+  if (key === 'claude_gpt_weekly_bucket') return 150;
   const geminiMatch = /^gemini_bucket_(\d+)$/.exec(key);
   if (geminiMatch) return Number(geminiMatch[1]);
   if (key === 'claude_gpt_bucket') return 100;
@@ -476,6 +526,122 @@ function rankForKey(key) {
   const match = /^bucket_(\d+)$/.exec(key);
   if (match) return 200 + Number(match[1]);
   return Infinity;
+}
+
+/** The quota pool a model label belongs to: 'gemini', 'claude_gpt', or 'other'. */
+function poolForLabel(label) {
+  const family = familyForLabel(label);
+  if (family === 'gemini') return 'gemini';
+  if (family === 'claude' || family === 'gpt') return 'claude_gpt';
+  return 'other';
+}
+
+/**
+ * The model labels the IDE currently offers, grouped by quota pool. Used to list the
+ * member models under each quota bar; unlike mapRpcUserStatus this keeps models that
+ * carry no quotaInfo of their own, because they still draw on their pool's limit.
+ *
+ * Exported (pure) for tests.
+ *
+ * @param {object} json  parsed GetUserStatus response body
+ * @returns {Record<string, string[]>}
+ */
+export function modelsByPoolFromUserStatus(json) {
+  const configs = json?.userStatus?.cascadeModelConfigData?.clientModelConfigs;
+  const byPool = {};
+  if (!Array.isArray(configs)) return byPool;
+
+  for (const c of configs) {
+    if (!c || typeof c !== 'object' || typeof c.label !== 'string') continue;
+    const pool = poolForLabel(c.label);
+    if (!byPool[pool]) byPool[pool] = [];
+    if (!byPool[pool].includes(c.label)) byPool[pool].push(c.label);
+  }
+  return byPool;
+}
+
+/** The quota pool a RetrieveUserQuotaSummary group belongs to. */
+function poolForQuotaGroup(group) {
+  const text = `${group?.displayName || ''} ${group?.description || ''}`;
+  const bucketIds = Array.isArray(group?.buckets)
+    ? group.buckets.map((b) => String(b?.bucketId || '')).join(' ')
+    : '';
+  if (/gemini/i.test(text) || /\bgemini\b/i.test(bucketIds)) return 'gemini';
+  if (/claude|gpt/i.test(text) || /\b3p\b/i.test(bucketIds)) return 'claude_gpt';
+  return 'other';
+}
+
+/**
+ * Maps RetrieveUserQuotaSummary into limit windows. This is the RPC behind the IDE's own
+ * limits panel and the ONLY source that reports Antigravity's weekly limits — the
+ * per-model quotaInfo in GetUserStatus carries the 5-hour buckets alone, which is why
+ * weekly was previously missing rather than merely wrong.
+ *
+ * `remainingFraction` is the fraction REMAINING; utilization = (1 - remaining) * 100. Per
+ * proto3 JSON semantics a bucket that omits `remainingFraction` is at exactly 0 remaining
+ * (100% utilization) — that is how a fully spent 5-hour bucket arrives, so a missing value
+ * must never be read as untouched headroom.
+ *
+ * Returns null when the payload carries no usable bucket, so the caller can fall back to
+ * the per-model 5-hour buckets rather than publish an empty window list.
+ *
+ * Exported (pure) for tests.
+ *
+ * @param {object} json  parsed RetrieveUserQuotaSummary response body
+ * @param {Record<string, string[]>} [modelsByPool]  member models per pool, for display
+ * @returns {Array<{key: string, label: string, utilization: number, resetsAt: string|null, models: string[]}>|null}
+ */
+export function quotaSummaryWindows(json, modelsByPool = {}) {
+  const groups = json?.response?.groups;
+  if (!Array.isArray(groups) || groups.length === 0) return null;
+
+  const windows = [];
+  const usedKeys = new Set();
+  let otherCounter = 0;
+
+  for (const group of groups) {
+    if (!group || !Array.isArray(group.buckets)) continue;
+    const pool = poolForQuotaGroup(group);
+
+    for (const bucket of group.buckets) {
+      if (!bucket || typeof bucket !== 'object') continue;
+      const window = String(bucket.window || '').toLowerCase();
+
+      let key;
+      if (pool === 'other') {
+        otherCounter += 1;
+        key = `bucket_${otherCounter}`;
+      } else if (window === 'weekly') {
+        key = `${pool}_weekly_bucket`;
+      } else if (window === '5h') {
+        key = `${pool}_bucket`;
+      } else {
+        // An unrecognised window length still describes a real limit; keep it, keyed by
+        // its own bucketId so it can never collide with the two known windows.
+        const slug = String(bucket.bucketId || 'window').replace(/[^a-z0-9]+/gi, '_').toLowerCase();
+        key = `${pool}_${slug}_bucket`;
+      }
+      if (usedKeys.has(key)) continue; // a duplicate signature is not a second limit
+      usedKeys.add(key);
+
+      const remaining =
+        typeof bucket.remainingFraction === 'number' && Number.isFinite(bucket.remainingFraction)
+          ? bucket.remainingFraction
+          : 0;
+
+      windows.push({
+        key,
+        label: labelForBucketKey(key),
+        utilization: Math.max(0, Math.min(100, Math.round((1 - remaining) * 100))),
+        resetsAt: bucket.resetTime || null,
+        models: [...(modelsByPool[pool] || [])],
+      });
+    }
+  }
+
+  if (windows.length === 0) return null;
+  windows.sort((a, b) => rankForKey(a.key) - rankForKey(b.key));
+  return windows;
 }
 
 /**
@@ -625,7 +791,16 @@ export async function collectLimits(ctx) {
 
   if (rpcJson) {
     const models = mapRpcUserStatus(rpcJson);
-    const windows = bucketWindows(models);
+    // The quota summary is the same RPC the IDE's own limits panel reads, and the only
+    // source of the weekly limits. It runs on the port GetUserStatus just answered on, so
+    // it costs one extra local request; if it fails we still publish the 5-hour buckets
+    // that GetUserStatus carries rather than dropping the reading entirely.
+    const quotaJson = discoveryCache
+      ? await tryQuotaSummaryCall(discoveryCache.port, discoveryCache.csrf)
+      : null;
+    const windows =
+      quotaSummaryWindows(quotaJson, modelsByPoolFromUserStatus(rpcJson)) ||
+      bucketWindows(models);
     const userTier = rpcJson.userStatus?.userTier;
     const plan = (userTier && (userTier.description || userTier.name)) || null;
     return {

@@ -76,8 +76,14 @@ Antigravity, one pooled bucket shared by several models.
 | `windowMinutes` | number (optional) | Present only when the provider reports a window length. Labels must follow this value: 300 minutes is 5-hour, 10080 is weekly, and an omitted/unknown duration gets a neutral “limit” label rather than an invented cadence. |
 | `models` | string[] (optional) | Present only for pooled windows shared by more than one model (Antigravity's buckets) — names which models draw from this window. Omitted entirely for providers that don't send it (Claude, Codex). |
 
-Antigravity exposes only its source-backed 5-hour family pools. It has no weekly window,
-so `gemini_weekly_bucket` and `claude_gpt_weekly_bucket` are invalid contract keys.
+Antigravity exposes four source-backed family pools: a 5-hour and a weekly window for
+Gemini models (`gemini_bucket`, `gemini_weekly_bucket`) and the same pair for the Claude
+and GPT models it hosts (`claude_gpt_bucket`, `claude_gpt_weekly_bucket`). All four come
+from `RetrieveUserQuotaSummary`, the RPC behind the IDE's own limits panel (corrected
+2026-09-03; the weekly pair was previously listed as invalid because the older
+`GetUserStatus` source carries the 5-hour buckets alone). When only the older source is
+available, such as the cached `state_vscdb` snapshot, the two 5-hour windows appear and
+the weekly pair is absent rather than reported as zero.
 
 ## Menubar block (`menubar`)
 

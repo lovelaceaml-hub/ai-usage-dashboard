@@ -179,23 +179,41 @@ thread settings, speed mode comes from the service tier when available, and
 second use the locally measured generation interval after the first token; they are
 measurements, not an OpenAI performance promise.
 
-## Antigravity — quota percentages + resets (authoritative, verified live 2026-07-16)
+## Antigravity — quota percentages + resets (authoritative, verified live 2026-09-03)
 
 Two sources, tried in order by `collector/providers/antigravity.js`:
 
 1. **Local language-server RPC (`local_rpc`, primary — live, no login needed).**
    The running Antigravity IDE ships its own background "language server" process that
    answers quota questions on localhost. Discovery each poll (cached until it fails):
-   - `ps -axww -o pid=,command=` → the line containing `language_server_macos` AND
-     `--app_data_dir antigravity-ide` (an old daily build registers as plain
-     `antigravity` — only used if no `-ide` process exists). Extract pid + the
-     `--csrf_token` value (NEVER logged or persisted).
+   - `ps -axww -o pid=,command=` → every line running a binary named `language_server`
+     or the older `language_server_macos` AND carrying an Antigravity `--app_data_dir`
+     (`antigravity-ide` first, then plain `antigravity`). Extract pid + the
+     `--csrf_token` value (NEVER logged or persisted). Each candidate is tried in turn.
+     **Live finding (2026-09-03): Antigravity 2.12 renamed the binary.** It now runs
+     `/Applications/Antigravity.app/Contents/Resources/bin/language_server` with
+     `--app_data_dir antigravity`. Matching only the old `language_server_macos` name
+     made discovery fail silently on every poll, so every reading fell through to the
+     cached `state_vscdb` snapshot and could sit hours behind the truth. Match the
+     binary name at a path boundary and keep the `--app_data_dir` guard, which is what
+     keeps another vendor's identically named language server out.
    - `lsof -nP -iTCP -sTCP:LISTEN -a -p <pid>` → candidate ports. One port is
      HTTPS-only and rejects plain HTTP with a 400 — the provider just tries the next.
    - `POST http://127.0.0.1:<port>/exa.language_server_pb.LanguageServerService/GetUserStatus`
      headers `Connect-Protocol-Version: 1`, `Content-Type: application/json`,
      `X-Codeium-Csrf-Token: <csrf>`, body `{}`.
-   - Response: `userStatus.cascadeModelConfigData.clientModelConfigs[]`, each
+   - **The quota windows come from a second RPC on the same port:**
+     `RetrieveUserQuotaSummary`, same headers and empty body. This is the RPC behind the
+     IDE's own limits panel, and it is the only source of Antigravity's WEEKLY limits.
+     Response: `response.groups[]`, one group per model family
+     (`Gemini Models`, `Claude and GPT models`), each with `buckets[]` of
+     `{bucketId, window: "weekly" | "5h", remainingFraction, resetTime}` —
+     `gemini-weekly`, `gemini-5h`, `3p-weekly`, `3p-5h`. Verified live 2026-09-03
+     against the IDE's own panel: Gemini weekly 83% remaining, Gemini 5-hour 0%
+     remaining, Claude/GPT weekly 55% remaining, Claude/GPT 5-hour 100% remaining.
+     `GetUserStatus` is still fetched, for the plan name, the credit pools, the model
+     names listed under each bar, and as the 5-hour-only fallback if this RPC fails.
+   - `GetUserStatus` response: `userStatus.cascadeModelConfigData.clientModelConfigs[]`, each
      `{label, quotaInfo: {remainingFraction, resetTime}}`, plus
      `userStatus.userTier.description` ("Google AI Pro").
      **`remainingFraction` is the fraction REMAINING** — utilization = (1 − remaining) × 100.

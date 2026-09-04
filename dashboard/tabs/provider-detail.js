@@ -163,7 +163,7 @@ function renderAntigravityCredits(credits) {
     const utilization = monthly > 0 ? Math.max(0, Math.min(100, (1 - available / monthly) * 100)) : null;
     const desc = `${available.toLocaleString('en-US')} of ${monthly.toLocaleString('en-US')} monthly ${noun} credits left. ` +
       `These pools reset with the billing month — Antigravity doesn't publish the date — and are separate from the ` +
-      `5-hour quotas above. (Credit tracking may not be active on this plan.)`;
+      `5-hour and weekly quotas above. (Credit tracking may not be active on this plan.)`;
     return `<div class="dash-stack">
       ${limitGaugeBar({ label, pct: utilization, resetsAt: null })}
       <p class="dash-section__desc">${escapeHtml(desc)}</p>

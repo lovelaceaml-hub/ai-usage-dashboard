@@ -28,10 +28,11 @@ subscription usage in one place:
   GPT-5.6 Luna, GPT-5.5, GPT-5.4 Mini, GPT-5.3 Codex Spark, and Internal auto review.
   The dashboard also shows locally measured effort, first-token time, turn duration, and
   output speed when the source provides enough data.
-- **Antigravity (Google AI Pro)** — live quota bars for each model pool (Gemini models
-  share one pool; Claude + GPT models share another) with exact reset times, read from
-  the Antigravity IDE's own local status endpoint — chips under each bar show exactly
-  which models it covers, plus a Monthly credits section for the plan's credit pools.
+- **Antigravity (Google AI Pro)** — live quota bars for all four of its limits: a 5-hour
+  and a weekly limit for the Gemini models, and the same pair for the Claude + GPT models
+  it hosts, each with its exact reset time, read from the same local endpoint the
+  Antigravity IDE's own limits panel uses — chips under each bar show exactly which models
+  it covers, plus a Monthly credits section for the plan's credit pools.
 - **Honest by design** — a number is only shown as current when it really is: expired
   windows and values that have stopped moving upstream render as "–%" with a plain
   explanation ("official number looks stuck, awaiting fresh data"), fake reset times are
