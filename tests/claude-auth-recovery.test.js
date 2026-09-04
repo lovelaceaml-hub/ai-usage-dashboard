@@ -199,10 +199,16 @@ test('a failing refresh logs what the CLI actually said, with secrets masked', (
   assert.ok(!res.log.includes('SHOULDNOTAPPEAR'), 'token-shaped text must be masked out of the log');
 });
 
-test('an emptied credentials entry asks for a sign-in instead of retrying forever', (t) => {
+test('an emptied credentials entry stops retrying and makes no claim about the sign-in', (t) => {
   // The 2026-08-05 outage: the Keychain record still existed but had expiresAt 0
   // and no refresh token, so every hourly run burned a CLI call, failed, and
   // logged "will retry next cycle" — twenty times, to nobody.
+  //
+  // Since 2026-08-30 that same shape is normal: the readable entry carries an access
+  // token with no refreshToken beside it while the CLI itself is signed in and working.
+  // So the script says plainly that there is nothing here it can renew, and it must NOT
+  // send Anthony to /login for a sign-in that isn't broken. `authenticated` is left null
+  // — deliberately neither true nor false — so the dashboard makes no claim either way.
   const sb = makeSandbox({
     expiresInMs: -1000,
     refreshToken: '',
@@ -213,8 +219,8 @@ test('an emptied credentials entry asks for a sign-in instead of retrying foreve
   const res = runRefresh(sb);
   assert.ok(!res.refreshed, 'a renewal without a refresh token cannot succeed; do not attempt it');
   assert.match(res.log, /no refresh token/);
-  assert.match(res.log, /\/login/);
-  assert.strictEqual(res.state.authenticated, false);
+  assert.ok(!/\/login/.test(res.log), 'must not tell Anthony to re-run /login when the sign-in is fine');
+  assert.strictEqual(res.state.authenticated, null);
 });
 
 test('a fresh token clears a stale authenticated:false left by an earlier failure', (t) => {

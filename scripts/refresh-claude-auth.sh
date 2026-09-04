@@ -384,8 +384,14 @@ if [ "$HAS_REFRESH_TOKEN" = "absent" ]; then
   exit 0
 fi
 if [ "$HAS_REFRESH_TOKEN" = "no" ]; then
-  log "[warn] the stored Claude credentials have no refresh token — this needs a sign-in: run claude in Terminal, then /login"
-  write_state_failed "Claude sign-in expired — open Terminal, run claude, then type /login"
+  # NOT an expired sign-in. Since 2026-08-30 the readable entry carries an access
+  # token with no refreshToken beside it, while the CLI itself signs in and runs
+  # normally (verified 2026-08-31: the Watchman's own probe returned OK, exit 0).
+  # Nothing here can be renewed, and calling it "expired" sent Anthony hunting a
+  # sign-in that was never broken. Treat it like the "absent" case above: say so
+  # plainly, and let the dashboard use the snapshot Claude Code writes itself.
+  log "[info] the readable Claude credentials carry no refresh token, so there is nothing this script can renew; the dashboard uses the statusline snapshot"
+  write_state_unknown "Claude Code does not keep a refreshable login where this app can read it"
   exit 0
 fi
 
