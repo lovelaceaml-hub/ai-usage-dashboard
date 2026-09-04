@@ -869,3 +869,97 @@ function publicTurnMetric(row) {
     completedAt: row.completed_at || row.started_at || null,
   };
 }
+
+/**
+ * Records one Antigravity weekly-quota reading and credits any movement since the last
+ * reading to the model that was selected at the time.
+ *
+ * Antigravity publishes no token counts, so this sampled attribution is the only per-model
+ * measurement available for it. Two rules keep it honest rather than merely plausible:
+ * a drop is credited to `selectedModel` ONLY when that model draws on the pool that
+ * actually moved, and a new weekly window (a changed `weekReset`) starts from a fresh
+ * baseline instead of counting the refill as usage. Everything it cannot place lands
+ * under the unattributed row (`model = ''`) so the total always adds up.
+ *
+ * @param {DatabaseSync} db
+ * @param {{pool: string, weekReset: string, remaining: number, selectedModel: string|null,
+ *          selectedModelPool: string|null, observedAt: string}} sample
+ * @returns {{credited: number, model: string}|null} the movement recorded, or null for none
+ */
+export function recordAntigravityQuotaSample(db, sample) {
+  const { pool, weekReset, remaining, selectedModel, selectedModelPool, observedAt } = sample;
+  if (!pool || !weekReset || !Number.isFinite(remaining)) return null;
+
+  const prev = db
+    .prepare('SELECT week_reset, remaining FROM antigravity_quota_cursor WHERE pool = ?')
+    .get(pool);
+
+  const setCursor = () =>
+    db
+      .prepare(
+        `INSERT INTO antigravity_quota_cursor (pool, week_reset, remaining, observed_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(pool) DO UPDATE SET
+           week_reset = excluded.week_reset,
+           remaining = excluded.remaining,
+           observed_at = excluded.observed_at`
+      )
+      .run(pool, weekReset, remaining, observedAt);
+
+  // First sighting, or the week rolled over: re-baseline, credit nothing.
+  if (!prev || prev.week_reset !== weekReset) {
+    setCursor();
+    return null;
+  }
+
+  // Below this the movement is smaller than the reading's own resolution; treating it as
+  // usage would turn provider rounding into invented consumption.
+  const MIN_MOVEMENT = 0.0005;
+  const consumed = (Number(prev.remaining) || 0) - remaining;
+  setCursor();
+  if (!(consumed >= MIN_MOVEMENT)) return null; // unchanged, or refilled
+
+  const model = selectedModel && selectedModelPool === pool ? selectedModel : '';
+  db.prepare(
+    `INSERT INTO antigravity_quota_attribution (week_reset, pool, model, consumed, updated_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(week_reset, pool, model) DO UPDATE SET
+       consumed = consumed + excluded.consumed,
+       updated_at = excluded.updated_at`
+  ).run(weekReset, pool, model, consumed, observedAt);
+
+  return { credited: consumed, model };
+}
+
+/**
+ * Per-model share of Antigravity's weekly limits for the given weekly windows, as a
+ * percentage of each pool's whole weekly allowance. Rows from other weeks are ignored, so
+ * a finished week never leaks into the current one.
+ *
+ * @param {DatabaseSync} db
+ * @param {string[]} weekResets  the resetsAt values of the weekly windows now in effect
+ * @returns {Array<{model:string, pool:string, percent:number}>} sorted percent descending
+ */
+export function antigravityWeeklyByModel(db, weekResets) {
+  const resets = (weekResets || []).filter(Boolean);
+  if (resets.length === 0) return [];
+
+  const placeholders = resets.map(() => '?').join(', ');
+  const rows = db
+    .prepare(
+      `SELECT model, pool, SUM(consumed) consumed
+         FROM antigravity_quota_attribution
+        WHERE week_reset IN (${placeholders})
+        GROUP BY model, pool`
+    )
+    .all(...resets);
+
+  return rows
+    .map((r) => ({
+      model: String(r.model || ''),
+      pool: String(r.pool || ''),
+      percent: (Number(r.consumed) || 0) * 100,
+    }))
+    .filter((r) => r.percent > 0)
+    .sort((a, b) => b.percent - a.percent || a.model.localeCompare(b.model));
+}

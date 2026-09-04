@@ -442,12 +442,11 @@ final class ProviderCardView: NSView {
         addSubview(header)
         y += MenuTheme.weeklySectionHeaderHeight
 
-        let maxTokens = models.compactMap { $0.tokens }.max() ?? 0
+        let maxMagnitude = models.map { $0.magnitude }.max() ?? 0
         let barColor = MenuTheme.brandColor(name)
         let rh = MenuTheme.weeklyModelRowHeight
 
         for m in models {
-            let tokens = m.tokens ?? 0
             let label = m.model ?? "Unknown"
 
             let nameLabel = menuLabel(label, size: 12, color: .secondaryLabelColor)
@@ -455,7 +454,7 @@ final class ProviderCardView: NSView {
                                      width: MenuTheme.weeklyModelLabelWidth, height: 16)
             addSubview(nameLabel)
 
-            let tokenText = StatusHelpers.formatTokens(tokens)
+            let tokenText = m.valueText
             let rightEdge = MenuTheme.width - MenuTheme.hPad
             let tokenLabel = menuLabel(tokenText, size: 11, color: .secondaryLabelColor, mono: true, align: .right)
             tokenLabel.frame = NSRect(x: rightEdge - MenuTheme.weeklyModelTokenColumnWidth, y: y + (rh - 16) / 2,
@@ -466,7 +465,7 @@ final class ProviderCardView: NSView {
             let barEnd = rightEdge - MenuTheme.weeklyModelTokenColumnWidth - 10
             let barW = max(24, barEnd - barX)
             let bar = BarView(frame: NSRect(x: barX, y: y, width: barW, height: rh))
-            bar.fraction = maxTokens > 0 ? CGFloat(tokens) / CGFloat(maxTokens) : 0
+            bar.fraction = maxMagnitude > 0 ? CGFloat(m.magnitude / maxMagnitude) : 0
             bar.fillColor = barColor
             addSubview(bar)
 

@@ -31,9 +31,10 @@ struct Provider: Codable {
     var windows: [Window]?
     /// Plain-English action the user can take when the data source is degraded.
     var hint: String?
-    /// Per-model weekly token usage (input+output), sorted tokens descending,
-    /// "Other" last. Empty/nil when the provider has no per-model breakdown
-    /// (e.g. Antigravity) — callers must render no section in that case.
+    /// Per-model weekly usage, sorted descending. Claude and Codex measure it in
+    /// tokens; Antigravity publishes no tokens and reports `weeklyPercent` instead,
+    /// its sampled share of the weekly limit. Empty/nil when the provider has no
+    /// per-model breakdown at all — callers must render no section in that case.
     var weeklyModels: [WeeklyModel]?
     /// The newest locally recorded turn summary, used for the compact tooltip line.
     var latestTurn: LatestTurn?
@@ -42,6 +43,20 @@ struct Provider: Codable {
 struct WeeklyModel: Codable {
     var model: String?
     var tokens: Int?
+    /// Share of the provider's weekly limit, in percent. Antigravity only — it reports
+    /// no token counts, so its breakdown is measured against the limit itself.
+    var weeklyPercent: Double?
+
+    /// The number this row sorts and scales its bar by, whichever unit it came in.
+    var magnitude: Double { weeklyPercent ?? Double(tokens ?? 0) }
+
+    /// The right-hand value as displayed.
+    var valueText: String {
+        if let percent = weeklyPercent {
+            return percent >= 10 ? String(format: "%.0f%%", percent) : String(format: "%.1f%%", percent)
+        }
+        return StatusHelpers.formatTokens(tokens ?? 0)
+    }
 }
 
 struct LatestTurn: Codable {

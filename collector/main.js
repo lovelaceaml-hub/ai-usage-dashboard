@@ -26,6 +26,7 @@ import {
   upsertEvents,
   upsertTurnMetrics,
   recordSnapshots,
+  recordAntigravityQuotaSample,
   saveCursor,
   getMeta,
   setMeta,
@@ -445,6 +446,37 @@ function computeAlerts() {
 }
 
 /** @param {string} name */
+/**
+ * Credits movement in Antigravity's weekly pools to the model the IDE had selected.
+ *
+ * Antigravity reports no tokens, so this sampled comparison between consecutive polls is
+ * the only per-model measurement it can offer. It runs only on the live RPC path, which is
+ * the only source carrying both a weekly reading and a current selection; the cached vscdb
+ * snapshot supplies neither, so a poll served from it simply records nothing.
+ *
+ * @param {ProviderState} state
+ */
+function attributeAntigravityQuota(state) {
+  const pools = state.meta && state.meta.weeklyPools;
+  if (!pools || typeof pools !== 'object') return;
+
+  const selectedModel = (state.meta && state.meta.selectedModel) || null;
+  const selectedModelPool = selectedModel ? antigravityProvider.poolForLabel(selectedModel) : null;
+  const observedAt = state.lastSuccessAt || new Date().toISOString();
+
+  for (const [pool, reading] of Object.entries(pools)) {
+    if (!reading || !reading.resetsAt) continue;
+    recordAntigravityQuotaSample(db, {
+      pool,
+      weekReset: reading.resetsAt,
+      remaining: reading.remaining,
+      selectedModel,
+      selectedModelPool,
+      observedAt,
+    });
+  }
+}
+
 async function collectProviderLimits(name) {
   const state = providerStates[name];
   if (state.inFlightLimits) return;
@@ -484,6 +516,13 @@ async function collectProviderLimits(name) {
       recordSnapshots(db, name, state.windows, state.lastSuccessAt);
     } catch (err) {
       log('error', `${name}: recordSnapshots failed: ${(err && /** @type {any} */ (err).message) || err}`);
+    }
+    if (name === 'antigravity') {
+      try {
+        attributeAntigravityQuota(state);
+      } catch (err) {
+        log('error', `antigravity: quota attribution failed: ${(err && /** @type {any} */ (err).message) || err}`);
+      }
     }
     if (!initialRoundInProgress) refreshStatus();
   } catch (err) {

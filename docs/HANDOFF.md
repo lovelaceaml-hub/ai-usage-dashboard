@@ -18,6 +18,22 @@
 > expectation left behind by an uncommitted local edit to `scripts/refresh-claude-auth.sh`
 > and is unrelated to this change.
 
+> **Same day, second half: Antigravity now has a "This week by model" list.** Anthony
+> asked for the one thing Claude and Codex have that Antigravity lacked. Antigravity
+> publishes no token counts, and its local trajectory store keeps only the last couple of
+> conversations, so a token breakdown is genuinely impossible. Anthony chose the sampled
+> alternative: each poll compares every weekly pool's exact `remainingFraction` with the
+> previous reading and credits the drop to the model the IDE has selected. It is an
+> attribution, not a per-request measurement, and everything about it is built to say so.
+> A drop is credited only when the selected model really draws on the pool that moved;
+> movement under 0.05 percentage points is treated as provider rounding; a new weekly
+> reset re-baselines rather than counting the refill as usage; and whatever cannot be
+> placed shows as its own "Not attributed" row. New tables
+> `antigravity_quota_attribution` and `antigravity_quota_cursor`; the status field is
+> `weeklyModels[].weeklyPercent` instead of `tokens`. The menu-bar card and the
+> Antigravity dashboard tab both render it, so the app was rebuilt and reinstalled via
+> `scripts/install.sh`. The list starts empty and fills in as the pools move.
+
 
 > **Newest first (2026-08-21): Claude's current structured limits are now parsed
 > honestly.** The OAuth response added a `limits[]` list and also carried an internal

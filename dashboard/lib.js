@@ -354,7 +354,7 @@ export function limitGaugeRing({ label, pct, resetsAt, stale, expired, suspect }
 }
 
 /** Plain (single-hue) .mb-list of .mb-row bars, sorted desc by value. */
-export function modelBarList(rows) {
+export function modelBarList(rows, formatValue = formatTokens) {
   const sorted = [...rows].sort((a, b) => b.value - a.value);
   const max = sorted.length ? sorted[0].value : 0;
   return `<div class="mb-list">${sorted
@@ -363,7 +363,7 @@ export function modelBarList(rows) {
       return `<div class="mb-row">
         <span class="mb-row__label" title="${escapeHtml(r.label)}">${escapeHtml(r.label)}</span>
         <div class="mb-row__track"><div class="mb-row__fill" style="width:${width}%"></div></div>
-        <span class="mb-row__value">${formatTokens(r.value)}</span>
+        <span class="mb-row__value">${escapeHtml(formatValue(r.value))}</span>
       </div>`;
     })
     .join('')}</div>`;

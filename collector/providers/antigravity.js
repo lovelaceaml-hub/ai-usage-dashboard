@@ -528,8 +528,15 @@ function rankForKey(key) {
   return Infinity;
 }
 
-/** The quota pool a model label belongs to: 'gemini', 'claude_gpt', or 'other'. */
-function poolForLabel(label) {
+/**
+ * The quota pool a model label belongs to: 'gemini', 'claude_gpt', or 'other'.
+ * Exported (pure) so quota attribution can check that a model really draws on the pool
+ * whose reading just moved.
+ *
+ * @param {string} label
+ * @returns {'gemini'|'claude_gpt'|'other'}
+ */
+export function poolForLabel(label) {
   const family = familyForLabel(label);
   if (family === 'gemini') return 'gemini';
   if (family === 'claude' || family === 'gpt') return 'claude_gpt';
@@ -558,6 +565,62 @@ export function modelsByPoolFromUserStatus(json) {
     if (!byPool[pool].includes(c.label)) byPool[pool].push(c.label);
   }
   return byPool;
+}
+
+/**
+ * The model currently selected in the IDE, as a display label, or null when it can't be
+ * resolved. `defaultOverrideModelConfig` names the model by an opaque placeholder id
+ * (e.g. `MODEL_PLACEHOLDER_M318`); the label comes from the matching entry in
+ * `clientModelConfigs`. An unresolvable id must return null rather than a guess — quota
+ * attribution treats null as unattributed rather than crediting the wrong model.
+ *
+ * Exported (pure) for tests.
+ *
+ * @param {object} json  parsed GetUserStatus response body
+ * @returns {string|null}
+ */
+export function selectedModelLabel(json) {
+  const cfg = json?.userStatus?.cascadeModelConfigData;
+  const selected = cfg?.defaultOverrideModelConfig?.modelOrAlias;
+  const wanted = selected?.model || selected?.alias;
+  if (!wanted || !Array.isArray(cfg?.clientModelConfigs)) return null;
+
+  for (const c of cfg.clientModelConfigs) {
+    const id = c?.modelOrAlias?.model || c?.modelOrAlias?.alias;
+    if (id && id === wanted && typeof c.label === 'string') return c.label;
+  }
+  return null;
+}
+
+/**
+ * The exact weekly remaining fraction per pool, keyed 'gemini' / 'claude_gpt'. The window
+ * list carries only a rounded whole percent, which would lose every sub-1% movement, so
+ * quota attribution reads the raw fraction from here instead.
+ *
+ * Exported (pure) for tests.
+ *
+ * @param {object} json  parsed RetrieveUserQuotaSummary response body
+ * @returns {Record<string, {remaining: number, resetsAt: string|null}>}
+ */
+export function weeklyPoolFractions(json) {
+  const groups = json?.response?.groups;
+  const pools = {};
+  if (!Array.isArray(groups)) return pools;
+
+  for (const group of groups) {
+    if (!group || !Array.isArray(group.buckets)) continue;
+    const pool = poolForQuotaGroup(group);
+    if (pool === 'other') continue;
+    for (const bucket of group.buckets) {
+      if (String(bucket?.window || '').toLowerCase() !== 'weekly') continue;
+      const remaining =
+        typeof bucket.remainingFraction === 'number' && Number.isFinite(bucket.remainingFraction)
+          ? Math.max(0, Math.min(1, bucket.remainingFraction))
+          : 0;
+      pools[pool] = { remaining, resetsAt: bucket.resetTime || null };
+    }
+  }
+  return pools;
 }
 
 /** The quota pool a RetrieveUserQuotaSummary group belongs to. */
@@ -805,7 +868,16 @@ export async function collectLimits(ctx) {
     const plan = (userTier && (userTier.description || userTier.name)) || null;
     return {
       windows,
-      meta: { plan, capturedAt: new Date().toISOString(), credits: extractCredits(rpcJson) },
+      meta: {
+        plan,
+        capturedAt: new Date().toISOString(),
+        credits: extractCredits(rpcJson),
+        // Inputs for weekly quota attribution (collector/main.js). Present only on the
+        // live path: the cached vscdb snapshot has neither a weekly reading nor a
+        // trustworthy notion of what was selected when it was written.
+        selectedModel: selectedModelLabel(rpcJson),
+        weeklyPools: weeklyPoolFractions(quotaJson),
+      },
       source: 'local_rpc',
     };
   }

@@ -32,7 +32,10 @@ subscription usage in one place:
   and a weekly limit for the Gemini models, and the same pair for the Claude + GPT models
   it hosts, each with its exact reset time, read from the same local endpoint the
   Antigravity IDE's own limits panel uses — chips under each bar show exactly which models
-  it covers, plus a Monthly credits section for the plan's credit pools.
+  it covers, plus a Monthly credits section for the plan's credit pools. A **This week by
+  model** list shows each model's share of the weekly limits: Antigravity reports no token
+  counts, so that share is sampled once a minute by watching which model is selected when
+  each limit moves, and anything it can't place stays visible as its own row.
 - **Honest by design** — a number is only shown as current when it really is: expired
   windows and values that have stopped moving upstream render as "–%" with a plain
   explanation ("official number looks stuck, awaiting fresh data"), fake reset times are

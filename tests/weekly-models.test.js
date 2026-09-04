@@ -9,7 +9,7 @@ import assert from 'node:assert';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import os from 'node:os';
-import { openDb } from '../collector/lib/db.js';
+import { openDb, recordAntigravityQuotaSample, antigravityWeeklyByModel } from '../collector/lib/db.js';
 import { buildStatus } from '../collector/lib/status-writer.js';
 
 function insertRollup(db, { day, provider, model, input, output }) {
@@ -164,7 +164,7 @@ test('weeklyModels: excludes rows older than the weekly window and respects an e
   }
 });
 
-test('weeklyModels: antigravity (no daily_rollups rows) is always []', () => {
+test('weeklyModels: antigravity with nothing sampled yet is []', () => {
   const tmpDir = mkdtempSync(join(os.tmpdir(), 'weekly-models-test-'));
   try {
     const db = openDb(join(tmpDir, 'test.db'));
@@ -181,4 +181,151 @@ test('weeklyModels: [] when db is not provided (shape test path)', () => {
   const providerStates = { claude: baseState({ windows: [] }) };
   const status = buildStatus({ config, providerStates });
   assert.deepStrictEqual(status.providers.claude.weeklyModels, []);
+});
+
+// ============================================================================
+// Antigravity: sampled weekly share per model
+// ============================================================================
+
+const WEEK = '2026-09-10T21:21:19Z';
+const OTHER_WEEK = '2026-09-05T02:00:10Z';
+
+/** The weekly windows the collector publishes, which scope the attribution rows. */
+function antigravityWeeklyWindows() {
+  return [
+    { key: 'gemini_bucket', label: 'Gemini models — 5-hour limit', utilization: 100, resetsAt: '2026-09-04T02:21:19Z' },
+    { key: 'gemini_weekly_bucket', label: 'Gemini models — weekly limit', utilization: 17, resetsAt: WEEK },
+    { key: 'claude_gpt_weekly_bucket', label: 'Claude & GPT models — weekly limit', utilization: 45, resetsAt: OTHER_WEEK },
+  ];
+}
+
+function sample(db, { pool, week, remaining, model, modelPool, at }) {
+  return recordAntigravityQuotaSample(db, {
+    pool,
+    weekReset: week,
+    remaining,
+    selectedModel: model ?? null,
+    selectedModelPool: modelPool ?? null,
+    observedAt: at || new Date().toISOString(),
+  });
+}
+
+test('antigravity quota: the first reading only sets a baseline, it credits nothing', () => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'agy-quota-test-'));
+  try {
+    const db = openDb(join(tmpDir, 'test.db'));
+    const first = sample(db, { pool: 'gemini', week: WEEK, remaining: 0.9, model: 'Gemini 3.8 Flash (High)', modelPool: 'gemini' });
+    assert.strictEqual(first, null);
+    assert.deepStrictEqual(antigravityWeeklyByModel(db, [WEEK]), []);
+    db.close();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('antigravity quota: a drop is credited to the selected model of that pool', () => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'agy-quota-test-'));
+  try {
+    const db = openDb(join(tmpDir, 'test.db'));
+    sample(db, { pool: 'gemini', week: WEEK, remaining: 0.9, model: 'Gemini 3.8 Flash (High)', modelPool: 'gemini' });
+    const moved = sample(db, { pool: 'gemini', week: WEEK, remaining: 0.86, model: 'Gemini 3.8 Flash (High)', modelPool: 'gemini' });
+    assert.strictEqual(moved.model, 'Gemini 3.8 Flash (High)');
+    assert.ok(Math.abs(moved.credited - 0.04) < 1e-9);
+
+    const rows = antigravityWeeklyByModel(db, [WEEK]);
+    assert.strictEqual(rows.length, 1);
+    assert.strictEqual(rows[0].model, 'Gemini 3.8 Flash (High)');
+    assert.ok(Math.abs(rows[0].percent - 4) < 1e-6);
+    db.close();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("antigravity quota: a drop is never credited to a model from another pool", () => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'agy-quota-test-'));
+  try {
+    const db = openDb(join(tmpDir, 'test.db'));
+    // The Claude/GPT pool moved while a Gemini model was selected — something else
+    // spent it, so crediting the selected model would be an invented number.
+    sample(db, { pool: 'claude_gpt', week: OTHER_WEEK, remaining: 0.6, model: 'Gemini 3.8 Flash (High)', modelPool: 'gemini' });
+    const moved = sample(db, { pool: 'claude_gpt', week: OTHER_WEEK, remaining: 0.5, model: 'Gemini 3.8 Flash (High)', modelPool: 'gemini' });
+    assert.strictEqual(moved.model, '');
+
+    const rows = antigravityWeeklyByModel(db, [OTHER_WEEK]);
+    assert.deepStrictEqual(rows.map((r) => r.model), ['']);
+    db.close();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('antigravity quota: a refill and provider rounding are not usage', () => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'agy-quota-test-'));
+  try {
+    const db = openDb(join(tmpDir, 'test.db'));
+    sample(db, { pool: 'gemini', week: WEEK, remaining: 0.5, model: 'Gemini 3.1 Pro (High)', modelPool: 'gemini' });
+    assert.strictEqual(sample(db, { pool: 'gemini', week: WEEK, remaining: 0.7, model: 'Gemini 3.1 Pro (High)', modelPool: 'gemini' }), null);
+    assert.strictEqual(sample(db, { pool: 'gemini', week: WEEK, remaining: 0.69995, model: 'Gemini 3.1 Pro (High)', modelPool: 'gemini' }), null);
+    assert.deepStrictEqual(antigravityWeeklyByModel(db, [WEEK]), []);
+    db.close();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('antigravity quota: a new week starts clean instead of counting the refill', () => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'agy-quota-test-'));
+  try {
+    const db = openDb(join(tmpDir, 'test.db'));
+    sample(db, { pool: 'gemini', week: WEEK, remaining: 0.2, model: 'Gemini 3.8 Flash (High)', modelPool: 'gemini' });
+    sample(db, { pool: 'gemini', week: WEEK, remaining: 0.1, model: 'Gemini 3.8 Flash (High)', modelPool: 'gemini' });
+    // Week rolls over: the reading jumps back to full, and the old week's rows stay put.
+    const rollover = sample(db, { pool: 'gemini', week: '2026-09-17T21:21:19Z', remaining: 1, model: 'Gemini 3.8 Flash (High)', modelPool: 'gemini' });
+    assert.strictEqual(rollover, null);
+    assert.deepStrictEqual(antigravityWeeklyByModel(db, ['2026-09-17T21:21:19Z']), []);
+    assert.strictEqual(antigravityWeeklyByModel(db, [WEEK]).length, 1);
+    db.close();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('weeklyModels: antigravity reports a sampled weeklyPercent, pooling what it could not place', () => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'weekly-models-test-'));
+  try {
+    const db = openDb(join(tmpDir, 'test.db'));
+    sample(db, { pool: 'gemini', week: WEEK, remaining: 1, model: 'Gemini 3.8 Flash (High)', modelPool: 'gemini' });
+    sample(db, { pool: 'gemini', week: WEEK, remaining: 0.9, model: 'Gemini 3.8 Flash (High)', modelPool: 'gemini' });
+    sample(db, { pool: 'gemini', week: WEEK, remaining: 0.88, model: null, modelPool: null });
+    sample(db, { pool: 'claude_gpt', week: OTHER_WEEK, remaining: 1, model: null, modelPool: null });
+    sample(db, { pool: 'claude_gpt', week: OTHER_WEEK, remaining: 0.97, model: 'Claude Opus 4.6 (Thinking)', modelPool: 'claude_gpt' });
+
+    const providerStates = { antigravity: baseState({ windows: antigravityWeeklyWindows() }) };
+    const status = buildStatus({ config, providerStates, db });
+    assert.deepStrictEqual(status.providers.antigravity.weeklyModels, [
+      { model: 'Gemini 3.8 Flash (High)', weeklyPercent: 10 },
+      { model: 'Not attributed', weeklyPercent: 2 },
+      { model: 'Claude Opus 4.6 (Thinking)', weeklyPercent: 3 },
+    ].sort((a, b) => b.weeklyPercent - a.weeklyPercent || a.model.localeCompare(b.model)));
+    db.close();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('weeklyModels: antigravity ignores rows from a week that has already ended', () => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'weekly-models-test-'));
+  try {
+    const db = openDb(join(tmpDir, 'test.db'));
+    sample(db, { pool: 'gemini', week: '2026-09-03T21:21:19Z', remaining: 1, model: 'Gemini 3.1 Pro (High)', modelPool: 'gemini' });
+    sample(db, { pool: 'gemini', week: '2026-09-03T21:21:19Z', remaining: 0.5, model: 'Gemini 3.1 Pro (High)', modelPool: 'gemini' });
+
+    const providerStates = { antigravity: baseState({ windows: antigravityWeeklyWindows() }) };
+    const status = buildStatus({ config, providerStates, db });
+    assert.deepStrictEqual(status.providers.antigravity.weeklyModels, []);
+    db.close();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

@@ -90,9 +90,7 @@ export function renderProviderTab(panel, state, provider, tabKey) {
     : '';
 
   const breakdownHtml = noEventStream
-    ? `${creditsHtml}<div class="dash-section">
-        <div class="dash-card">${emptyState('No per-request usage to show', "Antigravity doesn't report per-request token usage — the quota bars above are the authoritative measure of what's left.")}</div>
-      </div>`
+    ? `${creditsHtml}${antigravityWeeklyShareHtml(data)}`
     : `<div class="dash-grid--2">
         <div class="dash-section">
           <h2 class="dash-section__title">Today by model</h2>
@@ -139,6 +137,34 @@ export function renderProviderTab(panel, state, provider, tabKey) {
   `;
 
   if (!noEventStream) loadHistorySections(panel, provider, tabKey);
+}
+
+/**
+ * Antigravity's "This week by model" card. Antigravity reports no token counts, so this
+ * is a share of its weekly limits, measured by sampling: the collector compares
+ * consecutive weekly readings and credits each drop to the model the IDE had selected at
+ * the time. That is an attribution, not a per-request measurement, and the copy says so —
+ * a drop it cannot place stays visible as its own row rather than being spread around.
+ * Until the collector has seen the pools move, there is nothing to show and the card
+ * explains why instead of drawing an empty chart.
+ */
+function antigravityWeeklyShareHtml(data) {
+  const rows = (Array.isArray(data.weeklyModels) ? data.weeklyModels : [])
+    .filter((r) => r && Number(r.weeklyPercent) > 0)
+    .map((r) => ({ label: r.model, value: Number(r.weeklyPercent) }));
+
+  const body = rows.length
+    ? modelBarList(rows, (v) => `${v >= 10 ? v.toFixed(0) : v.toFixed(1)}%`)
+    : emptyState(
+        'Nothing measured this week yet',
+        "Antigravity doesn't report per-request token usage, so this list fills in as the collector watches the weekly limits move. It resets with each new week."
+      );
+
+  return `<div class="dash-section">
+    <h2 class="dash-section__title">This week by model</h2>
+    <p class="dash-section__desc">Share of Antigravity's weekly limits, credited to whichever model was selected when each drop was measured. Sampled once a minute, so treat it as an attribution rather than an exact per-request count. The quota bars above remain the authoritative measure of what's left.</p>
+    <div class="dash-card">${body}</div>
+  </div>`;
 }
 
 function loadingRow() {

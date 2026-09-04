@@ -13,6 +13,7 @@ import {
   lastUtilizationChangeAt,
   hasEventSince,
   weeklyModelTotals,
+  antigravityWeeklyByModel,
   latestTurnMetric,
 } from './db.js';
 import { CODEX_MODEL_CATALOG, formatModelName } from './model-catalog.js';
@@ -465,8 +466,9 @@ function weeklyWindowCutoffDay(providerName, state, now) {
  * total over the past weekly-reset-aligned window, sorted by tokens
  * descending. Codex always lists every catalog model (0 tokens if unused),
  * followed by any future/unrecognised raw ids as independent rows. Claude
- * lists whatever models actually have rows. Antigravity (no
- * daily_rollups rows) and any db error both yield [] — this must never block
+ * lists whatever models actually have rows. Antigravity has no daily_rollups rows at all
+ * (it publishes no tokens) and instead reports a sampled `weeklyPercent` per model — see
+ * antigravityWeeklyModels below. Any db error yields [] — this must never block
  * status.json, same defensive style as the todayTotals call above.
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} name
@@ -476,6 +478,7 @@ function weeklyWindowCutoffDay(providerName, state, now) {
  */
 function computeWeeklyModels(db, name, state, now) {
   try {
+    if (name === 'antigravity') return antigravityWeeklyModels(db, state);
     const cutoff = weeklyWindowCutoffDay(name, state, now);
     const rows = weeklyModelTotals(db, name, cutoff);
     if (name !== 'codex' && !rows.length) return [];
@@ -502,6 +505,41 @@ function computeWeeklyModels(db, name, state, now) {
     // defensive: weekly per-model breakdown is a nice-to-have, never block status.json
     return [];
   }
+}
+
+/**
+ * Antigravity's per-model weekly breakdown, as a share of its weekly limits rather than
+ * tokens — it publishes no token counts, so there is nothing to sum. Each figure is
+ * sampled: the collector compares consecutive weekly readings and credits the movement to
+ * the model the IDE had selected (see recordAntigravityQuotaSample). Movement it cannot
+ * place is kept, labelled, and shown rather than dropped, so the rows still account for
+ * everything the pools actually lost.
+ *
+ * Rows are scoped to the weekly windows currently in effect, so the list empties by itself
+ * when a new week starts.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {ProviderState} state
+ * @returns {Array<{model:string, weeklyPercent:number}>}
+ */
+function antigravityWeeklyModels(db, state) {
+  const weekResets = (state.windows || [])
+    .filter((w) => typeof w.key === 'string' && w.key.endsWith('_weekly_bucket'))
+    .map((w) => w.resetsAt)
+    .filter(Boolean);
+
+  // Unattributed movement is tracked per pool, so fold the pools' unattributed rows
+  // together into the single row Anthony sees.
+  const byModel = new Map();
+  for (const row of antigravityWeeklyByModel(db, weekResets)) {
+    const model = row.model || 'Not attributed';
+    byModel.set(model, (byModel.get(model) || 0) + row.percent);
+  }
+
+  return [...byModel.entries()]
+    .map(([model, percent]) => ({ model, weeklyPercent: Math.round(percent * 10) / 10 }))
+    .filter((r) => r.weeklyPercent > 0)
+    .sort((a, b) => b.weeklyPercent - a.weeklyPercent || a.model.localeCompare(b.model));
 }
 
 /** @param {import('node:sqlite').DatabaseSync|undefined} db @param {string} provider */

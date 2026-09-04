@@ -195,3 +195,31 @@ CREATE TABLE IF NOT EXISTS meta (
   key   TEXT PRIMARY KEY,
   value TEXT
 );
+
+-- Antigravity weekly quota attribution.
+--
+-- Antigravity reports no tokens at all, so a per-model breakdown cannot be measured
+-- the way Claude's and Codex's are. What it does report is how much of each pool's
+-- weekly limit is left, and which model the IDE currently has selected. Every poll
+-- compares the pool's remaining fraction with the previous reading and credits the
+-- drop to the selected model, provided that model actually draws on the pool that
+-- moved; otherwise the drop is recorded as unattributed rather than guessed at.
+--
+-- consumed is a fraction of the whole weekly limit (0..1), not tokens, and the rows
+-- are scoped to one weekly window by its reset timestamp so a new week starts clean.
+CREATE TABLE IF NOT EXISTS antigravity_quota_attribution (
+  week_reset TEXT NOT NULL,                   -- the weekly window's resetsAt
+  pool       TEXT NOT NULL,                   -- 'gemini' | 'claude_gpt'
+  model      TEXT NOT NULL,                   -- model label, or '' when unattributed
+  consumed   REAL NOT NULL DEFAULT 0,         -- summed fraction of the weekly limit
+  updated_at TEXT,
+  PRIMARY KEY (week_reset, pool, model)
+);
+
+-- Last weekly reading per pool, so the next poll can measure the movement.
+CREATE TABLE IF NOT EXISTS antigravity_quota_cursor (
+  pool        TEXT PRIMARY KEY,
+  week_reset  TEXT NOT NULL,
+  remaining   REAL NOT NULL,
+  observed_at TEXT
+);

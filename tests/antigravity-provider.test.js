@@ -13,6 +13,9 @@ import {
   parseAntigravityProcesses,
   quotaSummaryWindows,
   modelsByPoolFromUserStatus,
+  selectedModelLabel,
+  weeklyPoolFractions,
+  poolForLabel,
   parseLsofOutput,
   walkProto,
   decodeUserStatus,
@@ -875,4 +878,55 @@ test('antigravity: an unusable quota payload returns null so the caller can fall
   assert.strictEqual(quotaSummaryWindows({}), null);
   assert.strictEqual(quotaSummaryWindows({ response: { groups: [] } }), null);
   assert.strictEqual(quotaSummaryWindows({ response: { groups: [{ buckets: [] }] } }), null);
+});
+
+// ============================================================================
+// Tests: inputs for weekly quota attribution
+// ============================================================================
+
+test('antigravity: the selected model resolves from its placeholder id to a label', () => {
+  const configs = ANTIGRAVITY_FIXTURE.userStatus.cascadeModelConfigData.clientModelConfigs;
+  const target = configs[2];
+  const json = {
+    userStatus: {
+      cascadeModelConfigData: {
+        clientModelConfigs: configs,
+        defaultOverrideModelConfig: { modelOrAlias: { model: target.modelOrAlias.model } },
+      },
+    },
+  };
+  assert.strictEqual(selectedModelLabel(json), target.label);
+});
+
+test('antigravity: an unresolvable selection is null, never a guess', () => {
+  const configs = ANTIGRAVITY_FIXTURE.userStatus.cascadeModelConfigData.clientModelConfigs;
+  assert.strictEqual(selectedModelLabel(ANTIGRAVITY_FIXTURE), null); // fixture has no override
+  assert.strictEqual(selectedModelLabel(null), null);
+  assert.strictEqual(
+    selectedModelLabel({
+      userStatus: {
+        cascadeModelConfigData: {
+          clientModelConfigs: configs,
+          defaultOverrideModelConfig: { modelOrAlias: { model: 'MODEL_THAT_IS_NOT_OFFERED' } },
+        },
+      },
+    }),
+    null
+  );
+});
+
+test('antigravity: weekly pool fractions keep full precision, unlike the rounded windows', () => {
+  const pools = weeklyPoolFractions(QUOTA_SUMMARY_FIXTURE);
+  assert.deepStrictEqual(Object.keys(pools).sort(), ['claude_gpt', 'gemini']);
+  assert.strictEqual(pools.gemini.remaining, 0.8295369);
+  assert.strictEqual(pools.gemini.resetsAt, '2026-09-10T21:21:19Z');
+  assert.strictEqual(pools.claude_gpt.remaining, 0.55142707);
+  assert.deepStrictEqual(weeklyPoolFractions(null), {});
+});
+
+test('antigravity: a model label maps to the pool whose limit it draws on', () => {
+  assert.strictEqual(poolForLabel('Gemini 3.8 Flash (High)'), 'gemini');
+  assert.strictEqual(poolForLabel('Claude Opus 4.6 (Thinking)'), 'claude_gpt');
+  assert.strictEqual(poolForLabel('GPT-OSS 120B (Medium)'), 'claude_gpt');
+  assert.strictEqual(poolForLabel('Something Else'), 'other');
 });

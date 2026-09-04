@@ -298,14 +298,29 @@ in `status.json`) is measured locally, not an official per-model quota figure.
     independently, with 0 tokens when unused this week. Unknown raw model ids also get
     separate rows; no model is folded into `"Other"`. Claude lists whatever models have
     rows, biggest-first.
-  - **Antigravity**: always `[]` — it has no `daily_rollups` rows because it has no
-    per-request token stream (`collectEvents` returns empty, as noted above), so there is
-    nothing to break down by model. This is a data-availability limit, not a bug.
+  - **Antigravity**: `weeklyPercent` instead of `tokens`, because Antigravity publishes
+    no token counts at all. Each figure is that model's sampled share of Antigravity's
+    weekly limits (added 2026-09-03, at Anthony's request). Every poll compares each
+    pool's exact weekly `remainingFraction` with the previous reading and credits the
+    drop to the model the IDE had selected, resolved from
+    `defaultOverrideModelConfig.modelOrAlias` through `clientModelConfigs`. Three rules
+    keep it honest: a drop is credited only when the selected model actually draws on the
+    pool that moved, a movement smaller than 0.05 percentage points is provider rounding
+    rather than usage, and a changed weekly reset re-baselines instead of counting the
+    refill. Anything it cannot place is kept as a visible "Not attributed" row, so the
+    rows still account for everything the pools lost. Tables:
+    `antigravity_quota_attribution` (per week, pool, model) and
+    `antigravity_quota_cursor` (last reading per pool), both in `schema.sql`. **This is an
+    attribution, not a per-request measurement** — it can misplace usage if the model is
+    switched mid-run, and the quota bars remain the authoritative figure. Only the live
+    RPC path feeds it; the cached vscdb snapshot carries neither a weekly reading nor a
+    selection, so a poll served from it records nothing.
 - Model names use a copy of the dashboard's `formatModelName` ported into
   `status-writer.js`, kept in sync by hand — if the dashboard's naming logic changes,
   update both.
-- New `tests/weekly-models.test.js` covers the Codex named-set/Other-folding, the
-  Claude sort behavior, the cutoff-day math, and the Antigravity-empty/no-db cases.
+- `tests/weekly-models.test.js` covers the Codex named-set/Other-folding, the Claude sort
+  behavior, the cutoff-day math, the no-db case, and Antigravity's sampled attribution
+  (baseline, wrong-pool refusal, refill, rounding, week rollover, and the published rows).
 
 ## Turn-level effort and speed measurements (added 2026-08-03)
 
