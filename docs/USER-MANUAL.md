@@ -336,6 +336,71 @@ you; see the Troubleshooting guide if the pop-ups aren't showing up at all).
   changed — but the screen you're looking at refreshes every 30 seconds regardless, so
   you'll see the update as soon as it's available.
 
+## Lane Planner
+
+The Lane Planner is a page on this same dashboard for laying out a parallel work plan
+without hand-typing it. You open it, drag model cards onto role slots, and it writes the
+finished plan file (and the folder structure that goes with it) for you.
+
+**Where to find it:** on the Mac, http://127.0.0.1:8990/lane-planner. On your phone,
+through the same Tailscale address you already use for the rest of the dashboard:
+https://anthonys-macbook-pro.tailb0b3c2.ts.net:8990/lane-planner.
+
+**The six steps:**
+
+1. **Pick New plan or Update lanes.** New plan starts a fresh plan file from a template.
+   Update lanes opens an existing plan file and edits only the lanes you change, leaving
+   the rest of that file exactly as it was.
+2. **Set the counts.** Use the plus and minus buttons next to each role (writer, reviewer,
+   critic, researcher) to create empty slots. The count next to a role is simply how many
+   slots of that role exist.
+3. **Fill each slot with a model.** Drag a model card onto a slot, or, if dragging is
+   awkward (this works well on the phone too), tap the slot and then tap a card. Every
+   writer slot gets a reviewer slot alongside it (Sonnet 5 · high by default), and the
+   integration lane, which is always present and always runs last, gets a completion
+   reviewer (Opus 5 · high by default).
+4. **Pick an effort for each filled slot.** Choose from low, medium, high, xhigh, or max.
+   Antigravity models only offer low, medium, or high.
+5. **Read any warnings.** A red badge on a slot means the page noticed something worth a
+   second look, but it never stops you from keeping your choice (see "What each warning
+   means" below).
+6. **Write it.** The page shows you a preview of the exact file it is about to write. Once
+   you approve it, it saves the plan file and, the first time for a new plan, also builds
+   the plan's record-tree folders for you.
+
+**What each warning means:**
+
+- **Pool at 100 percent**: the model's usage pool is completely used up right now, so
+  giving it more work means it will likely queue or refuse.
+- **Pool unknown**: the page could not read a fresh number for that model's pool (the
+  reading is missing, expired, or too old to trust). Unknown is never treated as "probably
+  fine."
+- **Opus 5 or Fable in a writer, critic, or researcher slot**: these two models are meant
+  for review, coordination, and attack work, not for grinding out the implementation
+  itself, so putting one in a work slot is flagged.
+- **Same model writing and reviewing one lane**: a lane's writer should not also be that
+  lane's own reviewer. Nobody should grade their own work.
+- **Fable outside the coordinator slot**: Fable is meant to coordinate a plan, not to sit
+  in an ordinary work slot.
+
+If you keep a flagged choice anyway, the page writes down why: your reason is saved into
+the plan's Decisions section and into that plan's record tree, so anyone reading the plan
+later can see it was a deliberate choice, not an oversight.
+
+**Using it on the phone:** the whole page works down to a 375-pixel-wide screen, which is
+narrower than an iPhone screen held upright, so it fits without pinching or side-scrolling.
+Dragging works with a finger the same way it works with a mouse, and tap-then-tap is there
+as a fallback for anywhere a drag feels fiddly. Phone access goes through the same
+Tailscale link as the rest of the dashboard, and it can write plan files back to this Mac,
+inside a restricted set of folders. It will always ask you to confirm before it overwrites
+a file that already exists.
+
+**Saved layouts:** if you save a layout by name, it is written to
+`/Users/anthony/Projects/ai-usage-dashboard/data/lane-layouts.json` on this Mac, the same
+local `data/` folder everything else in this app keeps its state in. It never leaves this
+machine. From the page you can reload a saved layout, delete one, or start from the
+built-in "Last run shape" preset, which mirrors the 2026-09-04 parallel run.
+
 ## Where the data lives
 
 Everything this tool collects stays on your own Mac, in this project's `data/` folder —

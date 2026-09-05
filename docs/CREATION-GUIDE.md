@@ -145,6 +145,45 @@ in 2h 15m") next to each percentage, reading the precomputed `resetsCountdown` f
 `status.json` rather than computing it in JS. `lib.js`'s `escapeAttr` helper was also
 removed this session as a duplicate of `escapeHtml` — one escaping helper now, not two.
 
+### `dashboard/lane-planner/`: the Lane Planner page
+
+A page inside this same dashboard, served by the same collector, for laying out a parallel
+work plan by dragging model cards onto role slots and then writing the finished plan file.
+The page and the collector's write endpoint share three plain modules rather than each
+inventing their own copy of the rules:
+
+- `catalog.js`: the list of model cards (id, label, runtime, provider, which pool keys in
+  `status.json` gate that model, which roles it is allowed to fill, its available effort
+  levels, and whether it is coordinator-only), the list of roles, the defaults (default
+  reviewer, default completion reviewer, default hygiene line), and the built-in presets
+  such as "Last run shape."
+- `rules.js`: the warning checker. Given a layout and the live `status.json`, it returns
+  the list of warnings (a slot's pool is full, a slot's pool is unknown, Opus 5 or Fable
+  sitting in a work slot, a lane's writer and reviewer being the same model, and so on).
+  Warnings are advisory only: the page never blocks Anthony from keeping a flagged choice,
+  it only asks him to record why.
+- `generator.js`: turns a finished layout into the actual Markdown, a brand new plan file
+  in "New plan" mode, or a precise, surgical edit of just the setup line block under each
+  matching `### Lane N:` header in "Update lanes" mode, leaving every other line (work
+  orders, acceptance criteria, allowlist blocks) untouched.
+
+Because the browser page and the collector's server-side write endpoint both import these
+same three files, the warnings Anthony sees on screen and the plan text the server actually
+writes can never quietly drift apart.
+
+**The write fence.** The Lane Planner page can save files, including from Anthony's phone,
+so the server enforces a narrow fence before it writes anything: the target path must
+resolve (after following any symlinks) to somewhere under `/Users/anthony/Projects/docs/`
+or under the `docs/` folder of exactly one other project folder under
+`/Users/anthony/Projects/`; any path outside that fence, or any path containing `..`, is
+refused with a 400 error. The endpoint will not silently overwrite a file that already
+exists: a save request must carry the exact SHA-256 checksum of that file's last-seen
+contents, and if the file has changed since, the server refuses with a 409 error and sends
+back a fresh preview instead of guessing which version is right. When the request also
+seeds a new record tree, the server runs `/Users/anthony/.claude/scripts/new-run-tree.sh`
+directly with checked arguments (never by building a shell command string), so a stray
+character in a title can't turn into an unintended command.
+
 ### `design/` — the visual design system
 
 Every visual component (gauges, cards, chips, alert banners, the peak-hours heatmap, etc.)

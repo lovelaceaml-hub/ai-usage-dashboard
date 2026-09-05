@@ -1,4 +1,26 @@
-# Handoff — read this first (updated 2026-09-03, Antigravity reads its real quota RPC)
+# Handoff: read this first (updated 2026-09-05, Lane Planner page added)
+
+> **Newest first (2026-09-05): a Lane Planner page was added to this dashboard.** It lets
+> Anthony lay out a parallel work plan by dragging model cards onto writer, reviewer,
+> critic, and researcher slots, set counts with plus and minus steppers, pick an effort per
+> filled slot, and then write the finished plan file (new plan or a surgical update to an
+> existing one) plus its record tree, all from a page served by this same collector at
+> http://127.0.0.1:8990/lane-planner on the Mac and
+> https://anthonys-macbook-pro.tailb0b3c2.ts.net:8990/lane-planner on the phone. Three
+> shared modules, `dashboard/lane-planner/catalog.js`, `rules.js`, and `generator.js`,
+> back both the on-screen warnings and the file the server actually writes, so the two
+> can't drift apart. Saved layouts live at
+> `/Users/anthony/Projects/ai-usage-dashboard/data/lane-layouts.json`, local to this Mac
+> only. The server-side write endpoint is fenced: it only writes under
+> `/Users/anthony/Projects/docs/` or one other project's `docs/` folder, and it refuses to
+> overwrite an existing file unless the request proves it saw that file's current
+> contents first. Full detail is in the User Manual's "Lane Planner" section at
+> `/Users/anthony/Projects/ai-usage-dashboard/docs/USER-MANUAL.md`, the architecture note
+> in `/Users/anthony/Projects/ai-usage-dashboard/docs/CREATION-GUIDE.md`, and the plan at
+> `/Users/anthony/Projects/docs/PLAN-lane-planner.md`. **To verify:** open the page above,
+> run through the six steps in the User Manual on a real layout, confirm the preview text
+> matches what gets written, and run `npm test` in
+> `/Users/anthony/Projects/ai-usage-dashboard` to confirm the full suite still passes.
 
 > **Newest first (2026-09-03): Antigravity's numbers were stale, and its weekly limits
 > were missing entirely.** Two separate causes. Antigravity 2.12 renamed its language
