@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { historyDaily, historySnapshots, historyHourly, performanceSummary } from './db.js';
 import { backfillHourlyRollups } from './rollups.js';
 import { getAdvisorSummary } from '../advisor/weekly-report.js';
+import { handleLanePlannerRequest } from './lane-planner-api.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DASHBOARD_DIR = path.resolve(__dirname, '..', '..', 'dashboard');
@@ -466,6 +467,16 @@ function buildAdvisor(db, config) {
  * @param {{onTestNotification?: () => Promise<object>|object}} deps.hooks
  */
 function handleRequest(req, res, { config, db, performanceDb, getStatus, hooks }) {
+  const lanePlannerDeps = {
+    config,
+    fence: config.lanePlanner && config.lanePlanner.fence,
+    layoutsPath: config.lanePlanner && config.lanePlanner.layoutsPath,
+    runTreeScript: config.lanePlanner && config.lanePlanner.runTreeScript,
+    spawn: config.lanePlanner && config.lanePlanner.spawn,
+    loadGenerator: config.lanePlanner && config.lanePlanner.loadGenerator,
+  };
+  if (handleLanePlannerRequest(req, res, lanePlannerDeps)) return;
+
   const url = new URL(req.url || '/', `http://127.0.0.1:${config.port}`);
   const pathname = url.pathname;
 

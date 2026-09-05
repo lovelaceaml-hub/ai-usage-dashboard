@@ -1,0 +1,1274 @@
+// @ts-check
+/**
+ * Server API for the Lane Planner page, plus its fenced Write endpoint.
+ *
+ * Everything here is reachable over the collector's existing loopback HTTP
+ * server, which is itself reachable from Anthony's phone over Tailscale. The
+ * Write endpoint can create or overwrite files on disk, so every route in
+ * this file treats the path fence, the deny list, the overwrite guard, the
+ * cross-site request guard, and the argv-only spawn as load-bearing security
+ * controls, not conveniences.
+ *
+ * `handleLanePlannerRequest(req, res, deps)` is the single entry point,
+ * wired into collector/lib/http-server.js with one import line, a small deps
+ * object built from `config.lanePlanner` (undefined in production, which
+ * makes every field fall back to its real default below), and one early
+ * call at the top of `handleRequest`. It returns true when it handled the
+ * request so the caller returns immediately, and false when the request is
+ * not one of ours.
+ *
+ * `deps` shape: { config, loadGenerator, layoutsPath, fence, runTreeScript, spawn }.
+ * All fields except `config` are optional and default to the real values
+ * below; tests override them with temp-dir fence roots, a temp layouts file,
+ * a fake spawn, and a fake loadGenerator.
+ *
+ * `loadGenerator` is an async function resolving Lane 1's
+ * dashboard/lane-planner/generator.js. The default implementation does the
+ * dynamic import lazily, the first time a preview or write request needs it,
+ * never a static import, because that file does not exist in this lane's
+ * worktree; it resolves to null when the module is missing. Null yields 503
+ * with `{ error: 'generator module missing' }`. Lane 5 verifies the real
+ * module after merge.
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawn as realSpawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DASHBOARD_DIR = path.resolve(__dirname, '..', '..', 'dashboard');
+
+const MAX_BODY_BYTES = 512 * 1024;
+const SCRIPT_TIMEOUT_MS = 60000;
+const PLAN_ID_RE = /^[a-z0-9][a-z0-9-]{2,79}$/;
+const LAYOUT_NAME_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const GENERATOR_SPECIFIER = '../../dashboard/lane-planner/generator.js';
+
+const DEFAULT_DENY = ['OptimuMedicine', 'NEW OPTIMUMEDICINE', 'Finances', 'Family budget'];
+const DEFAULT_FENCE = {
+  roots: ['/Users/anthony/Projects/docs', '/Users/anthony/Projects/*/docs'],
+  deny: DEFAULT_DENY,
+};
+const DEFAULT_RUN_TREE_SCRIPT = '/Users/anthony/.claude/scripts/new-run-tree.sh';
+const DEFAULT_LAYOUTS_PATH = path.resolve(__dirname, '..', '..', 'data', 'lane-layouts.json');
+
+/** @type {any} Cached successful dynamic import of Lane 1's generator module. */
+let cachedGenerator = null;
+
+/**
+ * @param {import('node:http').ServerResponse} res
+ * @param {number} status
+ * @param {object} obj
+ */
+function sendJson(res, status, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+  res.end(body);
+}
+
+/**
+ * Default `loadGenerator`: dynamic import only, cached only on success so a
+ * missing module is retried on every call (cheap, and lets the route start
+ * working the moment the module lands after merge, with no process
+ * restart).
+ * @returns {Promise<any|null>}
+ */
+async function defaultLoadGenerator() {
+  if (cachedGenerator) return cachedGenerator;
+  try {
+    cachedGenerator = await import(GENERATOR_SPECIFIER);
+    return cachedGenerator;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fills in defaults for every dep the caller did not supply. Production
+ * wiring (http-server.js) passes `config.lanePlanner`'s fields, which are
+ * all undefined absent a `lanePlanner` key in config.json, so every field
+ * below falls back to its real value on the running collector.
+ * @param {any} rawDeps
+ */
+function resolveDeps(rawDeps) {
+  const d = rawDeps || {};
+  return {
+    config: d.config,
+    loadGenerator: typeof d.loadGenerator === 'function' ? d.loadGenerator : defaultLoadGenerator,
+    layoutsPath: d.layoutsPath || DEFAULT_LAYOUTS_PATH,
+    fence: d.fence || DEFAULT_FENCE,
+    runTreeScript: d.runTreeScript || DEFAULT_RUN_TREE_SCRIPT,
+    spawn: d.spawn || realSpawn,
+  };
+}
+
+/**
+ * Reads a request body up to `maxBytes`, then JSON-parses it. Rejects with
+ * `err.code === 'BODY_TOO_LARGE'` or `'INVALID_JSON'` on failure. An empty
+ * body resolves to `{}`.
+ * @param {import('node:http').IncomingMessage} req
+ * @param {number} maxBytes
+ * @returns {Promise<any>}
+ */
+function readJsonBody(req, maxBytes) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    let tooLarge = false;
+    const chunks = [];
+    let settled = false;
+
+    req.on('data', (chunk) => {
+      if (settled) return;
+      size += chunk.length;
+      if (size > maxBytes) {
+        // Do not destroy the socket here: the client may still be mid-send,
+        // and tearing down the connection now surfaces as a connection
+        // reset on their side instead of the 413 response. Stop buffering
+        // (so an oversized body cannot grow memory past maxBytes) but keep
+        // draining until the client finishes, then reject.
+        tooLarge = true;
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (settled) return;
+      settled = true;
+      if (tooLarge) {
+        reject(Object.assign(new Error('request body too large'), { code: 'BODY_TOO_LARGE' }));
+        return;
+      }
+      const raw = Buffer.concat(chunks).toString('utf8');
+      if (raw.length === 0) {
+        resolve({});
+        return;
+      }
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        reject(Object.assign(new Error('invalid JSON body'), { code: 'INVALID_JSON' }));
+      }
+    });
+    req.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
+  });
+}
+
+/**
+ * Sends the appropriate error response for a readJsonBody rejection: 413 for
+ * an oversized body, 400 for anything else (a JSON parse error).
+ * @param {import('node:http').ServerResponse} res
+ * @param {any} err
+ */
+function sendBodyError(res, err) {
+  if (err && err.code === 'BODY_TOO_LARGE') {
+    sendJson(res, 413, { error: 'request body too large' });
+    return;
+  }
+  sendJson(res, 400, { error: 'invalid JSON body' });
+}
+
+/**
+ * The cross-site request guard applied to every mutating route (POST, PUT,
+ * DELETE): Content-Type must be exactly application/json (a media-type
+ * prefix match; a charset parameter is fine), the custom header
+ * X-Lane-Planner: 1 must be present (this alone defeats a plain cross-origin
+ * form or fetch, since it is not on the CORS-safelisted header list and no
+ * Access-Control-* header is ever sent back to allow it), a present Origin
+ * header's host must equal the Host header, and Sec-Fetch-Site must not be
+ * "cross-site".
+ * @param {import('node:http').IncomingMessage} req
+ * @returns {string|null} a rejection reason, or null when the request passes
+ */
+function checkMutationGuard(req) {
+  const contentType = String(req.headers['content-type'] || '');
+  const mediaType = contentType.split(';')[0].trim().toLowerCase();
+  if (mediaType !== 'application/json') return 'content-type must be application/json';
+
+  if (req.headers['x-lane-planner'] !== '1') return 'missing X-Lane-Planner header';
+
+  const origin = req.headers['origin'];
+  if (origin) {
+    const host = req.headers['host'];
+    let originHost;
+    try {
+      originHost = new URL(String(origin)).host;
+    } catch {
+      return 'invalid origin header';
+    }
+    if (!host || originHost !== host) return 'origin does not match host';
+  }
+
+  if (req.headers['sec-fetch-site'] === 'cross-site') return 'cross-site request blocked';
+
+  return null;
+}
+
+/**
+ * Runs the mutation guard and, on failure, sends 403 JSON itself.
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @returns {boolean} true when the request may proceed
+ */
+function enforceMutationGuard(req, res) {
+  const reason = checkMutationGuard(req);
+  if (reason) {
+    sendJson(res, 403, { error: reason });
+    return false;
+  }
+  return true;
+}
+
+/**
+ * @param {string} content
+ * @returns {string}
+ */
+function sha256(content) {
+  return crypto.createHash('sha256').update(content, 'utf8').digest('hex');
+}
+
+/**
+ * @param {string} p
+ * @returns {boolean}
+ */
+function isExistingDir(p) {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * @param {string} p
+ * @returns {string}
+ */
+function safeRealpath(p) {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return p;
+  }
+}
+
+/**
+ * Canonicalizes one fence root into a parts array for segment-by-segment
+ * comparison. A root with no `*` must already exist and is fully
+ * realpath-resolved. A root with a `*` segment (exactly one path segment,
+ * matched positionally, never a glob library or a whole-string regex)
+ * realpath-resolves only its base (the part before the `*`, which must
+ * exist); the `*` and any suffix segments stay literal, since the segment
+ * the `*` stands for is only known per-candidate. Resolving the base is
+ * what keeps this correct on macOS, where a temp directory's realpath sits
+ * under /private and a non-resolved root would never match.
+ * @param {string} root
+ * @returns {string[]}
+ */
+function canonicalizeRootParts(root) {
+  const parts = path.resolve(root).split(path.sep);
+  const starIndex = parts.indexOf('*');
+  if (starIndex === -1) {
+    return safeRealpath(root).split(path.sep);
+  }
+  const baseDir = parts.slice(0, starIndex).join(path.sep) || path.sep;
+  const realBase = safeRealpath(baseDir);
+  const suffixParts = parts.slice(starIndex + 1);
+  return [...realBase.split(path.sep), '*', ...suffixParts];
+}
+
+/**
+ * Checks a realpath-resolved candidate's parts against one canonicalized
+ * fence root's parts. The candidate may have more trailing segments than
+ * the root (the file lives inside the fenced directory). A `*` root segment
+ * matches exactly one candidate segment that is non-empty, not `.` or `..`,
+ * and not in `denySet`.
+ * @param {string[]} candidateParts
+ * @param {string[]} rootParts
+ * @param {Set<string>} denySet
+ * @returns {boolean}
+ */
+function matchesFenceRoot(candidateParts, rootParts, denySet) {
+  if (candidateParts.length < rootParts.length) return false;
+  for (let i = 0; i < rootParts.length; i++) {
+    const rp = rootParts[i];
+    const cp = candidateParts[i];
+    if (rp === '*') {
+      if (!cp || cp === '.' || cp === '..') return false;
+      if (denySet.has(cp)) return false;
+      continue;
+    }
+    if (cp !== rp) return false;
+  }
+  return true;
+}
+
+/**
+ * The fence rule: after realpath resolution of both the path and every
+ * configured root, the result must sit under one of `fence.roots` and its
+ * `*`-matched top-level folder (when the matching root has one) must not be
+ * in `fence.deny`. A `..` segment in the raw input is rejected outright
+ * (not merely normalized away), and a symlink anywhere on the existing
+ * portion of the path is resolved to its real target before the fence
+ * check runs, so a symlink inside the fence that points outside it is
+ * caught. Works whether or not the target itself already exists (a brand
+ * new plan file's parent directory is walked instead); the segments
+ * between the deepest existing ancestor and the target may not contain
+ * `..` or be empty.
+ * @param {any} rawPath
+ * @param {{ roots?: string[], deny?: string[] }} fence
+ * @returns {{ ok: true, resolved: string } | { ok: false }}
+ */
+function resolveFenced(rawPath, fence) {
+  const roots = (fence && fence.roots) || [];
+  const deny = new Set((fence && fence.deny) || []);
+
+  if (typeof rawPath !== 'string' || rawPath.length === 0) return { ok: false };
+  if (!path.isAbsolute(rawPath)) return { ok: false };
+  if (rawPath.split(path.sep).includes('..')) return { ok: false };
+
+  const normalized = path.resolve(rawPath);
+  let ancestor = normalized;
+  const remainder = [];
+  while (!fs.existsSync(ancestor)) {
+    const parent = path.dirname(ancestor);
+    if (parent === ancestor) return { ok: false };
+    remainder.unshift(path.basename(ancestor));
+    ancestor = parent;
+  }
+  if (remainder.some((seg) => seg === '' || seg === '.' || seg === '..')) return { ok: false };
+
+  let realAncestor;
+  try {
+    realAncestor = fs.realpathSync(ancestor);
+  } catch {
+    return { ok: false };
+  }
+  const real = remainder.length > 0 ? path.join(realAncestor, ...remainder) : realAncestor;
+  const realParts = real.split(path.sep);
+
+  const matched = roots.some((root) => matchesFenceRoot(realParts, canonicalizeRootParts(root), deny));
+  if (!matched) return { ok: false };
+  return { ok: true, resolved: real };
+}
+
+/**
+ * Lists every existing directory the fence's roots describe, expanding a
+ * single `*` segment (exactly one folder name) by scanning its parent
+ * directory and skipping any folder named in `fence.deny`. Non-existent
+ * candidates are silently skipped, not errors. Every returned path is
+ * realpath resolved.
+ * @param {{ roots?: string[], deny?: string[] }} fence
+ * @returns {string[]}
+ */
+function enumerateFenceRoots(fence) {
+  const roots = (fence && fence.roots) || [];
+  const deny = new Set((fence && fence.deny) || []);
+  const results = [];
+  for (const root of roots) {
+    const parts = path.resolve(root).split(path.sep);
+    const starIndex = parts.indexOf('*');
+    if (starIndex === -1) {
+      if (isExistingDir(root)) results.push(safeRealpath(root));
+      continue;
+    }
+    const baseDir = parts.slice(0, starIndex).join(path.sep) || path.sep;
+    const suffixParts = parts.slice(starIndex + 1);
+    let entries;
+    try {
+      entries = fs.readdirSync(baseDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (deny.has(entry.name)) continue;
+      const candidate = path.join(baseDir, entry.name, ...suffixParts);
+      if (isExistingDir(candidate)) results.push(safeRealpath(candidate));
+    }
+  }
+  return [...new Set(results)].sort();
+}
+
+/**
+ * Writes `content` to `targetPath` via a temp file in the same directory,
+ * then renames it into place, so a failed write never leaves a partial
+ * target file and never leaves a temp file behind. Creates the target
+ * directory if needed (used for the layouts store's first save, and for a
+ * brand new run tree's lanes directory).
+ * @param {string} targetPath
+ * @param {string} content
+ */
+function writeFileAtomic(targetPath, content) {
+  const dir = path.dirname(targetPath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmpPath = path.join(
+    dir,
+    `.lane-planner-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.tmp`
+  );
+  try {
+    fs.writeFileSync(tmpPath, content, 'utf8');
+    fs.renameSync(tmpPath, targetPath);
+  } catch (err) {
+    try {
+      fs.unlinkSync(tmpPath);
+    } catch {
+      // temp file was never created, or is already gone; nothing to clean up
+    }
+    throw err;
+  }
+}
+
+/**
+ * A minimal line-based unified diff (LCS based). Falls back to a coarse
+ * whole-file replace hunk when the line-count product is too large for the
+ * O(n*m) table, since this diff is for a human preview, not a correctness
+ * guarantee.
+ * @param {string} oldText
+ * @param {string} newText
+ * @param {string} label
+ * @returns {string}
+ */
+function computeUnifiedDiff(oldText, newText, label) {
+  const oldLines = oldText.split('\n');
+  const newLines = newText.split('\n');
+  const n = oldLines.length;
+  const m = newLines.length;
+
+  if (n * m > 4_000_000) {
+    return [
+      `--- a/${label}`,
+      `+++ b/${label}`,
+      `@@ -1,${n} +1,${m} @@`,
+      ...oldLines.map((l) => `-${l}`),
+      ...newLines.map((l) => `+${l}`),
+    ].join('\n');
+  }
+
+  const dp = new Array(n + 1);
+  for (let i = 0; i <= n; i++) dp[i] = new Uint32Array(m + 1);
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      dp[i][j] = oldLines[i] === newLines[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+
+  const ops = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (oldLines[i] === newLines[j]) {
+      ops.push({ type: 'ctx', oldLine: i + 1, newLine: j + 1, text: oldLines[i] });
+      i++;
+      j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      ops.push({ type: 'del', oldLine: i + 1, text: oldLines[i] });
+      i++;
+    } else {
+      ops.push({ type: 'add', newLine: j + 1, text: newLines[j] });
+      j++;
+    }
+  }
+  while (i < n) {
+    ops.push({ type: 'del', oldLine: i + 1, text: oldLines[i] });
+    i++;
+  }
+  while (j < m) {
+    ops.push({ type: 'add', newLine: j + 1, text: newLines[j] });
+    j++;
+  }
+
+  const CONTEXT = 3;
+  const hunks = [];
+  let idx = 0;
+  while (idx < ops.length) {
+    if (ops[idx].type === 'ctx') {
+      idx++;
+      continue;
+    }
+    let start = idx;
+    let back = 0;
+    while (start > 0 && ops[start - 1].type === 'ctx' && back < CONTEXT) {
+      start--;
+      back++;
+    }
+    let end = idx;
+    while (end < ops.length) {
+      if (ops[end].type !== 'ctx') {
+        end++;
+        continue;
+      }
+      let k = end;
+      while (k < ops.length && ops[k].type === 'ctx') k++;
+      const run = k - end;
+      if (run > CONTEXT * 2 || k === ops.length) {
+        end = Math.min(ops.length, end + CONTEXT);
+        break;
+      }
+      end = k;
+    }
+    hunks.push(ops.slice(start, end));
+    idx = end;
+  }
+
+  if (hunks.length === 0) {
+    return `--- a/${label}\n+++ b/${label}\n`;
+  }
+
+  const out = [`--- a/${label}`, `+++ b/${label}`];
+  for (const hunk of hunks) {
+    const firstOld = hunk.find((o) => o.type !== 'add');
+    const firstNew = hunk.find((o) => o.type !== 'del');
+    const oldStart = firstOld ? firstOld.oldLine : 1;
+    const newStart = firstNew ? firstNew.newLine : 1;
+    const oldCount = hunk.filter((o) => o.type !== 'add').length;
+    const newCount = hunk.filter((o) => o.type !== 'del').length;
+    out.push(`@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`);
+    for (const op of hunk) {
+      if (op.type === 'ctx') out.push(` ${op.text}`);
+      else if (op.type === 'del') out.push(`-${op.text}`);
+      else out.push(`+${op.text}`);
+    }
+  }
+  return out.join('\n');
+}
+
+/**
+ * @param {any} layout
+ * @returns {string|null} an error message, or null when the layout is valid
+ * enough to act on
+ */
+function validateLayout(layout) {
+  if (!layout || typeof layout !== 'object') return 'missing layout';
+  if (layout.mode !== 'new' && layout.mode !== 'update') return 'layout.mode must be "new" or "update"';
+  if (typeof layout.targetDocsDir !== 'string' || layout.targetDocsDir.length === 0) {
+    return 'layout.targetDocsDir is required';
+  }
+  if (typeof layout.planId !== 'string' || !PLAN_ID_RE.test(layout.planId)) {
+    return 'layout.planId is missing or invalid';
+  }
+  if (layout.mode === 'new' && (typeof layout.title !== 'string' || layout.title.length === 0)) {
+    return 'layout.title is required for a new plan';
+  }
+  if (layout.mode === 'update' && (typeof layout.existingPlanPath !== 'string' || layout.existingPlanPath.length === 0)) {
+    return 'layout.existingPlanPath is required in update mode';
+  }
+  return null;
+}
+
+/**
+ * The run tree path for a layout: `<targetDocsDir>/runs/<planId>`, built by
+ * plain string concatenation (matching Lane 1's own `derivePaths`) rather
+ * than `path.join`/realpath, so the value this module writes to, spawns
+ * with, and returns is byte-identical to the one embedded inside the
+ * generator's own output (its Kickoff section quotes this same path).
+ * @param {any} layout
+ * @returns {string}
+ */
+function deriveRunTreePath(layout) {
+  return `${layout.targetDocsDir}/runs/${layout.planId}`;
+}
+
+/**
+ * Resolves the target plan path for a layout. New mode is
+ * `<targetDocsDir>/PLAN-<planId>.md`, matching Lane 1's generator exactly
+ * (plain string concatenation of the already-fenced docs dir and the
+ * already-validated plan id, so it cannot itself escape the fence); update
+ * mode fences `existingPlanPath` directly and uses it as given.
+ * @param {any} layout
+ * @param {{ roots?: string[], deny?: string[] }} fence
+ * @returns {{ ok: true, targetPath: string } | { ok: false, error: string }}
+ */
+function resolveTargetPath(layout, fence) {
+  if (layout.mode === 'update') {
+    const check = resolveFenced(layout.existingPlanPath, fence);
+    if (!check.ok) return { ok: false, error: 'existing plan path is outside the allowed fence' };
+    return { ok: true, targetPath: layout.existingPlanPath };
+  }
+  return { ok: true, targetPath: `${layout.targetDocsDir}/PLAN-${layout.planId}.md` };
+}
+
+/**
+ * Builds the preview payload shared by GET-time preview and the fresh
+ * preview returned on a 409.
+ * @param {any} layout
+ * @param {any} generator
+ * @param {string} targetPath
+ * @param {boolean} exists
+ * @param {string|null} currentSha
+ * @param {string|null} existingText
+ * @param {string} runTreeScript
+ */
+function buildPreviewPayload(layout, generator, targetPath, exists, currentSha, existingText, runTreeScript) {
+  let text;
+  let diff = null;
+  let report = null;
+  if (layout.mode === 'update') {
+    const patched = generator.renderLanesPatch(existingText || '', layout);
+    text = patched.text;
+    report = patched.report != null ? patched.report : null;
+    diff = computeUnifiedDiff(existingText || '', text, path.basename(targetPath));
+  } else {
+    text = generator.renderNewPlan(layout);
+  }
+  const runTreePath = deriveRunTreePath(layout);
+  const runTreeCommand = `bash ${runTreeScript} ${layout.targetDocsDir} ${layout.planId} ${targetPath}`;
+  return { targetPath, exists, sha256: currentSha, text, diff, report, runTreeCommand, runTreePath };
+}
+
+/**
+ * Runs the record tree script as `spawn('bash', [script, docsDir, planId,
+ * planPath])`, never through a shell string, with a hard timeout. Resolves
+ * (never rejects) with `{ exitCode, output, stderr }` so a script failure is
+ * reported in the write response rather than thrown. `output` is stdout and
+ * stderr combined; `stderr` is kept separately so warnings can be pulled out
+ * of it.
+ * @param {Function} spawnFn
+ * @param {string} script
+ * @param {string} docsDir
+ * @param {string} planId
+ * @param {string} planPath
+ * @param {number} timeoutMs
+ * @returns {Promise<{ exitCode: number|null, output: string, stderr: string }>}
+ */
+function runRecordTreeScript(spawnFn, script, docsDir, planId, planPath, timeoutMs) {
+  return new Promise((resolve) => {
+    let finished = false;
+    let stdout = '';
+    let stderr = '';
+    const child = spawnFn('bash', [script, docsDir, planId, planPath]);
+
+    const finish = (result) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+
+    const timer = setTimeout(() => {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // best effort
+      }
+      finish({
+        exitCode: null,
+        output: `${stdout}${stderr}\n[record tree script timed out after ${timeoutMs}ms]`,
+        stderr,
+      });
+    }, timeoutMs);
+
+    if (child.stdout) child.stdout.on('data', (d) => { stdout += d.toString(); });
+    if (child.stderr) child.stderr.on('data', (d) => { stderr += d.toString(); });
+    child.on('error', (err) => {
+      finish({ exitCode: null, output: `${stdout}${stderr}\n${String((err && err.message) || err)}`, stderr });
+    });
+    child.on('close', (code) => {
+      finish({ exitCode: code, output: stdout + stderr, stderr });
+    });
+  });
+}
+
+/**
+ * stderr lines mentioning "warning" (case-insensitive), surfaced to the
+ * write response separately from the raw combined output.
+ * @param {string} stderrText
+ * @returns {string[]}
+ */
+function extractWarnings(stderrText) {
+  return String(stderrText || '')
+    .split('\n')
+    .filter((line) => /warning/i.test(line));
+}
+
+/**
+ * Replaces only the front matter block (the text between the first two
+ * `---` lines) of a lane record file with `innerFrontMatter`, keeping
+ * everything from the closing `---` onward byte for byte. Returns null when
+ * `fileText` does not look like a front-matter file (so the caller can skip
+ * it rather than corrupt it). `fullFrontMatterBlock` is Lane 1's
+ * renderLaneSeeds output for one lane: the complete `---`-delimited block
+ * (opening delimiter through closing delimiter) plus a trailing newline,
+ * ready to drop in as-is; only its own trailing newline run is trimmed so
+ * concatenating it with `rest` (which already starts with the file's own
+ * blank line) does not double that separator.
+ * @param {string} fileText
+ * @param {string} fullFrontMatterBlock
+ * @returns {string|null}
+ */
+function replaceLaneFrontMatter(fileText, fullFrontMatterBlock) {
+  if (!fileText.startsWith('---')) return null;
+  const closingNewlineIdx = fileText.indexOf('\n---', 3);
+  if (closingNewlineIdx === -1) return null;
+  const closingMarkerEnd = closingNewlineIdx + 1 + 3; // past the closing '---'
+  const rest = fileText.slice(closingMarkerEnd);
+  const block = String(fullFrontMatterBlock || '').replace(/\n+$/, '');
+  return `${block}${rest}`;
+}
+
+/**
+ * @param {any[]} overrides
+ * @returns {string}
+ */
+function renderOverrides(overrides) {
+  const lines = ['# Planner overrides', '', `Written ${new Date().toISOString()}`, ''];
+  for (const o of overrides) {
+    lines.push(`- slotId: ${o && o.slotId}`);
+    lines.push(`  code: ${o && o.code}`);
+    lines.push(`  message: ${o && o.message}`);
+    lines.push(`  keptAt: ${o && o.keptAt}`);
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+
+/**
+ * @returns {string} a colon-free UTC timestamp safe for a filename.
+ */
+function fileStamp() {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}T${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}Z`;
+}
+
+/**
+ * @param {string} layoutsPath
+ * @returns {Record<string, { layout: any, savedAt: string }>}
+ */
+function loadLayoutsStore(layoutsPath) {
+  try {
+    const raw = fs.readFileSync(layoutsPath, 'utf8');
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * @param {import('node:http').ServerResponse} res
+ * @param {string} method
+ */
+function serveLanePlannerPage(res, method) {
+  const filePath = path.join(DASHBOARD_DIR, 'lane-planner', 'index.html');
+  fs.readFile(filePath, (err, data) => {
+    if (err) {
+      res.writeHead(404);
+      res.end('Not found');
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(method === 'HEAD' ? undefined : data);
+  });
+}
+
+/**
+ * @param {import('node:http').ServerResponse} res
+ * @param {ReturnType<typeof resolveDeps>} deps
+ */
+async function handleTargets(res, deps) {
+  try {
+    const dirs = enumerateFenceRoots(deps.fence);
+    sendJson(res, 200, { dirs });
+  } catch (err) {
+    sendJson(res, 500, { error: String((err && err.message) || err) });
+  }
+}
+
+/**
+ * @param {import('node:http').ServerResponse} res
+ * @param {URL} url
+ * @param {ReturnType<typeof resolveDeps>} deps
+ */
+async function handlePlans(res, url, deps) {
+  const dir = url.searchParams.get('dir');
+  if (!dir) {
+    sendJson(res, 400, { error: 'dir is required' });
+    return;
+  }
+  const check = resolveFenced(dir, deps.fence);
+  if (!check.ok) {
+    sendJson(res, 400, { error: 'dir is outside the allowed fence' });
+    return;
+  }
+  let entries;
+  try {
+    entries = fs.readdirSync(check.resolved, { withFileTypes: true });
+  } catch (err) {
+    sendJson(res, 400, { error: `cannot read dir: ${String((err && err.message) || err)}` });
+    return;
+  }
+  const plans = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !/^PLAN-.*\.md$/.test(entry.name)) continue;
+    const fullPath = path.join(check.resolved, entry.name);
+    let text;
+    try {
+      text = fs.readFileSync(fullPath, 'utf8');
+    } catch {
+      continue;
+    }
+    const titleMatch = /^#\s+(.+)$/m.exec(text);
+    const title = titleMatch ? titleMatch[1].trim() : entry.name;
+    const lanes = [];
+    const laneRe = /^###\s+Lane\s+([A-Za-z0-9]+):\s*(.+)$/gm;
+    let m;
+    while ((m = laneRe.exec(text))) {
+      lanes.push({ id: `L${m[1]}`, title: m[2].trim() });
+    }
+    plans.push({ path: fullPath, title, lanes });
+  }
+  sendJson(res, 200, { plans });
+}
+
+/**
+ * @param {import('node:http').ServerResponse} res
+ * @param {URL} url
+ * @param {ReturnType<typeof resolveDeps>} deps
+ */
+async function handlePlan(res, url, deps) {
+  const p = url.searchParams.get('path');
+  if (!p) {
+    sendJson(res, 400, { error: 'path is required' });
+    return;
+  }
+  const check = resolveFenced(p, deps.fence);
+  if (!check.ok) {
+    sendJson(res, 400, { error: 'path is outside the allowed fence' });
+    return;
+  }
+  let text;
+  try {
+    text = fs.readFileSync(check.resolved, 'utf8');
+  } catch {
+    sendJson(res, 404, { error: 'plan not found' });
+    return;
+  }
+  sendJson(res, 200, { path: check.resolved, text, sha256: sha256(text) });
+}
+
+/**
+ * @param {import('node:http').ServerResponse} res
+ * @param {ReturnType<typeof resolveDeps>} deps
+ */
+async function handleLayoutsList(res, deps) {
+  const store = loadLayoutsStore(deps.layoutsPath);
+  const layouts = Object.keys(store)
+    .sort()
+    .map((name) => ({ name, savedAt: store[name] && store[name].savedAt }));
+  sendJson(res, 200, { layouts });
+}
+
+/**
+ * @param {import('node:http').ServerResponse} res
+ * @param {string} name
+ * @param {ReturnType<typeof resolveDeps>} deps
+ */
+async function handleLayoutGet(res, name, deps) {
+  if (!LAYOUT_NAME_RE.test(name)) {
+    sendJson(res, 400, { error: 'invalid layout name' });
+    return;
+  }
+  const store = loadLayoutsStore(deps.layoutsPath);
+  const rec = store[name];
+  if (!rec) {
+    sendJson(res, 404, { error: 'layout not found' });
+    return;
+  }
+  sendJson(res, 200, rec.layout);
+}
+
+/**
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {string} name
+ * @param {ReturnType<typeof resolveDeps>} deps
+ */
+async function handleLayoutPut(req, res, name, deps) {
+  if (!enforceMutationGuard(req, res)) return;
+  if (!LAYOUT_NAME_RE.test(name)) {
+    sendJson(res, 400, { error: 'invalid layout name' });
+    return;
+  }
+  let body;
+  try {
+    body = await readJsonBody(req, MAX_BODY_BYTES);
+  } catch (err) {
+    sendBodyError(res, err);
+    return;
+  }
+  const store = loadLayoutsStore(deps.layoutsPath);
+  const savedAt = new Date().toISOString();
+  store[name] = { layout: body, savedAt };
+  try {
+    writeFileAtomic(deps.layoutsPath, JSON.stringify(store, null, 2));
+  } catch (err) {
+    sendJson(res, 500, { error: String((err && err.message) || err) });
+    return;
+  }
+  sendJson(res, 200, { name, savedAt });
+}
+
+/**
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {string} name
+ * @param {ReturnType<typeof resolveDeps>} deps
+ */
+async function handleLayoutDelete(req, res, name, deps) {
+  if (!enforceMutationGuard(req, res)) return;
+  if (!LAYOUT_NAME_RE.test(name)) {
+    sendJson(res, 400, { error: 'invalid layout name' });
+    return;
+  }
+  const store = loadLayoutsStore(deps.layoutsPath);
+  if (!(name in store)) {
+    sendJson(res, 404, { error: 'layout not found' });
+    return;
+  }
+  delete store[name];
+  try {
+    writeFileAtomic(deps.layoutsPath, JSON.stringify(store, null, 2));
+  } catch (err) {
+    sendJson(res, 500, { error: String((err && err.message) || err) });
+    return;
+  }
+  sendJson(res, 200, { deleted: true, name });
+}
+
+/**
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {ReturnType<typeof resolveDeps>} deps
+ */
+async function handlePreview(req, res, deps) {
+  if (!enforceMutationGuard(req, res)) return;
+
+  let body;
+  try {
+    body = await readJsonBody(req, MAX_BODY_BYTES);
+  } catch (err) {
+    sendBodyError(res, err);
+    return;
+  }
+
+  const layout = body && body.layout;
+  const layoutError = validateLayout(layout);
+  if (layoutError) {
+    sendJson(res, 400, { error: layoutError });
+    return;
+  }
+
+  const generator = await deps.loadGenerator();
+  if (!generator) {
+    sendJson(res, 503, { error: 'generator module missing' });
+    return;
+  }
+
+  // The fence check validates layout.targetDocsDir via realpath (catching a
+  // ".." segment or a symlink escape); the raw value is still what gets
+  // used to build targetPath/runTreePath below, byte-identical to Lane 1's
+  // own derivePaths, since fs operations resolve it to the same real
+  // location the fence just proved is safe.
+  const docsCheck = resolveFenced(layout.targetDocsDir, deps.fence);
+  if (!docsCheck.ok) {
+    sendJson(res, 400, { error: 'target docs dir is outside the allowed fence' });
+    return;
+  }
+
+  const targetCheck = resolveTargetPath(layout, deps.fence);
+  if (!targetCheck.ok) {
+    sendJson(res, 400, { error: targetCheck.error });
+    return;
+  }
+  const targetPath = targetCheck.targetPath;
+
+  const exists = fs.existsSync(targetPath);
+  if (layout.mode === 'update' && !exists) {
+    sendJson(res, 400, { error: 'existing plan not found' });
+    return;
+  }
+
+  let existingText = null;
+  let currentSha = null;
+  if (exists) {
+    try {
+      existingText = fs.readFileSync(targetPath, 'utf8');
+      currentSha = sha256(existingText);
+    } catch (err) {
+      sendJson(res, 500, { error: String((err && err.message) || err) });
+      return;
+    }
+  }
+
+  try {
+    const payload = buildPreviewPayload(layout, generator, targetPath, exists, currentSha, existingText, deps.runTreeScript);
+    sendJson(res, 200, payload);
+  } catch (err) {
+    sendJson(res, 500, { error: `generator failed: ${String((err && err.message) || err)}` });
+  }
+}
+
+/**
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {ReturnType<typeof resolveDeps>} deps
+ */
+async function handleWrite(req, res, deps) {
+  if (!enforceMutationGuard(req, res)) return;
+
+  let body;
+  try {
+    body = await readJsonBody(req, MAX_BODY_BYTES);
+  } catch (err) {
+    sendBodyError(res, err);
+    return;
+  }
+
+  const layout = body && body.layout;
+  const confirm = body && body.confirm === true;
+  const providedSha = body && body.sha256;
+
+  const layoutError = validateLayout(layout);
+  if (layoutError) {
+    sendJson(res, 400, { error: layoutError });
+    return;
+  }
+
+  const generator = await deps.loadGenerator();
+  if (!generator) {
+    sendJson(res, 503, { error: 'generator module missing' });
+    return;
+  }
+
+  const docsCheck = resolveFenced(layout.targetDocsDir, deps.fence);
+  if (!docsCheck.ok) {
+    sendJson(res, 400, { error: 'target docs dir is outside the allowed fence' });
+    return;
+  }
+
+  const targetCheck = resolveTargetPath(layout, deps.fence);
+  if (!targetCheck.ok) {
+    sendJson(res, 400, { error: targetCheck.error });
+    return;
+  }
+  const targetPath = targetCheck.targetPath;
+
+  const exists = fs.existsSync(targetPath);
+  if (layout.mode === 'update' && !exists) {
+    sendJson(res, 400, { error: 'existing plan not found' });
+    return;
+  }
+
+  // sha256 is null, and confirm is ignored, when the target does not exist:
+  // there is nothing to overwrite, so the route just renders fresh from the
+  // layout it received. When it does exist, the overwrite guard applies: no
+  // write without confirm: true AND the sha256 of the file exactly as it
+  // was when the preview was produced. Anything else, including a missing
+  // sha256, is a mismatch: 409 with a fresh preview, never a write.
+  let existingText = null;
+  let currentSha = null;
+  if (exists) {
+    try {
+      existingText = fs.readFileSync(targetPath, 'utf8');
+      currentSha = sha256(existingText);
+    } catch (err) {
+      sendJson(res, 500, { error: String((err && err.message) || err) });
+      return;
+    }
+    if (!confirm || providedSha !== currentSha) {
+      try {
+        const fresh = buildPreviewPayload(layout, generator, targetPath, exists, currentSha, existingText, deps.runTreeScript);
+        sendJson(res, 409, { error: 'confirmation required or sha256 mismatch', preview: fresh });
+      } catch (err) {
+        sendJson(res, 500, { error: `generator failed: ${String((err && err.message) || err)}` });
+      }
+      return;
+    }
+  }
+
+  let finalText;
+  try {
+    finalText = layout.mode === 'update'
+      ? generator.renderLanesPatch(existingText || '', layout).text
+      : generator.renderNewPlan(layout);
+  } catch (err) {
+    sendJson(res, 500, { error: `generator failed: ${String((err && err.message) || err)}` });
+    return;
+  }
+
+  try {
+    writeFileAtomic(targetPath, finalText);
+  } catch (err) {
+    sendJson(res, 500, { error: `write failed: ${String((err && err.message) || err)}` });
+    return;
+  }
+
+  const runTreePath = deriveRunTreePath(layout);
+  const lanesDir = path.join(runTreePath, 'lanes');
+
+  // Lane 1's renderLaneSeeds returns an array of { fileName, frontMatter },
+  // one per layout.lanes entry; frontMatter is the complete "---"-delimited
+  // block plus a trailing newline, ready to drop straight in. Read it, and
+  // note which of those files already exist, BEFORE the script runs (the
+  // script is what creates a lane file for the first time), so a
+  // pre-existing lane file is never touched.
+  let seeds = [];
+  try {
+    const raw = generator.renderLaneSeeds(layout, layout.planId);
+    seeds = Array.isArray(raw)
+      ? raw.filter((s) => s && typeof s.fileName === 'string' && typeof s.frontMatter === 'string')
+      : [];
+  } catch {
+    seeds = [];
+  }
+  const preExistingLaneFiles = new Set(
+    seeds.map((s) => s.fileName).filter((fileName) => fs.existsSync(path.join(lanesDir, fileName)))
+  );
+
+  // The record tree script's docs-dir argument is layout.targetDocsDir, the
+  // same raw value used to derive targetPath/runTreePath above, matching
+  // Lane 1's generator exactly.
+  const scriptResult = await runRecordTreeScript(
+    deps.spawn, deps.runTreeScript, layout.targetDocsDir, layout.planId, targetPath, SCRIPT_TIMEOUT_MS
+  );
+
+  const written = [targetPath];
+
+  // Seed the front matter of every lane file the script just created (never
+  // one that already existed before this write). The script's own body
+  // (work order / result / review placeholders) is left byte for byte.
+  for (const seed of seeds) {
+    if (preExistingLaneFiles.has(seed.fileName)) continue;
+    const laneFilePath = path.join(lanesDir, seed.fileName);
+    if (!fs.existsSync(laneFilePath)) continue; // the script did not create this one
+    let fileText;
+    try {
+      fileText = fs.readFileSync(laneFilePath, 'utf8');
+    } catch {
+      continue;
+    }
+    const replaced = replaceLaneFrontMatter(fileText, seed.frontMatter);
+    if (replaced == null) continue;
+    try {
+      writeFileAtomic(laneFilePath, replaced);
+      written.push(laneFilePath);
+    } catch {
+      // best effort: the plan file and run tree already landed
+    }
+  }
+
+  if (Array.isArray(layout.overrides) && layout.overrides.length > 0) {
+    try {
+      const decisionsDir = path.join(runTreePath, 'decisions');
+      fs.mkdirSync(decisionsDir, { recursive: true });
+      const overridesPath = path.join(decisionsDir, `${fileStamp()}-planner-overrides.md`);
+      writeFileAtomic(overridesPath, renderOverrides(layout.overrides));
+      written.push(overridesPath);
+    } catch {
+      // best effort: the plan file and run tree already landed; the
+      // overrides note is a courtesy record, not load-bearing.
+    }
+  }
+
+  sendJson(res, 200, {
+    planPath: targetPath,
+    runTreePath,
+    scriptExitCode: scriptResult.exitCode,
+    scriptOutput: scriptResult.output,
+    scriptWarnings: extractWarnings(scriptResult.stderr),
+    written,
+  });
+}
+
+/**
+ * Routes every Lane Planner request (the /lane-planner page and every
+ * /api/lane-planner/* route). Returns true when it handled the request, so
+ * the caller (http-server.js) stops processing; false otherwise. No
+ * Access-Control-* header is ever sent by this module: there is no CORS
+ * support, by design, so a cross-origin browser request fails its own
+ * preflight over the required X-Lane-Planner header before it ever reaches
+ * the mutation guard above.
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {any} rawDeps
+ * @returns {boolean}
+ */
+export function handleLanePlannerRequest(req, res, rawDeps) {
+  const deps = resolveDeps(rawDeps);
+  const method = req.method || 'GET';
+  const url = new URL(req.url || '/', 'http://127.0.0.1');
+  const pathname = url.pathname;
+
+  if (pathname === '/lane-planner' || pathname === '/lane-planner/') {
+    if (method !== 'GET' && method !== 'HEAD') {
+      res.writeHead(405, { Allow: 'GET, HEAD' });
+      res.end();
+      return true;
+    }
+    serveLanePlannerPage(res, method);
+    return true;
+  }
+
+  if (!pathname.startsWith('/api/lane-planner')) return false;
+
+  const fail = (err) => sendJson(res, 500, { error: String((err && err.message) || err) });
+
+  if (pathname === '/api/lane-planner/targets' && method === 'GET') {
+    handleTargets(res, deps).catch(fail);
+    return true;
+  }
+
+  if (pathname === '/api/lane-planner/plans' && method === 'GET') {
+    handlePlans(res, url, deps).catch(fail);
+    return true;
+  }
+
+  if (pathname === '/api/lane-planner/plan' && method === 'GET') {
+    handlePlan(res, url, deps).catch(fail);
+    return true;
+  }
+
+  if (pathname === '/api/lane-planner/layouts' && method === 'GET') {
+    handleLayoutsList(res, deps).catch(fail);
+    return true;
+  }
+
+  const layoutMatch = /^\/api\/lane-planner\/layouts\/([^/]+)$/.exec(pathname);
+  if (layoutMatch) {
+    const name = decodeURIComponent(layoutMatch[1]);
+    if (method === 'GET') {
+      handleLayoutGet(res, name, deps).catch(fail);
+      return true;
+    }
+    if (method === 'PUT') {
+      handleLayoutPut(req, res, name, deps).catch(fail);
+      return true;
+    }
+    if (method === 'DELETE') {
+      handleLayoutDelete(req, res, name, deps).catch(fail);
+      return true;
+    }
+    sendJson(res, 404, { error: 'not found' });
+    return true;
+  }
+
+  if (pathname === '/api/lane-planner/preview' && method === 'POST') {
+    handlePreview(req, res, deps).catch(fail);
+    return true;
+  }
+
+  if (pathname === '/api/lane-planner/write' && method === 'POST') {
+    handleWrite(req, res, deps).catch(fail);
+    return true;
+  }
+
+  sendJson(res, 404, { error: 'not found' });
+  return true;
+}
