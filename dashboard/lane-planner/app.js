@@ -30,11 +30,22 @@ function slugify(text) {
     .slice(0, 60) || 'plan';
 }
 
+function basenameOf(pathStr) {
+  const parts = String(pathStr || '').split('/');
+  return parts[parts.length - 1] || String(pathStr || '');
+}
+
 function todayStamp() {
   const d = new Date();
   const mm = String(d.getMonth() + 1).padStart(2, '0');
   const dd = String(d.getDate()).padStart(2, '0');
   return `${d.getFullYear()}-${mm}-${dd}`;
+}
+
+const PLAN_ID_RE = /^[a-z0-9][a-z0-9-]{2,79}$/;
+const PLAN_ID_HELP = 'Plan id must start with a lowercase letter or digit and contain only lowercase letters, digits, and hyphens, 3 to 80 characters long.';
+function validatePlanId(id) {
+  return PLAN_ID_RE.test(String(id || ''));
 }
 
 function el(tag, attrs, children) {
@@ -56,6 +67,34 @@ function el(tag, attrs, children) {
 function announce(message) {
   const region = document.getElementById('warnings-live-region');
   if (region) region.textContent = message;
+}
+
+// ---------------------------------------------------------------------
+// Focus preservation across a re-render
+// ---------------------------------------------------------------------
+
+/** Every element that a re-render might destroy and recreate (a tray card, a
+ * slot, its remove/effort/stepper controls, a "Keep anyway" button) carries
+ * a stable `data-focus-key` attribute, built from a model id, a slot uid, or
+ * a role name rather than anything positional. renderTray()/renderBoard()
+ * each read this before clearing their own container's innerHTML and
+ * restore it onto the equivalent freshly built element afterward, so a
+ * keyboard user's focus never silently drops to <body>. */
+function currentFocusKey() {
+  const active = document.activeElement;
+  if (!active || active === document.body || typeof active.getAttribute !== 'function') return null;
+  return active.getAttribute('data-focus-key');
+}
+
+function restoreFocus(key) {
+  if (!key) return;
+  const candidates = document.querySelectorAll('[data-focus-key]');
+  for (const candidate of candidates) {
+    if (candidate.getAttribute('data-focus-key') === key && typeof candidate.focus === 'function') {
+      candidate.focus();
+      return;
+    }
+  }
 }
 
 /** Shows a visible, non-dismissed-by-itself error banner in the page. Used
@@ -106,22 +145,22 @@ function mockStatus() {
     providers: {
       claude: {
         windows: [
-          { key: 'seven_day', percent: 42, resetsAt: iso(60 * 24 * 3) },
-          { key: 'five_hour', percent: 12, resetsAt: iso(90) },
+          { key: 'seven_day', utilization: 42, resetsAt: iso(60 * 24 * 3) },
+          { key: 'five_hour', utilization: 12, resetsAt: iso(90) },
           // seven_day_fable is intentionally absent so Fable reads "unknown".
         ],
       },
       codex: {
         windows: [
-          { key: 'primary', percent: 100, resetsAt: iso(60 * 20) },
-          { key: 'spark', percent: 8, resetsAt: iso(60 * 4) },
-          { key: 'spark_weekly', percent: 8, resetsAt: iso(60 * 24 * 6) },
+          { key: 'primary', utilization: 100, resetsAt: iso(60 * 20) },
+          { key: 'spark', utilization: 8, resetsAt: iso(60 * 4) },
+          { key: 'spark_weekly', utilization: 8, resetsAt: iso(60 * 24 * 6) },
         ],
       },
       antigravity: {
         windows: [
-          { key: 'gemini_bucket', percent: 31, resetsAt: iso(60 * 5) },
-          { key: 'gemini_weekly_bucket', percent: 20, resetsAt: iso(60 * 24 * 4) },
+          { key: 'gemini_bucket', utilization: 31, resetsAt: iso(60 * 5) },
+          { key: 'gemini_weekly_bucket', utilization: 20, resetsAt: iso(60 * 24 * 4) },
         ],
       },
     },
@@ -141,6 +180,14 @@ function mockTargets() {
 function mockPlans(dir) {
   // Real shape: GET /api/lane-planner/plans?dir=<abs> ->
   // { plans: [{ path, title, lanes: [{ id, title }] }] }.
+  // The dashboard's own docs folder is deliberately mocked as empty (no
+  // PLAN-*.md files), so the "switch to a folder with no plans" fix (clears
+  // existingPlanPath, shows "No plans in this folder", disables Preview and
+  // Confirm) can be exercised live under ?mock=1 just by picking it as the
+  // target folder in update mode.
+  if (dir === '/Users/anthony/Projects/ai-usage-dashboard/docs') {
+    return { plans: [] };
+  }
   return {
     plans: [
       {
@@ -158,8 +205,59 @@ function mockPlans(dir) {
         title: 'Speed first, parallel by default',
         lanes: [{ id: 'L0', title: 'Attack this plan' }],
       },
+      // Exercises the update-mode lane-id fix (see buildLanesForUpdateMode):
+      // this file's Integration lane sits at L2. Assign a critic ("Attack
+      // this plan", matches L0) and a researcher with an unmatched title -
+      // under the old positional scheme the researcher would land on L2
+      // (critic, writer, researcher order) and silently rewrite the file's
+      // "### Lane 2: Integration" section; with the fix it gets a new id
+      // (L3) instead, and the integration slot itself takes L2 by matching
+      // the file's "Integration" title.
+      {
+        path: `${dir}/PLAN-role-mix-change.md`,
+        title: 'Role mix change (integration-titled-lane guard)',
+        lanes: [
+          { id: 'L0', title: 'Attack this plan' },
+          { id: 'L1', title: 'Writer One' },
+          { id: 'L2', title: 'Integration' },
+        ],
+      },
+      // Exercises the titleDiffers warning (see showPreview): GET /plans
+      // reports this file's L2 as "Integration" (so the board's integration
+      // slot matches it), but mockCurrentFileLanes below simulates the file
+      // having been renamed on disk since that fetch, so preview reports a
+      // titleDiffers mismatch on L2 requiring the second acknowledgement.
+      {
+        path: `${dir}/PLAN-drift-demo.md`,
+        title: 'Drift demo (file changed since /plans fetch)',
+        lanes: [
+          { id: 'L0', title: 'Attack this plan' },
+          { id: 'L1', title: 'Writer One' },
+          { id: 'L2', title: 'Integration' },
+        ],
+      },
     ],
   };
+}
+
+/** For update-mode preview/write, the report compares the incoming layout's
+ * lane ids/titles against what is actually on disk right now, which can
+ * differ from the lanes array a client cached from an earlier GET /plans
+ * call (the file may have changed since). This stands in for that fresh
+ * read; it is identical to mockPlans() for every mock plan except
+ * PLAN-drift-demo.md, which deliberately reports a different L2 title so
+ * the titleDiffers flow can be exercised under ?mock=1. */
+function mockCurrentFileLanes(targetPath) {
+  if (targetPath.endsWith('/PLAN-drift-demo.md')) {
+    return [
+      { id: 'L0', title: 'Attack this plan' },
+      { id: 'L1', title: 'Writer One' },
+      { id: 'L2', title: 'Researcher Spike' },
+    ];
+  }
+  const dir = targetPath.slice(0, targetPath.lastIndexOf('/'));
+  const rec = mockPlans(dir).plans.find((p) => p.path === targetPath);
+  return (rec && rec.lanes) || [];
 }
 
 function sha256Like(text) {
@@ -197,25 +295,69 @@ function mockPreview(apiLayout) {
       '@@ mock diff: full regeneration not shown by the mock @@',
       ...text.split('\n').slice(0, 12).map((l) => `+${l}`),
     ];
+    // Compare the incoming layout's lane ids/titles against a fresh read of
+    // the file (mockCurrentFileLanes), not the client's possibly-stale
+    // cached /plans lanes: a lane id present in the file with a different
+    // title is titleDiffers; absent entirely is appended; present with the
+    // same title is updated. A file lane with no corresponding layout lane
+    // is flaggedMissing (except Integration, which this layout always has).
+    const currentFileLanes = mockCurrentFileLanes(targetPath);
+    const currentById = new Map(currentFileLanes.map((fl) => [fl.id, fl.title]));
+    const updated = [];
+    const appended = [];
+    const titleDiffers = [];
+    for (const lane of (layout.lanes || [])) {
+      const fileTitle = currentById.get(lane.id);
+      if (fileTitle === undefined) {
+        if (lane.role !== 'integration') appended.push(lane.id);
+      } else if (fileTitle === lane.title) {
+        if (lane.role !== 'integration') updated.push(lane.id);
+      } else {
+        titleDiffers.push(`${lane.id} is titled ${fileTitle} in the file but ${lane.title} in this layout`);
+      }
+    }
+    const flaggedMissing = currentFileLanes
+      .filter((fl) => String(fl.title || '').trim() !== 'Integration' && !(layout.lanes || []).some((l) => l.id === fl.id))
+      .map((fl) => fl.id);
     return {
       targetPath,
       exists: true,
       sha256: sha256Like(text),
       text,
       diff: diffLines.join('\n'),
-      report: {
-        updated: (layout.lanes || []).filter((l) => l.role !== 'integration').map((l) => l.id),
-        appended: [],
-        flaggedMissing: [],
-        titleDiffers: [],
-      },
+      report: { updated, appended, flaggedMissing, titleDiffers },
       runTreeCommand,
       runTreePath,
     };
   }
-  // New-plan mode targets a file that does not exist yet: no prior content
-  // to hash or diff against, so sha256, diff, and report are all null.
+  // New-plan mode normally targets a file that does not exist yet: no prior
+  // content to hash or diff against, so sha256, diff, and report are all
+  // null. But when the chosen plan id collides with one of the mock's own
+  // existing plans (see mockPlans above), report exists: true with a diff,
+  // mirroring the real server's overwrite-detection behavior in new mode so
+  // the page's overwrite-warning flow (see showPreview) can be verified
+  // under ?mock=1 without a live server.
   const targetPath = `${layout.targetDocsDir}/PLAN-${layout.planId}.md`;
+  const collidesWithExisting = mockPlans(layout.targetDocsDir).plans
+    .some((p) => p.path === targetPath);
+  if (collidesWithExisting) {
+    const diffLines = [
+      `--- a${targetPath}`,
+      `+++ b${targetPath}`,
+      '@@ mock diff: existing file would be replaced by this new-plan render @@',
+      ...text.split('\n').slice(0, 12).map((l) => `+${l}`),
+    ];
+    return {
+      targetPath,
+      exists: true,
+      sha256: sha256Like(text),
+      text,
+      diff: diffLines.join('\n'),
+      report: null,
+      runTreeCommand,
+      runTreePath,
+    };
+  }
   return {
     targetPath,
     exists: false,
@@ -368,6 +510,12 @@ const state = {
   targetDocsDir: '/Users/anthony/Projects/docs',
   mode: 'new',
   existingPlanPath: null,
+  // The selected existing plan's own lanes ([{ id, title }]), as last
+  // fetched from GET /api/lane-planner/plans. Update mode's lane-id
+  // assignment (see buildLanesForUpdateMode) matches board slots against
+  // this by title so a board slot lands on the file lane it actually
+  // corresponds to, instead of a positionally-coincidental one.
+  existingPlanLanes: [],
   runner: 'coordinator',
   coordinatorModelId: defaultCoordinator.id,
   slots: {
@@ -387,6 +535,14 @@ const state = {
   writeDialog: {
     previewSha256: null,
     previewText: '',
+    previewExists: false,
+    overwriteAcked: false,
+    // Update mode: whether the latest preview's report carried any
+    // titleDiffers entries (a lane id whose file title does not match this
+    // layout's title for it), and whether the second "I understand these
+    // lanes will be rewritten" checkbox has been checked for that preview.
+    titleDiffersPending: false,
+    titleDiffersAcked: false,
   },
 };
 
@@ -398,7 +554,11 @@ const slotRegistry = new Map();
 // interfaces section)
 // ---------------------------------------------------------------------
 
-function buildLayout() {
+/** New-plan mode's lane-id assignment: purely positional (critics, then
+ * writers, then researchers, then integration), matching the file's own
+ * lane numbering trivially since the file does not exist yet (or, in the
+ * overwrite-collision case, is about to be replaced wholesale). */
+function buildLanesForNewMode() {
   const lanes = [];
   let idCounter = 0;
   const nextId = () => {
@@ -460,6 +620,144 @@ function buildLayout() {
     dependsOn,
     _slotUid: 'integration',
   });
+  return lanes;
+}
+
+/** Parses the numeric part out of a lane id shaped `L<number>`. Returns null
+ * for anything else, so an unrecognized id shape never poisons the "lowest
+ * unused id greater than any file id" computation below with NaN. */
+function laneIdNumber(id) {
+  const m = /^L(\d+)$/.exec(String(id || ''));
+  return m ? parseInt(m[1], 10) : null;
+}
+
+/** Update mode's lane-id assignment. A board slot whose title exactly
+ * matches (case-sensitive, trimmed) a lane title already in the selected
+ * file keeps that file lane's id, so the write API updates the section that
+ * actually corresponds to it instead of whatever section happens to sit at
+ * the same position. The integration slot specifically takes the file's
+ * lane titled "Integration" when one exists. Any slot that does not match
+ * anything in the file (a brand-new lane, or a role mix that no longer
+ * lines up with what is on disk) gets the lowest id number greater than
+ * every id already used in the file - never a number that is merely free
+ * because that particular file lane went unmatched, since that number still
+ * names a real section in the file and reusing it is exactly the collision
+ * this fixes (see the work order's "### Lane 2: Integration" example). */
+function buildLanesForUpdateMode() {
+  const fileLanes = Array.isArray(state.existingPlanLanes) ? state.existingPlanLanes : [];
+  const integrationFileLane = fileLanes.find((fl) => String(fl.title || '').trim() === 'Integration') || null;
+
+  // Titles map to a file id for every non-Integration file lane; Integration
+  // is reserved for the dedicated integration-slot match below so an
+  // ordinary writer/researcher/critic slot can never absorb it by title.
+  const titleToFileId = new Map();
+  for (const fl of fileLanes) {
+    if (fl === integrationFileLane) continue;
+    const title = String(fl.title || '').trim();
+    if (!titleToFileId.has(title)) titleToFileId.set(title, fl.id);
+  }
+
+  const usedIds = new Set();
+  const fileIdNums = fileLanes.map((fl) => laneIdNumber(fl.id)).filter((n) => n !== null);
+  let nextNewNum = (fileIdNums.length ? Math.max(...fileIdNums) : -1) + 1;
+  function allocateNewId() {
+    let id = `L${nextNewNum}`;
+    while (usedIds.has(id)) {
+      nextNewNum += 1;
+      id = `L${nextNewNum}`;
+    }
+    nextNewNum += 1;
+    usedIds.add(id);
+    return id;
+  }
+  function idFor(title) {
+    const trimmed = String(title || '').trim();
+    const fileId = titleToFileId.get(trimmed);
+    if (fileId !== undefined && !usedIds.has(fileId)) {
+      usedIds.add(fileId);
+      return fileId;
+    }
+    return allocateNewId();
+  }
+
+  const lanes = [];
+  for (const slot of state.slots.critic) {
+    if (!slot.assigned) continue;
+    const title = slot.assigned.title || 'Attack this plan';
+    lanes.push({
+      id: idFor(title),
+      role: 'critic',
+      title,
+      modelId: slot.assigned.modelId,
+      effort: slot.assigned.effort,
+      readOnly: true,
+      dependsOn: [],
+      _slotUid: slot.uid,
+    });
+  }
+  for (const slot of state.slots.writer) {
+    if (!slot.assigned) continue;
+    const title = slot.assigned.title || '';
+    lanes.push({
+      id: idFor(title),
+      role: 'writer',
+      title,
+      modelId: slot.assigned.modelId,
+      effort: slot.assigned.effort,
+      ownedPaths: (slot.assigned.ownedPaths || '').split('\n').map((s) => s.trim()).filter(Boolean),
+      reviewer: slot.assigned.reviewer ? { modelId: slot.assigned.reviewer.modelId, effort: slot.assigned.reviewer.effort } : null,
+      dependsOn: [],
+      _slotUid: slot.uid,
+    });
+  }
+  for (const slot of state.slots.researcher) {
+    if (!slot.assigned) continue;
+    const title = slot.assigned.title || '';
+    lanes.push({
+      id: idFor(title),
+      role: 'researcher',
+      title,
+      modelId: slot.assigned.modelId,
+      effort: slot.assigned.effort,
+      readOnly: true,
+      dependsOn: [],
+      _slotUid: slot.uid,
+    });
+  }
+
+  let integrationId;
+  if (integrationFileLane && !usedIds.has(integrationFileLane.id)) {
+    integrationId = integrationFileLane.id;
+    usedIds.add(integrationId);
+  } else {
+    integrationId = allocateNewId();
+  }
+  const dependsOn = lanes.map((l) => l.id);
+  lanes.push({
+    id: integrationId,
+    role: 'integration',
+    title: 'Integration',
+    modelId: state.coordinatorModelId,
+    completionReviewer: { modelId: state.integration.completionReviewer.modelId, effort: state.integration.completionReviewer.effort },
+    hygiene: state.integration.hygiene,
+    dependsOn,
+    _slotUid: 'integration',
+  });
+  return lanes;
+}
+
+function buildLayout() {
+  const lanes = state.mode === 'update' ? buildLanesForUpdateMode() : buildLanesForNewMode();
+
+  const layoutSoFar = { lanes };
+  // Overrides are kept internally on a stable slot uid (see isOverridden
+  // above); translate to the lane-id form the wire Layout JSON uses only
+  // here, against this build's own lane numbering. An override whose slot
+  // no longer exists (removed since it was kept) is dropped rather than
+  // written out as a dangling reference.
+  const overrides = state.overrides
+    .map((o) => ({ slotId: resolveOverrideSlotId(layoutSoFar, o.slotUid), code: o.code, message: o.message, keptAt: o.keptAt }))
+    .filter((o) => o.slotId !== undefined);
 
   return {
     schemaVersion: 1,
@@ -471,7 +769,7 @@ function buildLayout() {
     runner: state.runner,
     coordinator: { modelId: state.coordinatorModelId },
     lanes,
-    overrides: state.overrides,
+    overrides,
   };
 }
 
@@ -492,13 +790,23 @@ function toApiLayout(layout) {
 // Warnings
 // ---------------------------------------------------------------------
 
-function isOverridden(slotId, code) {
-  return state.overrides.some((o) => o.slotId === slotId && o.code === code);
+// Overrides are keyed on a stable slot identity (a slot's own uid, plus
+// code) rather than on the lane id a warning names, because lane ids are
+// positional (`L0`, `L1`, ...) and renumber whenever a slot is added or
+// removed anywhere before it. `slotUid` here is one of: a slot's own
+// `uid`, `${uid}:reviewer` for a writer's nested reviewer sub-slot,
+// `'integration'` for the integration lane itself, `'integration:completionReviewer'`
+// for its nested completion-reviewer sub-slot, or `null` for a layout wide
+// finding (`missing-critic`) that names no single slot. This stable form is
+// translated to the lane-id form the wire Layout JSON uses only inside
+// buildLayout(), right before it leaves this module (see resolveOverrideSlotId).
+function isOverridden(slotUid, code) {
+  return state.overrides.some((o) => o.slotUid === slotUid && o.code === code);
 }
 
-function keepWarning(slotId, code, message) {
-  if (isOverridden(slotId, code)) return;
-  state.overrides.push({ slotId, code, message, keptAt: new Date().toISOString() });
+function keepWarning(slotUid, code, message) {
+  if (isOverridden(slotUid, code)) return;
+  state.overrides.push({ slotUid, code, message, keptAt: new Date().toISOString() });
   announce(`Warning kept: ${message}`);
   renderAll();
 }
@@ -507,24 +815,107 @@ function warningsForSlot(warnings, slotId) {
   return warnings.filter((w) => w.slotId === slotId);
 }
 
-function renderWarningBadges(container, warnings, slotId) {
-  const mine = warningsForSlot(warnings, slotId);
+/** Renders the warnings rules.js produced for `warningSlotId` (the current,
+ * possibly-renumbered lane id form) but tracks "kept" state and the Keep
+ * anyway button against `overrideSlotUid` (the stable slot identity), so a
+ * kept warning survives lane renumbering. */
+function renderWarningBadges(container, warnings, warningSlotId, overrideSlotUid) {
+  const mine = warningsForSlot(warnings, warningSlotId);
   for (const w of mine) {
-    const kept = isOverridden(slotId, w.code);
+    const kept = isOverridden(overrideSlotUid, w.code);
     const badge = el('div', { class: `lp-warning${kept ? ' lp-warning--kept' : ''}`, role: 'note' }, [
       el('span', { text: w.message }),
     ]);
     if (!kept) {
       badge.appendChild(el('button', {
         type: 'button',
+        'data-focus-key': `keep:${overrideSlotUid}:${w.code}`,
         text: 'Keep anyway',
-        onclick: () => keepWarning(slotId, w.code, w.message),
+        onclick: () => keepWarning(overrideSlotUid, w.code, w.message),
       }));
     } else {
       badge.appendChild(el('span', { text: '(kept)' }));
     }
     container.appendChild(badge);
   }
+}
+
+/** Finds the lane in an already-built layout (lanes still carry `_slotUid`)
+ * whose role is `integration`. There is always exactly one, but a layout
+ * under construction might not have it yet. */
+function integrationLaneOf(layout) {
+  return layout.lanes.find((l) => l.role === 'integration') || null;
+}
+
+/** Translates one stable override key (see isOverridden above) into the
+ * lane-id form the wire Layout JSON's `overrides[].slotId` uses, against a
+ * specific built layout's current numbering. Returns `undefined` when the
+ * slot the override belonged to no longer exists (its slot was removed),
+ * so the caller can drop it rather than write a dangling reference. */
+function resolveOverrideSlotId(layout, slotUid) {
+  if (slotUid === null || slotUid === undefined) return null;
+  if (slotUid === 'integration') {
+    const lane = integrationLaneOf(layout);
+    return lane ? lane.id : undefined;
+  }
+  if (slotUid === 'integration:completionReviewer') {
+    const lane = integrationLaneOf(layout);
+    return lane ? `${lane.id}:completionReviewer` : undefined;
+  }
+  const reviewerMatch = /^(.+):reviewer$/.exec(slotUid);
+  if (reviewerMatch) {
+    const lane = layout.lanes.find((l) => l._slotUid === reviewerMatch[1]);
+    return lane ? `${lane.id}:reviewer` : undefined;
+  }
+  const lane = layout.lanes.find((l) => l._slotUid === slotUid);
+  return lane ? lane.id : undefined;
+}
+
+/** Translates one wire-form slot identity (a warning's own `w.slotId`, or a
+ * saved layout's override `o.slotId`: a lane id like `L0`, `L0:reviewer`,
+ * `L0:completionReviewer`, or `null` for a layout-wide finding) into the
+ * stable slotUid form `isOverridden`/`state.overrides` key on, against a
+ * specific built layout's current lane numbering. This is the exact pairing
+ * every renderWarningBadges call site already relies on (warningSlotId vs.
+ * overrideSlotUid) - kept here as one shared function so the live-region
+ * warning count (see renderBoard) and a loaded layout's overrides (see
+ * translateWireOverridesToStable) can never drift from what renders on
+ * screen. Returns `undefined` when the lane id does not resolve against this
+ * layout (e.g. a saved layout's shape no longer matches). */
+function stableSlotUidForWireSlotId(layout, slotId) {
+  if (slotId === null || slotId === undefined) return null;
+  const reviewerMatch = /^(.+):(reviewer|completionReviewer)$/.exec(slotId);
+  if (reviewerMatch) {
+    const lane = layout.lanes.find((l) => l.id === reviewerMatch[1]);
+    if (!lane) return undefined;
+    const baseKey = lane.role === 'integration' ? 'integration' : lane._slotUid;
+    const suffix = reviewerMatch[2] === 'reviewer' ? 'reviewer' : 'completionReviewer';
+    return `${baseKey}:${suffix}`;
+  }
+  const lane = layout.lanes.find((l) => l.id === slotId);
+  if (!lane) return undefined;
+  return lane.role === 'integration' ? 'integration' : lane._slotUid;
+}
+
+/** Reverse direction of the same mapping: given a freshly built layout and
+ * the wire-format overrides loaded from a saved layout (slotId keyed against
+ * that layout's own lane numbering at save time), maps each back onto this
+ * session's stable slot uids so "kept" status survives a save/load round
+ * trip. An override whose lane id no longer resolves (the saved layout's
+ * shape does not match what was just loaded) is dropped silently rather
+ * than mis-attached to the wrong slot. */
+function translateWireOverridesToStable(layout, wireOverrides) {
+  const result = [];
+  for (const o of (wireOverrides || [])) {
+    if (o.slotId === null || o.slotId === undefined) {
+      result.push({ slotUid: null, code: o.code, message: o.message, keptAt: o.keptAt });
+      continue;
+    }
+    const slotUid = stableSlotUidForWireSlotId(layout, o.slotId);
+    if (slotUid === undefined) continue;
+    result.push({ slotUid, code: o.code, message: o.message, keptAt: o.keptAt });
+  }
+  return result;
 }
 
 // ---------------------------------------------------------------------
@@ -555,7 +946,7 @@ function poolBadgeInfo(modelId) {
 function clearSelection() {
   state.selectedCardId = null;
   state.selectedSlotUid = null;
-  document.querySelectorAll('[aria-pressed="true"].lp-card').forEach((c) => c.setAttribute('aria-pressed', 'false'));
+  document.querySelectorAll('[aria-selected="true"].lp-card').forEach((c) => c.setAttribute('aria-selected', 'false'));
   document.querySelectorAll('.lp-slot[data-selected="true"]').forEach((s) => s.setAttribute('data-selected', 'false'));
 }
 
@@ -608,12 +999,24 @@ function assignToSlot(uid, modelId) {
   const found = findSlot(uid);
   if (!found) return;
   const model = modelById(modelId);
+  const prev = found.slot.assigned;
+  // Reassigning a slot's model must not silently reset choices the user
+  // already made on it: carry the previous effort forward when the new
+  // model still offers that tier (falling back to the model's own default
+  // only when it does not, or when there was no prior assignment), and
+  // carry a writer's existing reviewer assignment forward untouched, since
+  // the reviewer is an independent choice from which model writes the lane.
+  const effort = prev && prev.effort && model && model.efforts.includes(prev.effort)
+    ? prev.effort
+    : defaultEffortFor(model);
   found.slot.assigned = {
     modelId,
-    title: found.slot.assigned?.title || '',
-    effort: defaultEffortFor(model),
-    ownedPaths: found.slot.assigned?.ownedPaths || '',
-    reviewer: found.role === 'writer' ? { modelId: DEFAULTS.reviewer.modelId, effort: DEFAULTS.reviewer.effort } : undefined,
+    title: prev?.title || '',
+    effort,
+    ownedPaths: prev?.ownedPaths || '',
+    reviewer: found.role === 'writer'
+      ? (prev?.reviewer || { modelId: DEFAULTS.reviewer.modelId, effort: DEFAULTS.reviewer.effort })
+      : undefined,
   };
   announce(`${model ? model.label : modelId} assigned to a ${found.role} slot`);
 }
@@ -625,6 +1028,7 @@ function assignToSlot(uid, modelId) {
 function renderTray() {
   const tray = document.getElementById('model-tray');
   if (!tray) return;
+  const focusKey = currentFocusKey();
   tray.innerHTML = '';
   for (const model of MODELS) {
     const badge = poolBadgeInfo(model.id);
@@ -634,7 +1038,8 @@ function renderTray() {
       role: 'option',
       tabindex: '0',
       draggable: 'true',
-      'aria-pressed': pressed ? 'true' : 'false',
+      'data-focus-key': `card:${model.id}`,
+      'aria-selected': pressed ? 'true' : 'false',
       'aria-label': `${model.label}, pool ${badge.text}${model.coordinatorOnly ? ', coordinator only' : ''}`,
       ondragstart: (ev) => {
         state.dragCardId = model.id;
@@ -667,44 +1072,101 @@ function renderTray() {
     ]);
     tray.appendChild(card);
   }
+  restoreFocus(focusKey);
 }
 
 // Touch drag fallback: HTML5 dragstart/drop does not fire reliably on touch
 // browsers, so pointer events drive a floating ghost and we resolve the drop
-// target with elementFromPoint on pointerup.
+// target with elementFromPoint on pointerup. A plain tap (pointerdown then
+// pointerup with no meaningful movement) must fall through to the card's own
+// click handling (selectCard) instead of ever starting a drag, and the tray's
+// horizontal scroll (touch-action: pan-x on .lp-card, see style.css) must
+// keep working - the browser takes over a horizontal pan natively and sends
+// this a pointercancel, which is treated exactly like an aborted drag.
+const TOUCH_DRAG_THRESHOLD_PX = 8;
 let touchGhost = null;
 function startTouchDrag(ev, modelId) {
-  ev.preventDefault();
-  const model = modelById(modelId);
-  touchGhost = el('div', { class: 'lp-card', style: 'position:fixed;z-index:999;pointer-events:none;opacity:0.85;width:150px;' }, [
-    el('div', { class: 'lp-card__label', text: model ? model.label : modelId }),
-  ]);
-  document.body.appendChild(touchGhost);
-  moveGhost(ev.clientX, ev.clientY);
+  const pointerId = ev.pointerId;
+  const startX = ev.clientX;
+  const startY = ev.clientY;
+  let dragging = false;
 
   function moveGhost(x, y) {
-    touchGhost.style.left = `${x - 60}px`;
-    touchGhost.style.top = `${y - 20}px`;
+    if (touchGhost) {
+      touchGhost.style.left = `${x - 60}px`;
+      touchGhost.style.top = `${y - 20}px`;
+    }
   }
-  function onMove(e) {
-    moveGhost(e.clientX, e.clientY);
+
+  function beginDrag(x, y) {
+    dragging = true;
+    const model = modelById(modelId);
+    touchGhost = el('div', { class: 'lp-card', style: 'position:fixed;z-index:999;pointer-events:none;opacity:0.85;width:150px;' }, [
+      el('div', { class: 'lp-card__label', text: model ? model.label : modelId }),
+    ]);
+    document.body.appendChild(touchGhost);
+    moveGhost(x, y);
   }
-  function onUp(e) {
+
+  // Shared cleanup for every way this gesture can end (drop, cancel, or a
+  // plain tap that never became a drag): removes every listener and any
+  // ghost element, so a cancelled or completed gesture never leaves an
+  // orphan .lp-card ghost attached to <body>.
+  function cleanup() {
     document.removeEventListener('pointermove', onMove);
     document.removeEventListener('pointerup', onUp);
+    document.removeEventListener('pointercancel', onCancel);
     if (touchGhost) {
       touchGhost.remove();
       touchGhost = null;
     }
-    const target = document.elementFromPoint(e.clientX, e.clientY);
-    const slotEl = target && target.closest ? target.closest('[data-slot-uid]') : null;
-    if (slotEl) {
-      assignToSlot(slotEl.getAttribute('data-slot-uid'), modelId);
-      renderAll();
-    }
   }
-  document.addEventListener('pointermove', onMove);
+
+  function onMove(e) {
+    if (e.pointerId !== pointerId) return;
+    if (!dragging) {
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (Math.hypot(dx, dy) < TOUCH_DRAG_THRESHOLD_PX) return;
+      beginDrag(e.clientX, e.clientY);
+    }
+    // Only once an actual drag has started do we take over the gesture from
+    // the browser (blocking, e.g., a page scroll): a plain tap or a
+    // sub-threshold wiggle never calls preventDefault, so it is free to
+    // resolve as a normal tap/click or a native scroll.
+    e.preventDefault();
+    moveGhost(e.clientX, e.clientY);
+  }
+
+  function onUp(e) {
+    if (e.pointerId !== pointerId) return;
+    const wasDragging = dragging;
+    let slotEl = null;
+    if (wasDragging) {
+      const target = document.elementFromPoint(e.clientX, e.clientY);
+      slotEl = target && target.closest ? target.closest('[data-slot-uid]') : null;
+    }
+    cleanup();
+    if (wasDragging) {
+      if (slotEl) {
+        assignToSlot(slotEl.getAttribute('data-slot-uid'), modelId);
+        renderAll();
+      }
+    }
+    // else: no movement past the threshold - this was a plain tap. We never
+    // called preventDefault, so the browser's own click still fires and the
+    // card's existing onclick handler (selectCard) runs exactly once; doing
+    // it again here would double-toggle the selection.
+  }
+
+  function onCancel(e) {
+    if (e.pointerId !== pointerId) return;
+    cleanup();
+  }
+
+  document.addEventListener('pointermove', onMove, { passive: false });
   document.addEventListener('pointerup', onUp, { once: true });
+  document.addEventListener('pointercancel', onCancel, { once: true });
 }
 
 // ---------------------------------------------------------------------
@@ -735,7 +1197,7 @@ function wireDropTarget(node, uid) {
   });
 }
 
-function renderReviewerBlock(parent, uid, current, labelText, warnings, slotIdForWarnings) {
+function renderReviewerBlock(parent, uid, current, labelText, warnings, slotIdForWarnings, overrideSlotUid) {
   const wrap = el('div', { class: 'lp-slot__reviewer' }, [
     el('div', { class: 'lp-slot__reviewer-title', text: labelText }),
   ]);
@@ -745,8 +1207,9 @@ function renderReviewerBlock(parent, uid, current, labelText, warnings, slotIdFo
     'data-filled': current ? 'true' : 'false',
     'data-empty': current ? 'false' : 'true',
     'data-selected': isSelected ? 'true' : 'false',
+    'data-focus-key': `slot:${uid}`,
     tabindex: '0',
-    role: 'button',
+    role: 'group',
     'aria-label': current ? `${labelText}: ${modelById(current.modelId)?.label || current.modelId}, press Enter to reassign` : `Empty ${labelText.toLowerCase()} drop zone, press Enter to select then choose a card`,
     // This slot nests inside a writer/integration slot that has its own
     // click handler; stop propagation so a tap here does not also re-select
@@ -770,6 +1233,7 @@ function renderReviewerBlock(parent, uid, current, labelText, warnings, slotIdFo
     inner.appendChild(el('div', { class: 'lp-slot__model', text: model ? model.label : current.modelId }));
     const effortSelect = el('select', {
       'aria-label': `${labelText} effort`,
+      'data-focus-key': `slot-effort:${uid}`,
       onclick: (ev) => ev.stopPropagation(),
       onchange: (ev) => { current.effort = ev.target.value; renderAll(); },
     }, (model ? model.efforts : ['high']).map((eff) => el('option', { value: eff, selected: eff === current.effort ? true : undefined, text: eff })));
@@ -778,7 +1242,7 @@ function renderReviewerBlock(parent, uid, current, labelText, warnings, slotIdFo
     inner.appendChild(el('span', { text: 'Drop a card here' }));
   }
   wrap.appendChild(inner);
-  if (slotIdForWarnings !== null) renderWarningBadges(wrap, warnings, slotIdForWarnings);
+  if (slotIdForWarnings !== null) renderWarningBadges(wrap, warnings, slotIdForWarnings, overrideSlotUid);
   parent.appendChild(wrap);
 }
 
@@ -789,8 +1253,9 @@ function renderSlot(slot, role, warnings, laneId) {
     'data-empty': slot.assigned ? 'false' : 'true',
     'data-filled': slot.assigned ? 'true' : 'false',
     'data-selected': isSelected ? 'true' : 'false',
+    'data-focus-key': `slot:${slot.uid}`,
     tabindex: '0',
-    role: 'button',
+    role: 'group',
     'aria-label': slot.assigned
       ? `${role} slot, ${modelById(slot.assigned.modelId)?.label || slot.assigned.modelId}, press Enter to select`
       : `Empty ${role} slot, press Enter to select then choose a card, or drop a card here`,
@@ -826,6 +1291,7 @@ function renderSlot(slot, role, warnings, laneId) {
     el('button', {
       type: 'button',
       class: 'lp-slot__remove',
+      'data-focus-key': `slot-remove:${slot.uid}`,
       'aria-label': `Remove model from this ${role} slot`,
       onclick: (ev) => { ev.stopPropagation(); slot.assigned = null; renderAll(); },
       text: '×',
@@ -834,15 +1300,34 @@ function renderSlot(slot, role, warnings, laneId) {
   container.appendChild(head);
 
   if (role === 'writer' || role === 'researcher') {
+    const titleErrorId = `slot-title-error:${slot.uid}`;
+    const titleEmpty = !String(slot.assigned.title || '').trim();
     const titleField = el('div', { class: 'lp-slot__field' }, [
       el('label', { text: 'Lane title' }),
       el('input', {
         type: 'text',
         value: slot.assigned.title || '',
         placeholder: role === 'writer' ? 'e.g. The page' : 'e.g. Research spike',
+        'aria-label': 'Lane title',
+        'aria-invalid': titleEmpty ? 'true' : 'false',
+        'aria-describedby': titleErrorId,
+        'data-focus-key': `slot-title:${slot.uid}`,
         onclick: (ev) => ev.stopPropagation(),
-        oninput: (ev) => { slot.assigned.title = ev.target.value; renderPreview(); },
+        oninput: (ev) => {
+          slot.assigned.title = ev.target.value;
+          // Update the inline error in place rather than a full re-render:
+          // renderAll() would recreate this input and drop the caret
+          // position mid-keystroke (restoreFocus only re-focuses the
+          // element, it cannot restore a text cursor's offset).
+          const input = /** @type {HTMLInputElement} */ (ev.target);
+          const isEmpty = !String(slot.assigned.title || '').trim();
+          input.setAttribute('aria-invalid', isEmpty ? 'true' : 'false');
+          const errorEl = document.getElementById(titleErrorId);
+          if (errorEl) errorEl.toggleAttribute('hidden', !isEmpty);
+          renderPreview();
+        },
       }),
+      el('p', { class: 'lp-field__error', id: titleErrorId, hidden: titleEmpty ? undefined : true, text: 'Lane title is required.' }),
     ]);
     container.appendChild(titleField);
   }
@@ -851,6 +1336,8 @@ function renderSlot(slot, role, warnings, laneId) {
     const pathsField = el('div', { class: 'lp-slot__field' }, [
       el('label', { text: 'Owned paths (one per line)' }),
       el('textarea', {
+        'aria-label': 'Owned paths, one per line',
+        'data-focus-key': `slot-paths:${slot.uid}`,
         onclick: (ev) => ev.stopPropagation(),
         oninput: (ev) => { slot.assigned.ownedPaths = ev.target.value; renderPreview(); },
         text: slot.assigned.ownedPaths || '',
@@ -862,20 +1349,25 @@ function renderSlot(slot, role, warnings, laneId) {
   const effortField = el('div', { class: 'lp-slot__field' }, [
     el('label', { text: 'Effort' }),
     el('select', {
+      'aria-label': 'Effort',
+      'data-focus-key': `slot-effort:${slot.uid}`,
       onclick: (ev) => ev.stopPropagation(),
       onchange: (ev) => { slot.assigned.effort = ev.target.value; renderAll(); },
     }, (model ? model.efforts : ['high']).map((eff) => el('option', { value: eff, selected: eff === slot.assigned.effort ? true : undefined, text: eff }))),
   ]);
   container.appendChild(effortField);
 
-  if (laneId !== null) renderWarningBadges(container, warnings, laneId);
+  if (laneId !== null) renderWarningBadges(container, warnings, laneId, slot.uid);
 
   if (role === 'writer') {
     // The lane-level warnings for this writer (pool-full, writer-grades-self,
     // etc.) already rendered above via renderWarningBadges(container, ...);
-    // pass no warnings here so they are not duplicated inside the nested
-    // reviewer box.
-    renderReviewerBlock(container, `${slot.uid}:reviewer`, slot.assigned.reviewer, 'Reviewer', [], null);
+    // pass the real warnings here (filtered to this reviewer's own slotId by
+    // renderWarningBadges/warningsForSlot) so a reviewer-specific warning
+    // (e.g. pool-full on the reviewer's own model) shows on the reviewer
+    // block instead of nowhere.
+    const reviewerWarningSlotId = laneId !== null ? `${laneId}:reviewer` : null;
+    renderReviewerBlock(container, `${slot.uid}:reviewer`, slot.assigned.reviewer, 'Reviewer', warnings, reviewerWarningSlotId, `${slot.uid}:reviewer`);
   }
 
   slotRegistry.set(slot.uid, container);
@@ -891,6 +1383,28 @@ function laneIdForSlot(layout, slotUid) {
   return lane ? lane.id : null;
 }
 
+/** Removes a slot from the stepper's minus button. Prefers the last empty
+ * slot in the list (so a filled lane is never silently discarded just
+ * because it happens to sit at the end); when every slot is filled, asks
+ * with window.confirm before discarding the last one. */
+function removeLastRemovableSlot(list, roleLabel) {
+  if (list.length === 0) return;
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    if (!list[i].assigned) {
+      list.splice(i, 1);
+      renderAll();
+      return;
+    }
+  }
+  const last = list[list.length - 1];
+  const model = modelById(last.assigned.modelId);
+  const label = model ? model.label : last.assigned.modelId;
+  const ok = window.confirm(`Every ${roleLabel.toLowerCase()} slot is filled. Remove the last one (${label}) and discard its assignment?`);
+  if (!ok) return;
+  list.pop();
+  renderAll();
+}
+
 function renderColumn(roleKey, roleLabel, layout, warnings) {
   const list = state.slots[roleKey];
   const column = el('div', { class: 'lp-column' }, [
@@ -900,13 +1414,16 @@ function renderColumn(roleKey, roleLabel, layout, warnings) {
         el('button', {
           type: 'button',
           'aria-label': `Remove a ${roleLabel} slot`,
-          onclick: () => { list.pop(); renderAll(); },
+          'data-focus-key': `stepper-remove:${roleKey}`,
+          disabled: list.length === 0,
+          onclick: () => removeLastRemovableSlot(list, roleLabel),
           text: '−',
         }),
         el('span', { class: 'lp-column__count', text: String(list.length) }),
         el('button', {
           type: 'button',
           'aria-label': `Add a ${roleLabel} slot`,
+          'data-focus-key': `stepper-add:${roleKey}`,
           onclick: () => { list.push(makeSlot(roleKey)); renderAll(); },
           text: '+',
         }),
@@ -918,7 +1435,7 @@ function renderColumn(roleKey, roleLabel, layout, warnings) {
     column.appendChild(renderSlot(slot, roleKey, warnings, laneId));
   }
   if (roleKey === 'critic') {
-    renderWarningBadges(column, warnings, null); // missing-critic has no slotId
+    renderWarningBadges(column, warnings, null, null); // missing-critic has no slotId
   }
   return column;
 }
@@ -932,6 +1449,7 @@ function renderIntegrationColumn(layout, warnings) {
       el('label', { text: 'Runner' }),
       el('select', {
         'aria-label': 'Runner',
+        'data-focus-key': 'integration-runner',
         onchange: (ev) => { state.runner = ev.target.value; renderAll(); },
       }, ['coordinator', 'fresh-chats'].map((r) => el('option', { value: r, selected: r === state.runner ? true : undefined, text: r }))),
     ]),
@@ -939,6 +1457,7 @@ function renderIntegrationColumn(layout, warnings) {
       el('label', { text: 'Coordinator model' }),
       el('select', {
         'aria-label': 'Coordinator model',
+        'data-focus-key': 'integration-coordinator',
         onchange: (ev) => { state.coordinatorModelId = ev.target.value; renderAll(); },
       }, coordinatorModels().map((m) => el('option', { value: m.id, selected: m.id === state.coordinatorModelId ? true : undefined, text: m.label }))),
     ]),
@@ -947,13 +1466,22 @@ function renderIntegrationColumn(layout, warnings) {
       el('span', { class: 'lp-slot__model', text: coordModel ? coordModel.label : state.coordinatorModelId }),
     ]),
   ]);
-  renderWarningBadges(box, warnings, integrationLane.id);
-  renderReviewerBlock(box, 'integration-reviewer', state.integration.completionReviewer, 'Completion reviewer', [], null);
+  renderWarningBadges(box, warnings, integrationLane.id, 'integration');
+  renderReviewerBlock(
+    box,
+    'integration-reviewer',
+    state.integration.completionReviewer,
+    'Completion reviewer',
+    warnings,
+    `${integrationLane.id}:completionReviewer`,
+    'integration:completionReviewer',
+  );
   box.appendChild(el('div', { class: 'lp-slot__field' }, [
     el('label', { text: 'Hygiene sweep' }),
     el('input', {
       type: 'text',
       value: state.integration.hygiene,
+      'aria-label': 'Hygiene sweep',
       onchange: (ev) => { state.integration.hygiene = ev.target.value; renderPreview(); },
     }),
   ]));
@@ -971,13 +1499,24 @@ function renderBoard() {
 
   const board = document.getElementById('lane-board');
   if (!board) return layout;
+  const focusKey = currentFocusKey();
   board.innerHTML = '';
   board.appendChild(renderColumn('critic', 'Critics', layout, warnings));
   board.appendChild(renderColumn('writer', 'Writers', layout, warnings));
   board.appendChild(renderColumn('researcher', 'Researchers', layout, warnings));
   board.appendChild(renderIntegrationColumn(layout, warnings));
+  restoreFocus(focusKey);
 
-  const total = warnings.filter((w) => !isOverridden(w.slotId, w.code)).length;
+  // w.slotId is the wire/lane-id form (`L0`, `L0:reviewer`, `L0:completion-
+  // Reviewer`, or null); state.overrides (and isOverridden) are keyed on the
+  // stable slot-uid form instead (see isOverridden's own comment above).
+  // Translate each warning's slotId the same way renderWarningBadges does
+  // before checking "kept" status, so a kept override actually subtracts
+  // from the announced count instead of never matching.
+  const total = warnings.filter((w) => {
+    const overrideSlotUid = stableSlotUidForWireSlotId(layout, w.slotId);
+    return overrideSlotUid === undefined || !isOverridden(overrideSlotUid, w.code);
+  }).length;
   if (total > 0) announce(`${total} warning${total === 1 ? '' : 's'} in the current layout`);
   return layout;
 }
@@ -1001,6 +1540,17 @@ function renderPreview() {
   const apiLayout = toApiLayout(layout);
   const planPre = document.getElementById('plan-preview');
   const kickoffPre = document.getElementById('kickoff-preview');
+  const planPreviewLabel = document.getElementById('plan-preview-label');
+  if (planPreviewLabel) {
+    // The always-visible preview below the board always renders a fresh
+    // new-plan render, even in update-lanes mode - it has no access to the
+    // selected file's real text to patch. Label it accordingly so it is
+    // never mistaken for the update's actual result; the Write dialog's own
+    // preview (see showPreview) shows the real diff for an update.
+    planPreviewLabel.textContent = state.mode === 'update'
+      ? 'New plan preview (the Write dialog shows the real diff for an update)'
+      : 'Plan markdown';
+  }
   if (planPre) {
     try {
       planPre.textContent = generatorMod.renderNewPlan(apiLayout);
@@ -1076,6 +1626,15 @@ function initTheme() {
 function loadPreset(preset) {
   state.slots = { critic: [], writer: [], researcher: [] };
   for (const laneSpec of preset.lanes) {
+    // The catalog's preset carries its integration lane inside `lanes`
+    // (Lane 1's PRESETS shape). It is not a droppable slot: apply its
+    // completion reviewer and hygiene line to the fixed integration card.
+    if (laneSpec.role === 'integration') {
+      if (laneSpec.completionReviewer) state.integration.completionReviewer = { ...laneSpec.completionReviewer };
+      if (laneSpec.hygiene) state.integration.hygiene = laneSpec.hygiene;
+      continue;
+    }
+    if (!state.slots[laneSpec.role]) continue;
     const slot = makeSlot(laneSpec.role);
     if (laneSpec.modelId) {
       slot.assigned = {
@@ -1097,10 +1656,12 @@ function loadPreset(preset) {
 function applySavedLayout(layout) {
   state.title = layout.title || state.title;
   state.planId = layout.planId || state.planId;
+  // A loaded plan id was chosen deliberately (typed or saved under that
+  // name); auto-derivation from the title must never overwrite it.
+  state.planIdEdited = true;
   state.targetDocsDir = layout.targetDocsDir || state.targetDocsDir;
   state.runner = layout.runner || state.runner;
   state.coordinatorModelId = (layout.coordinator && layout.coordinator.modelId) || state.coordinatorModelId;
-  state.overrides = layout.overrides || [];
   state.slots = { critic: [], writer: [], researcher: [] };
   for (const lane of layout.lanes || []) {
     if (lane.role === 'integration') {
@@ -1118,6 +1679,18 @@ function applySavedLayout(layout) {
     };
     state.slots[lane.role].push(slot);
   }
+  // The loaded layout's overrides are wire-format (lane-id keyed, against
+  // that layout's own numbering at save time); translate them onto this
+  // session's freshly minted stable slot uids so "kept" status survives
+  // the round trip (see translateWireOverridesToStable above).
+  state.overrides = translateWireOverridesToStable(buildLayout(), layout.overrides || []);
+  const titleInput = document.getElementById('plan-title-input');
+  const idInput = document.getElementById('plan-id-input');
+  if (titleInput) titleInput.value = state.title;
+  if (idInput) idInput.value = state.planId;
+  const heading = document.querySelector('.lp-header__title');
+  if (heading) heading.textContent = state.title || 'Lane Planner';
+  syncPlanIdValidity();
   renderAll();
 }
 
@@ -1169,7 +1742,10 @@ async function toggleLayoutsMenu(forceOpen) {
           class: 'lp-layouts-menu__delete',
           text: 'Delete',
           onclick: async () => {
-            await apiFetch(`/api/lane-planner/layouts/${encodeURIComponent(item.name)}`, { method: 'DELETE' });
+            const delRes = await apiFetch(`/api/lane-planner/layouts/${encodeURIComponent(item.name)}`, { method: 'DELETE' });
+            if (!delRes.ok && !MOCK_ENABLED) {
+              showApiError(`Could not delete the saved layout "${item.name}".`);
+            }
             toggleLayoutsMenu(true);
           },
         }),
@@ -1207,6 +1783,31 @@ async function toggleLayoutsMenu(forceOpen) {
 }
 
 // ---------------------------------------------------------------------
+// Lane title gate (write dialog)
+// ---------------------------------------------------------------------
+
+/** Every filled writer or researcher slot needs a non-empty lane title
+ * before the record tree script can build lane files for it, otherwise a
+ * lane renders as "### Lane N: " and the script silently drops it. Returns
+ * a short, human-readable name for the first such slot (in board order:
+ * writer column first, then researcher), or null when every filled slot
+ * already has a title. Critic slots are exempt: they keep the fixed
+ * "Attack this plan" default title (see buildLayout). */
+function firstUntitledLaneLabel() {
+  for (const role of ['writer', 'researcher']) {
+    const roleLabel = role === 'writer' ? 'Writer' : 'Researcher';
+    for (const slot of state.slots[role]) {
+      if (!slot.assigned) continue;
+      if (String(slot.assigned.title || '').trim()) continue;
+      const model = modelById(slot.assigned.modelId);
+      const modelLabel = model ? model.label : slot.assigned.modelId;
+      return `${roleLabel} lane (${modelLabel})`;
+    }
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------
 // Write dialog
 // ---------------------------------------------------------------------
 
@@ -1223,6 +1824,27 @@ function initWriteDialog() {
   const previewPre = document.getElementById('write-preview-pre');
   const reportBox = document.getElementById('write-report');
   const resultBox = document.getElementById('write-result');
+  const planPathText = document.getElementById('write-result-plan-path');
+  const copyPlanPathBtn = document.getElementById('copy-plan-path-btn');
+  const overwriteWarning = document.getElementById('write-overwrite-warning');
+  const overwriteWarningText = document.getElementById('write-overwrite-warning-text');
+  const overwriteAckCheckbox = /** @type {HTMLInputElement} */ (document.getElementById('write-overwrite-ack'));
+  const zeroLanesWarning = document.getElementById('existing-plan-zero-lanes-warning');
+  const titleDiffersWarning = document.getElementById('write-title-differs-warning');
+  const titleDiffersWarningText = document.getElementById('write-title-differs-warning-text');
+  const titleDiffersAckCheckbox = /** @type {HTMLInputElement} */ (document.getElementById('write-title-differs-ack'));
+  const targetPathsLine = document.getElementById('write-target-paths-line');
+
+  // The full { path, title, lanes } records from the latest /plans fetch,
+  // kept so the existing-plan select's change handler and the zero-lanes
+  // warning can look a plan back up by path without a second request.
+  let currentPlans = [];
+
+  copyPlanPathBtn?.addEventListener('click', async () => {
+    const text = planPathText?.textContent || '';
+    const ok = await copyText(text);
+    announce(ok ? 'Plan file path copied.' : 'Copy failed. Select the text and copy it manually.');
+  });
 
   function setStatus(text, tone) {
     if (!statusLine) return;
@@ -1230,6 +1852,102 @@ function initWriteDialog() {
     if (tone) statusLine.setAttribute('data-tone', tone);
     else statusLine.removeAttribute('data-tone');
   }
+
+  /** Confirm is disabled whenever the latest preview reported an existing
+   * file (exists: true, in either write mode) until the "I understand this
+   * replaces the existing file" checkbox is checked. This is the only gate
+   * on Confirm for an overwrite; every preview resets the checkbox, so a
+   * fresh preview always requires a fresh acknowledgement. The lane title
+   * gate (see updateWriteGating) always wins over both: an untitled writer
+   * or researcher slot keeps Confirm disabled regardless of the overwrite
+   * checkbox. */
+  function updateConfirmAvailability() {
+    if (!confirmBtn) return;
+    if (firstUntitledLaneLabel()) {
+      confirmBtn.setAttribute('disabled', '');
+    } else if (state.mode === 'update' && !state.existingPlanPath) {
+      confirmBtn.setAttribute('disabled', '');
+    } else if (state.writeDialog.previewExists && !state.writeDialog.overwriteAcked) {
+      confirmBtn.setAttribute('disabled', '');
+    } else if (state.writeDialog.titleDiffersPending && !state.writeDialog.titleDiffersAcked) {
+      confirmBtn.setAttribute('disabled', '');
+    } else {
+      confirmBtn.removeAttribute('disabled');
+    }
+  }
+
+  /** Every filled writer or researcher slot needs a non-empty lane title
+   * (see firstUntitledLaneLabel); while one is missing, Preview and Confirm
+   * both stay disabled and the status line names the first offending lane
+   * instead of the normal "choose a target folder" message. Returns true
+   * when the gate is active (caller should not overwrite the status line
+   * it just set), false when the dialog's normal flow should continue. */
+  function updateWriteGating() {
+    const untitled = firstUntitledLaneLabel();
+    if (untitled) {
+      previewBtn?.setAttribute('disabled', '');
+      confirmBtn?.setAttribute('disabled', '');
+      setStatus(`Add a lane title to the untitled ${untitled} before previewing.`, 'error');
+      return true;
+    }
+    // Update mode with no existing plan selected (including the empty-folder
+    // case, see refreshPlans) has nothing to diff or write against: Preview
+    // and Confirm both stay disabled and the status line says so, exactly
+    // like the title gate above.
+    if (state.mode === 'update' && !state.existingPlanPath) {
+      previewBtn?.setAttribute('disabled', '');
+      confirmBtn?.setAttribute('disabled', '');
+      setStatus('Choose an existing plan before previewing.', 'error');
+      return true;
+    }
+    // Confirm's own availability is not touched here: it stays whatever
+    // resetDialogResults just set (disabled) until a preview explicitly
+    // re-evaluates it via updateConfirmAvailability. Only Preview reacts to
+    // the title gate clearing on its own.
+    previewBtn?.removeAttribute('disabled');
+    return false;
+  }
+
+  /** Shared by every place that resets the dialog's results and needs to
+   * show either the lane-title gate's error or the normal default status -
+   * never both, and never leaving a stale message from before the reset. */
+  function refreshGateAndStatus() {
+    if (!updateWriteGating()) setStatus('Choose a target folder, then preview.');
+  }
+
+  /** Looks up the { path, title, lanes } record for a plan path from the
+   * most recent /api/lane-planner/plans response. Returns null when no
+   * plans have loaded yet or the path does not match any of them (e.g. the
+   * target folder changed since). */
+  function planRecordFor(path) {
+    return currentPlans.find((p) => p.path === path) || null;
+  }
+
+  /** Update mode only: shows a visible warning when the selected existing
+   * plan's lanes array is empty or missing, since the write API can only
+   * update a lane it recognizes by id - every layout lane will be appended
+   * as new instead. Hidden in new-plan mode or once a plan with recognized
+   * lanes is selected. */
+  function updateZeroLanesWarning() {
+    if (!zeroLanesWarning) return;
+    const plan = state.mode === 'update' ? planRecordFor(state.existingPlanPath) : null;
+    const zeroLanes = !!plan && (!Array.isArray(plan.lanes) || plan.lanes.length === 0);
+    if (zeroLanes) {
+      zeroLanesWarning.textContent = 'This plan has no recognized lanes yet. Every layout lane will be appended rather than updated.';
+      zeroLanesWarning.removeAttribute('hidden');
+    } else {
+      zeroLanesWarning.setAttribute('hidden', '');
+    }
+  }
+
+  overwriteAckCheckbox?.addEventListener('change', () => {
+    state.writeDialog.overwriteAcked = !!overwriteAckCheckbox.checked;
+    updateConfirmAvailability();
+  });
+  titleDiffersAckCheckbox?.addEventListener('change', () => {
+    state.writeDialog.titleDiffersAcked = !!titleDiffersAckCheckbox.checked;
+    updateConfirmAvailability();
+  });
 
   async function refreshTargets() {
     const res = await apiFetch('/api/lane-planner/targets');
@@ -1249,18 +1967,53 @@ function initWriteDialog() {
     const res = await apiFetch(`/api/lane-planner/plans?dir=${encodeURIComponent(state.targetDocsDir)}`);
     if (!res.ok && !MOCK_ENABLED) {
       setStatus('Could not load existing plans from /api/lane-planner/plans.', 'error');
+      currentPlans = [];
+      state.existingPlanPath = null;
+      state.existingPlanLanes = [];
+      existingSelect.innerHTML = '';
+      updateZeroLanesWarning();
+      // Keep the specific "could not load" message above; only apply the
+      // gate's disabling, not its own status text (refreshGateAndStatus
+      // would overwrite the message just set).
+      previewBtn?.setAttribute('disabled', '');
+      confirmBtn?.setAttribute('disabled', '');
+      renderAll();
       return;
     }
     const plans = (res.ok && res.json && res.json.plans) || [];
+    currentPlans = plans;
     existingSelect.innerHTML = '';
-    plans.forEach((p) => existingSelect.appendChild(el('option', { value: p.path, text: p.title ? `${p.title} (${p.path})` : p.path })));
-    if (plans.length) state.existingPlanPath = plans[0].path;
+    if (!plans.length) {
+      // A folder with no PLAN-*.md files must not keep the previous
+      // folder's selection around (it no longer means anything here): clear
+      // it, show a disabled placeholder in the picker, and let the gating
+      // functions below disable Preview/Confirm until a real plan exists.
+      state.existingPlanPath = null;
+      state.existingPlanLanes = [];
+      existingSelect.appendChild(el('option', { value: '', text: 'No plans in this folder', disabled: true, selected: true }));
+      updateZeroLanesWarning();
+      refreshGateAndStatus();
+      // Clearing existingPlanPath/Lanes changes what buildLayout() (update
+      // mode) computes: refresh the board/preview behind the dialog too.
+      renderAll();
+      return;
+    }
+    plans.forEach((p) => {
+      const laneCount = Array.isArray(p.lanes) ? p.lanes.length : 0;
+      const label = `${basenameOf(p.path)} (${laneCount} lane${laneCount === 1 ? '' : 's'})`;
+      existingSelect.appendChild(el('option', { value: p.path, text: label }));
+    });
+    state.existingPlanPath = plans[0].path;
+    state.existingPlanLanes = plans[0].lanes || [];
+    updateZeroLanesWarning();
+    refreshGateAndStatus();
+    renderAll();
   }
 
   openBtn?.addEventListener('click', async () => {
     state.targetDocsDir = targetSelect?.value || state.targetDocsDir;
     resetDialogResults();
-    setStatus('Choose a target folder, then preview.');
+    refreshGateAndStatus();
     dialog.showModal();
     // These run after showModal so the dialog is visibly open while they
     // load; each sets its own error status on failure, which must survive
@@ -1280,9 +2033,20 @@ function initWriteDialog() {
     if (resultBox) resultBox.setAttribute('hidden', '');
     const warningsBox = document.getElementById('write-result-warnings');
     if (warningsBox) warningsBox.setAttribute('hidden', '');
+    if (overwriteWarning) overwriteWarning.setAttribute('hidden', '');
+    if (overwriteWarningText) overwriteWarningText.textContent = '';
+    if (overwriteAckCheckbox) overwriteAckCheckbox.checked = false;
+    if (titleDiffersWarning) titleDiffersWarning.setAttribute('hidden', '');
+    if (titleDiffersWarningText) titleDiffersWarningText.textContent = '';
+    if (titleDiffersAckCheckbox) titleDiffersAckCheckbox.checked = false;
+    if (targetPathsLine) { targetPathsLine.textContent = ''; targetPathsLine.setAttribute('hidden', ''); }
     confirmBtn?.setAttribute('disabled', '');
     state.writeDialog.previewSha256 = null;
     state.writeDialog.previewText = '';
+    state.writeDialog.previewExists = false;
+    state.writeDialog.overwriteAcked = false;
+    state.writeDialog.titleDiffersPending = false;
+    state.writeDialog.titleDiffersAcked = false;
   }
 
   document.querySelectorAll('[data-write-mode]').forEach((btn) => {
@@ -1292,21 +2056,32 @@ function initWriteDialog() {
       document.querySelectorAll('[data-write-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
       if (existingField) existingField.toggleAttribute('hidden', mode !== 'update');
       resetDialogResults();
-      setStatus('Choose a target folder, then preview.');
+      refreshGateAndStatus();
+      // buildLayout()'s lane-id assignment and the always-visible preview
+      // pane's label (see renderPreview) both depend on state.mode: a mode
+      // switch must refresh the board/preview behind the dialog, not just
+      // this dialog's own fields.
+      renderAll();
       if (mode === 'update') await refreshPlans();
+      else updateZeroLanesWarning();
     });
   });
 
   targetSelect?.addEventListener('change', async () => {
     state.targetDocsDir = targetSelect.value;
     resetDialogResults();
-    setStatus('Choose a target folder, then preview.');
+    refreshGateAndStatus();
     if (state.mode === 'update') await refreshPlans();
   });
   existingSelect?.addEventListener('change', () => {
-    state.existingPlanPath = existingSelect.value;
+    state.existingPlanPath = existingSelect.value || null;
+    state.existingPlanLanes = (planRecordFor(state.existingPlanPath) || {}).lanes || [];
     resetDialogResults();
-    setStatus('Choose a target folder, then preview.');
+    refreshGateAndStatus();
+    updateZeroLanesWarning();
+    // The selected plan's lanes feed buildLayout()'s update-mode id
+    // matching: refresh the board/preview behind the dialog too.
+    renderAll();
   });
 
   function fillReportList(id, items) {
@@ -1323,6 +2098,53 @@ function initWriteDialog() {
   function showPreview(data) {
     state.writeDialog.previewSha256 = data.sha256 ?? null;
     state.writeDialog.previewText = data.diff ?? data.text ?? '';
+    // Every fresh preview resets both acknowledgements: a checkbox checked
+    // against a previous preview must never carry forward and silently
+    // clear a gate on this one, in either write mode.
+    state.writeDialog.previewExists = !!data.exists;
+    state.writeDialog.overwriteAcked = false;
+    if (overwriteAckCheckbox) overwriteAckCheckbox.checked = false;
+    if (overwriteWarning) {
+      if (data.exists) {
+        if (overwriteWarningText) {
+          overwriteWarningText.textContent = `This will overwrite an existing file: ${data.targetPath}`;
+        }
+        overwriteWarning.removeAttribute('hidden');
+      } else {
+        overwriteWarning.setAttribute('hidden', '');
+      }
+    }
+    // Update mode: when the report names lanes whose file title no longer
+    // matches this layout's title for that id (a stale /plans cache, a
+    // concurrent edit, or a role mix that no longer lines up), a second,
+    // distinct checkbox gates Confirm - separate from the overwrite
+    // checkbox above, since this is a narrower and more surprising risk
+    // (the wrong section gets rewritten, not just the whole file).
+    const titleDiffers = (data.report && data.report.titleDiffers) || [];
+    state.writeDialog.titleDiffersPending = titleDiffers.length > 0;
+    state.writeDialog.titleDiffersAcked = false;
+    if (titleDiffersAckCheckbox) titleDiffersAckCheckbox.checked = false;
+    if (titleDiffersWarning) {
+      if (titleDiffers.length) {
+        if (titleDiffersWarningText) {
+          titleDiffersWarningText.textContent = `Lane numbers no longer line up with the file: ${titleDiffers.join('; ')}`;
+        }
+        titleDiffersWarning.removeAttribute('hidden');
+      } else {
+        titleDiffersWarning.setAttribute('hidden', '');
+      }
+    }
+    // The record tree location is invisible until Confirm actually runs the
+    // script; showing it next to the target path here lets it be reviewed
+    // before committing to the write.
+    if (targetPathsLine) {
+      if (data.targetPath || data.runTreePath) {
+        targetPathsLine.textContent = `Target: ${data.targetPath || '(unknown)'}    Record tree: ${data.runTreePath || '(unknown)'}`;
+        targetPathsLine.removeAttribute('hidden');
+      } else {
+        targetPathsLine.setAttribute('hidden', '');
+      }
+    }
     if (previewPre) {
       previewPre.textContent = state.writeDialog.previewText;
       previewPre.removeAttribute('hidden');
@@ -1359,8 +2181,12 @@ function initWriteDialog() {
       return;
     }
     showPreview(res.json);
-    setStatus('Preview ready. Review it, then confirm.', 'ok');
-    confirmBtn?.removeAttribute('disabled');
+    if (res.json.exists) {
+      setStatus('Preview ready. This will overwrite an existing file: check the box below, then confirm.', 'ok');
+    } else {
+      setStatus('Preview ready. Review it, then confirm.', 'ok');
+    }
+    updateConfirmAvailability();
   });
 
   confirmBtn?.addEventListener('click', async () => {
@@ -1375,6 +2201,10 @@ function initWriteDialog() {
       // new confirm rather than auto-retrying the write.
       const freshPreview = res.json && res.json.preview;
       if (freshPreview) showPreview(freshPreview);
+      // showPreview always resets the overwrite acknowledgement (see its own
+      // comment): re-apply the gate so Confirm goes back to disabled when
+      // the refreshed preview still reports an existing file.
+      updateConfirmAvailability();
       setStatus(errorTextFrom(res, 'The file changed since the preview. Refreshed the preview above, review it and confirm again.'), 'error');
       return;
     }
@@ -1412,13 +2242,25 @@ function initWriteDialog() {
           warningsBox.setAttribute('hidden', '');
         }
       }
-      const link = /** @type {HTMLAnchorElement} */ (document.getElementById('write-result-plan-link'));
-      if (link && data.planPath) {
-        link.href = `file://${data.planPath}`;
-        link.textContent = data.planPath;
+      // A file:// link is blocked by the browser from an http page, so the
+      // path is shown as selectable text with a Copy path button instead
+      // (same pattern as the kickoff prompt's copy button) rather than as
+      // a link that would never actually open.
+      if (planPathText && data.planPath) {
+        planPathText.textContent = data.planPath;
       }
     }
-    if ((data.scriptWarnings || []).length) {
+    // A non-zero (or missing) scriptExitCode means the plan file itself was
+    // written successfully but the record tree script failed after it - that
+    // is not "Written." success, and it must outrank the scriptWarnings
+    // message below. The script's own output stays visible either way (see
+    // resultBox / scriptPre above, which are shown unconditionally).
+    const scriptExitCode = data.scriptExitCode;
+    const scriptFailed = scriptExitCode !== 0;
+    if (scriptFailed) {
+      const exitLabel = typeof scriptExitCode === 'number' ? scriptExitCode : 'unknown';
+      setStatus(`The plan file was written, but the record tree script failed (exit ${exitLabel}). Review the script output below.`, 'error');
+    } else if ((data.scriptWarnings || []).length) {
       setStatus('Written, with warnings. Review them below.', 'error');
     } else {
       setStatus('Written.', 'ok');
@@ -1437,6 +2279,60 @@ document.addEventListener('keydown', (ev) => {
     renderAll();
   }
 });
+
+// ---------------------------------------------------------------------
+// Plan title / plan id fields
+// ---------------------------------------------------------------------
+
+/** Reflects state.planId's validity onto the plan id input and its inline
+ * error message. Called from both the field's own input handler and from
+ * applySavedLayout, since a loaded plan id might not match the pattern. */
+function syncPlanIdValidity() {
+  const idInput = /** @type {HTMLInputElement} */ (document.getElementById('plan-id-input'));
+  const idError = document.getElementById('plan-id-error');
+  const valid = validatePlanId(state.planId);
+  if (idInput) idInput.setAttribute('aria-invalid', valid ? 'false' : 'true');
+  if (idError) {
+    if (valid) {
+      idError.setAttribute('hidden', '');
+      idError.textContent = '';
+    } else {
+      idError.textContent = PLAN_ID_HELP;
+      idError.removeAttribute('hidden');
+    }
+  }
+}
+
+function initPlanIdentity() {
+  const titleInput = /** @type {HTMLInputElement} */ (document.getElementById('plan-title-input'));
+  const idInput = /** @type {HTMLInputElement} */ (document.getElementById('plan-id-input'));
+  if (titleInput) titleInput.value = state.title;
+  if (idInput) idInput.value = state.planId;
+  syncPlanIdValidity();
+
+  titleInput?.addEventListener('input', (ev) => {
+    state.title = /** @type {HTMLInputElement} */ (ev.target).value;
+    const heading = document.querySelector('.lp-header__title');
+    if (heading) heading.textContent = state.title || 'Lane Planner';
+    // Plan id auto-derives from the title until the user edits it directly
+    // (state.planIdEdited flips true the first time they type in that
+    // field); once edited, their value is authoritative and never
+    // overwritten by a later title change.
+    if (!state.planIdEdited) {
+      state.planId = `${todayStamp()}-${slugify(state.title)}`;
+      if (idInput) idInput.value = state.planId;
+    }
+    syncPlanIdValidity();
+    renderPreview();
+  });
+
+  idInput?.addEventListener('input', (ev) => {
+    state.planIdEdited = true;
+    state.planId = /** @type {HTMLInputElement} */ (ev.target).value;
+    syncPlanIdValidity();
+    renderPreview();
+  });
+}
 
 // ---------------------------------------------------------------------
 // Boot
@@ -1461,6 +2357,7 @@ function initHeaderFields() {
 async function boot() {
   initTheme();
   initHeaderFields();
+  initPlanIdentity();
   initWriteDialog();
   renderAll();
   await pollStatus();

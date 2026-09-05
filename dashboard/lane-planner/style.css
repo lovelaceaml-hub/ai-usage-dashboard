@@ -19,6 +19,14 @@
   --accent: #D9622B;
   --accent-soft: #F6DCC9;
   --on-accent: #241207;
+  /* Text for content laid on --accent-soft (e.g. the 80-99% pool badge),
+     kept distinct from --on-accent (text laid on --accent itself): the two
+     backgrounds invert their light/dark relationship between themes
+     (accent-soft is pale here, dark in the dark theme below), so a single
+     shared token cannot serve both roles at an accessible contrast in both
+     themes at once - forcing that led to the round 3 regression this
+     restores from. Dark ink still works here since accent-soft stays pale. */
+  --on-accent-soft: #241207;
   --teal: #237567;
   --teal-soft: #D9EEE8;
   --danger: #B23B3B;
@@ -52,6 +60,10 @@
     --border-strong: #4C617F;
     --accent: #F0863F;
     --accent-soft: #4A2C18;
+    --on-accent: #241207;
+    /* See :root's comment on --on-accent-soft: here accent-soft is dark, so
+       the bright accent itself (not a dark ink) is what reads on it. */
+    --on-accent-soft: #F0863F;
     --teal: #5FBBA9;
     --teal-soft: #17332D;
     --danger: #E58686;
@@ -70,6 +82,8 @@
   --border-strong: #4C617F;
   --accent: #F0863F;
   --accent-soft: #4A2C18;
+  --on-accent: #241207;
+  --on-accent-soft: #F0863F;
   --teal: #5FBBA9;
   --teal-soft: #17332D;
   --danger: #E58686;
@@ -164,8 +178,13 @@ a { color: var(--accent); }
   font-weight: 500;
   color: var(--ink-muted);
   padding: 4px 12px;
+  min-height: 32px;
+  min-width: 32px;
   border-radius: var(--radius-full);
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .theme-toggle button:hover { color: var(--ink); }
 .theme-toggle button[aria-pressed="true"] { background: var(--accent-soft); color: var(--ink); font-weight: 700; }
@@ -200,6 +219,37 @@ a { color: var(--accent); }
   outline-offset: 2px;
 }
 
+/* ---- plan identity strip ---- */
+.lp-meta {
+  display: flex;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-4);
+}
+.lp-meta .lp-field {
+  flex: 1 1 220px;
+  min-width: 160px;
+}
+.lp-meta .lp-field input {
+  width: 100%;
+}
+.lp-field__error {
+  font-size: 0.72rem;
+  color: var(--danger);
+  margin: 2px 0 0;
+}
+.lp-code-path {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 6px 8px;
+  overflow-x: auto;
+  white-space: pre;
+  margin: 0 0 var(--space-2);
+}
+
 /* ---- model tray ---- */
 .lp-tray {
   margin-bottom: var(--space-5);
@@ -232,9 +282,15 @@ a { color: var(--accent); }
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
+  /* Lets the browser handle a horizontal finger swipe as a native scroll of
+     the tray (app.js's touch-drag threshold only takes over the gesture,
+     via preventDefault, once it recognizes a real drag); the UA sends a
+     pointercancel to our handlers when it claims a pan, which is treated
+     the same as an aborted drag. */
+  touch-action: pan-x;
 }
 .lp-card:active { cursor: grabbing; }
-.lp-card[aria-pressed="true"] {
+.lp-card[aria-selected="true"] {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-soft);
 }
@@ -262,7 +318,7 @@ a { color: var(--accent); }
 }
 .lp-card__pool[data-level="full"] { background: var(--danger-soft); color: var(--danger); }
 .lp-card__pool[data-level="unknown"] { background: var(--surface-2); color: var(--ink-muted); font-style: italic; }
-.lp-card__pool[data-level="high"] { background: var(--accent-soft); color: var(--on-accent); }
+.lp-card__pool[data-level="high"] { background: var(--accent-soft); color: var(--on-accent-soft); }
 .lp-card__pool[data-level="ok"] { background: var(--teal-soft); color: var(--teal); }
 
 /* ---- board ---- */
@@ -299,17 +355,22 @@ a { color: var(--accent); }
 .lp-column__stepper {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-2);
 }
 .lp-column__stepper button {
-  width: 24px;
-  height: 24px;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-strong);
   background: var(--surface);
   cursor: pointer;
   font-weight: 700;
   line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .lp-column__stepper button:hover { background: var(--surface-2); }
 .lp-column__count {
@@ -381,13 +442,16 @@ a { color: var(--accent); }
 }
 .lp-slot input[type="text"],
 .lp-slot textarea,
-.lp-slot select {
+.lp-slot select,
+.lp-integration select,
+.lp-slot__field select {
   width: 100%;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 5px 7px;
   background: var(--surface);
   font-size: 0.8rem;
+  min-height: 32px;
 }
 .lp-slot textarea {
   min-height: 44px;
@@ -444,10 +508,15 @@ a { color: var(--accent); }
   color: var(--danger);
   border-radius: var(--radius-sm);
   font-size: 0.68rem;
-  padding: 2px 6px;
+  padding: 2px 10px;
+  min-height: 32px;
+  min-width: 32px;
   cursor: pointer;
   flex: none;
   white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .lp-warning button:hover { background: var(--danger-soft); }
 .lp-warning--kept {
@@ -520,6 +589,14 @@ a { color: var(--accent); }
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+  min-width: 0;
+}
+/* Wide preview text (a full plan or a unified diff) scrolls inside its own
+   box instead of pushing the dialog sideways. */
+.lp-dialog pre {
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: pre;
 }
 .lp-dialog__head {
   display: flex;
@@ -576,6 +653,39 @@ a { color: var(--accent); }
 }
 .lp-status-line[data-tone="error"] { color: var(--danger); }
 .lp-status-line[data-tone="ok"] { color: var(--teal); }
+
+/* ---- overwrite warning (write dialog, existing-file preview) ---- */
+.lp-overwrite-warning {
+  border: 1px solid var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.lp-overwrite-warning__text {
+  margin: 0;
+  font-weight: 700;
+  font-size: 0.82rem;
+  word-break: break-word;
+}
+.lp-overwrite-warning__ack {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--ink);
+  cursor: pointer;
+}
+.lp-overwrite-warning__ack input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  cursor: pointer;
+}
 
 .lp-layouts-menu {
   position: relative;

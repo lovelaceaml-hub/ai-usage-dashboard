@@ -53,6 +53,38 @@ const DEFAULT_FENCE = {
 };
 const DEFAULT_RUN_TREE_SCRIPT = '/Users/anthony/.claude/scripts/new-run-tree.sh';
 const DEFAULT_LAYOUTS_PATH = path.resolve(__dirname, '..', '..', 'data', 'lane-layouts.json');
+const DEFAULT_LANE_PLANNER_PORT = 8990;
+// The phone path: Anthony's reverse proxy forwards the original Host header
+// unchanged, so a request arriving over Tailscale carries this Host rather
+// than a loopback one.
+const TAILSCALE_HOST = 'anthonys-macbook-pro.tailb0b3c2.ts.net';
+
+/**
+ * The Host-header allowlist for the mutation guard (defeats DNS rebinding,
+ * where an attacker-controlled page can make the browser send a same-Origin
+ * request whose Host header resolves to this server despite not actually
+ * being 127.0.0.1/localhost). Built fresh per request from `config` so a
+ * config-driven port or extra allowed host takes effect without a restart.
+ * @param {any} config
+ * @returns {Set<string>} lowercased allowed Host header values
+ */
+function buildAllowedHosts(config) {
+  const port = (config && config.port) || DEFAULT_LANE_PLANNER_PORT;
+  const hosts = [
+    `127.0.0.1:${port}`,
+    `localhost:${port}`,
+    `[::1]:${port}`,
+    TAILSCALE_HOST,
+    `${TAILSCALE_HOST}:${port}`,
+  ];
+  const extra = config && config.lanePlanner && config.lanePlanner.allowedHosts;
+  if (Array.isArray(extra)) {
+    for (const h of extra) {
+      if (typeof h === 'string' && h) hosts.push(h);
+    }
+  }
+  return new Set(hosts.map((h) => h.toLowerCase()));
+}
 
 /** @type {any} Cached successful dynamic import of Lane 1's generator module. */
 let cachedGenerator = null;
@@ -89,6 +121,27 @@ async function defaultLoadGenerator() {
 }
 
 /**
+ * Merges a caller-supplied fence with the real defaults field by field, so
+ * overriding one field never silently drops the other: setting only `deny`
+ * in config.json must not blank out the default roots (which would brick
+ * the feature), and setting only `roots` must not drop the confidential
+ * DEFAULT_DENY entries. `roots` falls back to DEFAULT_FENCE.roots when not
+ * given or given as an empty array; `deny` is always the union of
+ * DEFAULT_DENY and whatever the caller supplied, never a replacement.
+ * @param {any} rawFence
+ * @returns {{ roots: string[], deny: string[] }}
+ */
+function resolveFence(rawFence) {
+  const provided = rawFence || {};
+  const roots = Array.isArray(provided.roots) && provided.roots.length > 0
+    ? provided.roots
+    : DEFAULT_FENCE.roots;
+  const providedDeny = Array.isArray(provided.deny) ? provided.deny : [];
+  const deny = [...new Set([...DEFAULT_DENY, ...providedDeny])];
+  return { roots, deny };
+}
+
+/**
  * Fills in defaults for every dep the caller did not supply. Production
  * wiring (http-server.js) passes `config.lanePlanner`'s fields, which are
  * all undefined absent a `lanePlanner` key in config.json, so every field
@@ -101,9 +154,10 @@ function resolveDeps(rawDeps) {
     config: d.config,
     loadGenerator: typeof d.loadGenerator === 'function' ? d.loadGenerator : defaultLoadGenerator,
     layoutsPath: d.layoutsPath || DEFAULT_LAYOUTS_PATH,
-    fence: d.fence || DEFAULT_FENCE,
+    fence: resolveFence(d.fence),
     runTreeScript: d.runTreeScript || DEFAULT_RUN_TREE_SCRIPT,
-    spawn: d.spawn || realSpawn,
+    spawn: typeof d.spawn === 'function' ? d.spawn : realSpawn,
+    allowedHosts: buildAllowedHosts(d.config),
   };
 }
 
@@ -182,29 +236,34 @@ function sendBodyError(res, err) {
  * prefix match; a charset parameter is fine), the custom header
  * X-Lane-Planner: 1 must be present (this alone defeats a plain cross-origin
  * form or fetch, since it is not on the CORS-safelisted header list and no
- * Access-Control-* header is ever sent back to allow it), a present Origin
- * header's host must equal the Host header, and Sec-Fetch-Site must not be
- * "cross-site".
+ * Access-Control-* header is ever sent back to allow it), the Host header
+ * must be in `deps.allowedHosts` (defeats DNS rebinding: an Origin-equals-
+ * Host check alone is worthless if the attacker also controls what Host the
+ * browser sends), a present Origin header's host must equal the Host header,
+ * and Sec-Fetch-Site must not be "cross-site".
  * @param {import('node:http').IncomingMessage} req
+ * @param {ReturnType<typeof resolveDeps>} deps
  * @returns {string|null} a rejection reason, or null when the request passes
  */
-function checkMutationGuard(req) {
+function checkMutationGuard(req, deps) {
   const contentType = String(req.headers['content-type'] || '');
   const mediaType = contentType.split(';')[0].trim().toLowerCase();
   if (mediaType !== 'application/json') return 'content-type must be application/json';
 
   if (req.headers['x-lane-planner'] !== '1') return 'missing X-Lane-Planner header';
 
+  const host = req.headers['host'];
+  if (!host || !deps.allowedHosts.has(String(host).toLowerCase())) return 'host not allowed';
+
   const origin = req.headers['origin'];
   if (origin) {
-    const host = req.headers['host'];
     let originHost;
     try {
       originHost = new URL(String(origin)).host;
     } catch {
       return 'invalid origin header';
     }
-    if (!host || originHost !== host) return 'origin does not match host';
+    if (originHost !== host) return 'origin does not match host';
   }
 
   if (req.headers['sec-fetch-site'] === 'cross-site') return 'cross-site request blocked';
@@ -216,10 +275,47 @@ function checkMutationGuard(req) {
  * Runs the mutation guard and, on failure, sends 403 JSON itself.
  * @param {import('node:http').IncomingMessage} req
  * @param {import('node:http').ServerResponse} res
+ * @param {ReturnType<typeof resolveDeps>} deps
  * @returns {boolean} true when the request may proceed
  */
-function enforceMutationGuard(req, res) {
-  const reason = checkMutationGuard(req);
+function enforceMutationGuard(req, res, deps) {
+  const reason = checkMutationGuard(req, deps);
+  if (reason) {
+    sendJson(res, 403, { error: reason });
+    return false;
+  }
+  return true;
+}
+
+/**
+ * The read guard applied to every lane-planner GET data route (targets,
+ * plans, plan, layouts, layouts/:name) but never to the /lane-planner page
+ * itself: Host must be in `deps.allowedHosts` (defeats DNS rebinding, same
+ * reasoning as the mutation guard above) and Sec-Fetch-Site must not be
+ * "cross-site" (defeats a plain cross-site GET, which carries no preflight
+ * and so is not stopped by the custom-header trick the mutation guard
+ * relies on). A GET carries no JSON body and no custom header, so unlike
+ * the mutation guard this does not check Content-Type or X-Lane-Planner.
+ * @param {import('node:http').IncomingMessage} req
+ * @param {ReturnType<typeof resolveDeps>} deps
+ * @returns {string|null} a rejection reason, or null when the request passes
+ */
+function checkReadGuard(req, deps) {
+  const host = req.headers['host'];
+  if (!host || !deps.allowedHosts.has(String(host).toLowerCase())) return 'host not allowed';
+  if (req.headers['sec-fetch-site'] === 'cross-site') return 'cross-site request blocked';
+  return null;
+}
+
+/**
+ * Runs the read guard and, on failure, sends 403 JSON itself.
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {ReturnType<typeof resolveDeps>} deps
+ * @returns {boolean} true when the request may proceed
+ */
+function enforceReadGuard(req, res, deps) {
+  const reason = checkReadGuard(req, deps);
   if (reason) {
     sendJson(res, 403, { error: reason });
     return false;
@@ -253,10 +349,39 @@ function isExistingDir(p) {
  */
 function safeRealpath(p) {
   try {
-    return fs.realpathSync(p);
+    // realpathSync.native (the native realpath(3) call) is required here,
+    // not the pure-JS fs.realpathSync: on a case-insensitive filesystem
+    // (APFS's default), the native call canonicalizes a path to its actual
+    // on-disk casing, while the JS implementation leaves case untouched.
+    // Without this, "/Users/anthony/Projects/optimumedicine/docs" would
+    // never come back as "OptimuMedicine" and a case-mismatched deny entry
+    // would silently fail to match.
+    return fs.realpathSync.native(p);
   } catch {
     return p;
   }
+}
+
+/**
+ * Normalizes a string for deny-list comparison: Unicode NFC normalization
+ * then lowercasing, so a differently-cased or differently-composed path
+ * segment still matches a configured deny entry. Used as a second,
+ * independent layer on top of realpath's own case canonicalization (see
+ * safeRealpath), since the two are cross-checks for each other rather than
+ * a single point of failure.
+ * @param {string} s
+ * @returns {string}
+ */
+function denyKey(s) {
+  return String(s).normalize('NFC').toLowerCase();
+}
+
+/**
+ * @param {string[]|undefined} deny
+ * @returns {Set<string>}
+ */
+function buildDenySet(deny) {
+  return new Set((deny || []).map(denyKey));
 }
 
 /**
@@ -302,7 +427,7 @@ function matchesFenceRoot(candidateParts, rootParts, denySet) {
     const cp = candidateParts[i];
     if (rp === '*') {
       if (!cp || cp === '.' || cp === '..') return false;
-      if (denySet.has(cp)) return false;
+      if (denySet.has(denyKey(cp))) return false;
       continue;
     }
     if (cp !== rp) return false;
@@ -328,7 +453,7 @@ function matchesFenceRoot(candidateParts, rootParts, denySet) {
  */
 function resolveFenced(rawPath, fence) {
   const roots = (fence && fence.roots) || [];
-  const deny = new Set((fence && fence.deny) || []);
+  const deny = buildDenySet(fence && fence.deny);
 
   if (typeof rawPath !== 'string' || rawPath.length === 0) return { ok: false };
   if (!path.isAbsolute(rawPath)) return { ok: false };
@@ -347,7 +472,10 @@ function resolveFenced(rawPath, fence) {
 
   let realAncestor;
   try {
-    realAncestor = fs.realpathSync(ancestor);
+    // native realpath, same reasoning as safeRealpath above: it canonicalizes
+    // case on a case-insensitive filesystem, where the JS implementation
+    // would not.
+    realAncestor = fs.realpathSync.native(ancestor);
   } catch {
     return { ok: false };
   }
@@ -370,7 +498,7 @@ function resolveFenced(rawPath, fence) {
  */
 function enumerateFenceRoots(fence) {
   const roots = (fence && fence.roots) || [];
-  const deny = new Set((fence && fence.deny) || []);
+  const deny = buildDenySet(fence && fence.deny);
   const results = [];
   for (const root of roots) {
     const parts = path.resolve(root).split(path.sep);
@@ -388,7 +516,7 @@ function enumerateFenceRoots(fence) {
       continue;
     }
     for (const entry of entries) {
-      if (deny.has(entry.name)) continue;
+      if (deny.has(denyKey(entry.name))) continue;
       const candidate = path.join(baseDir, entry.name, ...suffixParts);
       if (isExistingDir(candidate)) results.push(safeRealpath(candidate));
     }
@@ -616,6 +744,13 @@ function buildPreviewPayload(layout, generator, targetPath, exists, currentSha, 
     diff = computeUnifiedDiff(existingText || '', text, path.basename(targetPath));
   } else {
     text = generator.renderNewPlan(layout);
+    // New mode over an already-existing target: still show what would
+    // change (the write route's overwrite guard can send this same payload
+    // back on a 409), but there is no lane-by-lane report to produce here,
+    // only a whole-file diff.
+    if (exists) {
+      diff = computeUnifiedDiff(existingText || '', text, path.basename(targetPath));
+    }
   }
   const runTreePath = deriveRunTreePath(layout);
   const runTreeCommand = `bash ${runTreeScript} ${layout.targetDocsDir} ${layout.planId} ${targetPath}`;
@@ -891,7 +1026,7 @@ async function handleLayoutGet(res, name, deps) {
  * @param {ReturnType<typeof resolveDeps>} deps
  */
 async function handleLayoutPut(req, res, name, deps) {
-  if (!enforceMutationGuard(req, res)) return;
+  if (!enforceMutationGuard(req, res, deps)) return;
   if (!LAYOUT_NAME_RE.test(name)) {
     sendJson(res, 400, { error: 'invalid layout name' });
     return;
@@ -922,7 +1057,7 @@ async function handleLayoutPut(req, res, name, deps) {
  * @param {ReturnType<typeof resolveDeps>} deps
  */
 async function handleLayoutDelete(req, res, name, deps) {
-  if (!enforceMutationGuard(req, res)) return;
+  if (!enforceMutationGuard(req, res, deps)) return;
   if (!LAYOUT_NAME_RE.test(name)) {
     sendJson(res, 400, { error: 'invalid layout name' });
     return;
@@ -948,7 +1083,7 @@ async function handleLayoutDelete(req, res, name, deps) {
  * @param {ReturnType<typeof resolveDeps>} deps
  */
 async function handlePreview(req, res, deps) {
-  if (!enforceMutationGuard(req, res)) return;
+  if (!enforceMutationGuard(req, res, deps)) return;
 
   let body;
   try {
@@ -1021,7 +1156,7 @@ async function handlePreview(req, res, deps) {
  * @param {ReturnType<typeof resolveDeps>} deps
  */
 async function handleWrite(req, res, deps) {
-  if (!enforceMutationGuard(req, res)) return;
+  if (!enforceMutationGuard(req, res, deps)) return;
 
   let body;
   try {
@@ -1221,29 +1356,40 @@ export function handleLanePlannerRequest(req, res, rawDeps) {
   const fail = (err) => sendJson(res, 500, { error: String((err && err.message) || err) });
 
   if (pathname === '/api/lane-planner/targets' && method === 'GET') {
+    if (!enforceReadGuard(req, res, deps)) return true;
     handleTargets(res, deps).catch(fail);
     return true;
   }
 
   if (pathname === '/api/lane-planner/plans' && method === 'GET') {
+    if (!enforceReadGuard(req, res, deps)) return true;
     handlePlans(res, url, deps).catch(fail);
     return true;
   }
 
   if (pathname === '/api/lane-planner/plan' && method === 'GET') {
+    if (!enforceReadGuard(req, res, deps)) return true;
     handlePlan(res, url, deps).catch(fail);
     return true;
   }
 
   if (pathname === '/api/lane-planner/layouts' && method === 'GET') {
+    if (!enforceReadGuard(req, res, deps)) return true;
     handleLayoutsList(res, deps).catch(fail);
     return true;
   }
 
   const layoutMatch = /^\/api\/lane-planner\/layouts\/([^/]+)$/.exec(pathname);
   if (layoutMatch) {
-    const name = decodeURIComponent(layoutMatch[1]);
+    let name;
+    try {
+      name = decodeURIComponent(layoutMatch[1]);
+    } catch {
+      sendJson(res, 400, { error: 'invalid layout name' });
+      return true;
+    }
     if (method === 'GET') {
+      if (!enforceReadGuard(req, res, deps)) return true;
       handleLayoutGet(res, name, deps).catch(fail);
       return true;
     }

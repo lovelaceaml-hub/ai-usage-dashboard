@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "title": "Fenced And Appendix Plan",
+  "planId": "2026-09-05-fenced-appendix-plan",
+  "targetDocsDir": "/Users/anthony/Projects/docs",
+  "mode": "update",
+  "existingPlanPath": null,
+  "runner": "coordinator",
+  "coordinator": { "modelId": "fable-5-1" },
+  "lanes": [
+    {
+      "id": "L0",
+      "role": "critic",
+      "title": "Attack this plan",
+      "modelId": "opus-5",
+      "effort": "high",
+      "readOnly": true,
+      "dependsOn": []
+    },
+    {
+      "id": "L1",
+      "role": "writer",
+      "title": "Plan generator and catalog",
+      "modelId": "sonnet-5",
+      "effort": "high",
+      "ownedPaths": [],
+      "reviewer": { "modelId": "opus-5", "effort": "high" },
+      "dependsOn": []
+    },
+    {
+      "id": "L3",
+      "role": "researcher",
+      "title": "New research lane",
+      "modelId": "gemini-3.8-flash",
+      "effort": "high",
+      "readOnly": true,
+      "dependsOn": []
+    }
+  ],
+  "overrides": []
+}

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import os from 'node:os';
+import http from 'node:http';
 import { EventEmitter } from 'node:events';
 import { createHash } from 'node:crypto';
 import { openDb, setMeta } from '../collector/lib/db.js';
@@ -37,6 +38,12 @@ async function withServer(lanePlanner = {}) {
   };
   const server = await startServer({ config, db, getStatus: () => ({}) });
   const { port } = /** @type {any} */ (server.address());
+  // config.port was 0 (OS-assigned an ephemeral port); the Host-header
+  // allowlist in lane-planner-api.js is built per request from
+  // deps.config.port, so it must reflect the port requests actually arrive
+  // on. config is the same object reference http-server.js closed over, so
+  // mutating it here is visible to every subsequent request.
+  config.port = port;
   const base = `http://127.0.0.1:${port}`;
 
   const call = async (method, pathname, { headers, body } = {}) => {
@@ -47,6 +54,30 @@ async function withServer(lanePlanner = {}) {
     return { status: res.status, json, text, resHeaders: res.headers };
   };
 
+  // fetch() (undici) always sends the real connection host as the Host
+  // header and ignores an attempt to override it, so the Host-allowlist
+  // tests below use node:http directly, which does let a caller send an
+  // arbitrary Host header while still connecting to this loopback test
+  // server (the socket destination and the Host header are independent).
+  const rawCall = (method, pathname, { headers, body } = {}) =>
+    new Promise((resolve, reject) => {
+      const req = http.request(
+        { host: '127.0.0.1', port, path: pathname, method, headers },
+        (res) => {
+          let data = '';
+          res.on('data', (d) => { data += d; });
+          res.on('end', () => {
+            let json = null;
+            try { json = JSON.parse(data); } catch { /* not JSON, fine */ }
+            resolve({ status: res.statusCode, json, text: data, resHeaders: res.headers });
+          });
+        }
+      );
+      req.on('error', reject);
+      if (body) req.write(body);
+      req.end();
+    });
+
   const cleanup = () =>
     new Promise((resolve) => {
       server.close(() => {
@@ -56,7 +87,7 @@ async function withServer(lanePlanner = {}) {
       });
     });
 
-  return { call, cleanup };
+  return { call, rawCall, cleanup, port };
 }
 
 /** A fake generator matching Lane 1's settled shape, with deterministic output. */
@@ -178,6 +209,92 @@ test('fence: deny list excludes a matching top-level folder even though it match
   }
 });
 
+test('fence: a deny entry matches regardless of the requested path\'s case (APFS is case-insensitive)', async () => {
+  const base = tmpFenceRoot('lane-planner-denycase-');
+  // Only the correctly-cased folder actually exists on disk.
+  const deniedDocs = join(base, 'DenyMe', 'docs');
+  fs.mkdirSync(deniedDocs, { recursive: true });
+  const fence = { roots: [join(base, '*', 'docs')], deny: ['DenyMe'] };
+  const loadGenerator = async () => makeFakeGenerator({ planText: '# Case Bypass\n\nbody\n' });
+  const { call, cleanup } = await withServer({ fence, loadGenerator });
+  try {
+    // On a case-insensitive filesystem, this path resolves to the same
+    // on-disk directory as deniedDocs even though it never appears in that
+    // casing on disk. Before the fix, fs.realpathSync (non-native) left the
+    // requested casing untouched and the deny check compared it verbatim
+    // against "DenyMe", so this variant slipped past the fence.
+    const variantDocs = join(base, 'denyme', 'docs');
+
+    const targets = await call('GET', '/api/lane-planner/targets');
+    assert.strictEqual(targets.status, 200);
+    assert.ok(!targets.json.dirs.some((d) => d.toLowerCase().includes('denyme')), 'denied dir is excluded from /targets');
+
+    const plansRes = await call('GET', `/api/lane-planner/plans?dir=${encodeURIComponent(variantDocs)}`);
+    assert.strictEqual(plansRes.status, 400, 'plans route rejects the differently-cased denied dir');
+
+    const planRes = await call('GET', `/api/lane-planner/plan?path=${encodeURIComponent(join(variantDocs, 'PLAN-x.md'))}`);
+    assert.strictEqual(planRes.status, 400, 'plan route rejects a path under the differently-cased denied dir');
+
+    const layout = {
+      schemaVersion: 1, mode: 'new', title: 'Case Bypass', planId: 'case-bypass',
+      targetDocsDir: variantDocs, lanes: [],
+    };
+    const previewRes = await call('POST', '/api/lane-planner/preview', {
+      headers: MUT_HEADERS,
+      body: JSON.stringify({ layout }),
+    });
+    assert.strictEqual(previewRes.status, 400, 'preview rejects a targetDocsDir differing from a deny entry only by case');
+  } finally {
+    await cleanup();
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('config: a fence with only "deny" set still uses the default roots and still denies OptimuMedicine (merge, not replace)', async () => {
+  // No roots override at all: a naive `d.fence || DEFAULT_FENCE` would drop
+  // the default roots entirely the moment any fence field is supplied,
+  // leaving /targets with nothing to enumerate.
+  const { call, cleanup } = await withServer({ fence: { deny: ['Extra'] } });
+  try {
+    const res = await call('GET', '/api/lane-planner/targets');
+    assert.strictEqual(res.status, 200);
+    assert.ok(res.json.dirs.length > 0, 'the default roots are still enumerated when only deny is overridden');
+    assert.ok(
+      !res.json.dirs.some((d) => /optimumedicine/i.test(d)),
+      'the default OptimuMedicine deny entry still applies even though the config only added "Extra"'
+    );
+  } finally {
+    await cleanup();
+  }
+});
+
+test('config: a fence with only "roots" set still applies the default deny list (merge, not replace)', async () => {
+  const base = tmpFenceRoot('lane-planner-mergeroots-');
+  const allowedDocs = join(base, 'allowed-project', 'docs');
+  const deniedDocs = join(base, 'OptimuMedicine', 'docs');
+  fs.mkdirSync(allowedDocs, { recursive: true });
+  fs.mkdirSync(deniedDocs, { recursive: true });
+  // No deny key at all: a naive `d.fence || DEFAULT_FENCE` would drop the
+  // confidential DEFAULT_DENY entries entirely the moment roots is set.
+  const fence = { roots: [join(base, '*', 'docs')] };
+  const { call, cleanup } = await withServer({ fence });
+  try {
+    const targets = await call('GET', '/api/lane-planner/targets');
+    assert.strictEqual(targets.status, 200);
+    assert.ok(targets.json.dirs.some((d) => d.endsWith(join('allowed-project', 'docs'))), 'allowed dir is listed');
+    assert.ok(
+      !targets.json.dirs.some((d) => /optimumedicine/i.test(d)),
+      'the default deny list still applies when only roots was overridden'
+    );
+
+    const plansRes = await call('GET', `/api/lane-planner/plans?dir=${encodeURIComponent(deniedDocs)}`);
+    assert.strictEqual(plansRes.status, 400, 'the default-denied OptimuMedicine-cased folder is rejected under the custom star root');
+  } finally {
+    await cleanup();
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
 // ---------------------------------------------------------------------------
 // The cross-site request guard (every mutating route)
 // ---------------------------------------------------------------------------
@@ -266,13 +383,127 @@ test('guard: no Access-Control-* header is ever sent (no CORS support)', async (
 
 test('guard: a request with the required headers and no cross-origin signal passes through', async () => {
   const fenceRoot = tmpFenceRoot();
-  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] } });
+  const layoutsPath = join(fenceRoot, 'lane-layouts.json'); // never the live data/ folder
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] }, layoutsPath });
   try {
     const res = await call('PUT', '/api/lane-planner/layouts/guard-ok', {
       headers: MUT_HEADERS,
       body: JSON.stringify({ schemaVersion: 1, title: 'x' }),
     });
     assert.strictEqual(res.status, 200, 'a well-formed same-origin request is not blocked by the guard');
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// The Host allowlist (defeats DNS rebinding, which the Origin-equals-Host
+// rule alone does not catch)
+// ---------------------------------------------------------------------------
+
+test('guard: a Host header of 127.0.0.1:<the test server\'s real port> passes the allowlist', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const layoutsPath = join(fenceRoot, 'lane-layouts.json');
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] }, layoutsPath });
+  try {
+    // fetch() always sends the real connection host (127.0.0.1:<port>) as
+    // the Host header, which is exactly the case under test here.
+    const res = await call('PUT', '/api/lane-planner/layouts/host-loopback-ok', {
+      headers: MUT_HEADERS,
+      body: JSON.stringify({ schemaVersion: 1, title: 'x' }),
+    });
+    assert.strictEqual(res.status, 200);
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+test('guard: a Host header outside the allowlist is rejected with 403 even when Origin matches Host (DNS rebinding)', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const { rawCall, cleanup } = await withServer({ fence: { roots: [fenceRoot] } });
+  try {
+    // An attacker's page, loaded from evil.example, rebinds DNS so a
+    // same-origin fetch's Host header names this server. Origin equals Host
+    // here, so the old Origin-equals-Host rule alone would let this through;
+    // the Host allowlist is the control that actually stops it.
+    const res = await rawCall('POST', '/api/lane-planner/preview', {
+      headers: { ...MUT_HEADERS, Host: 'evil.example:8990', Origin: 'http://evil.example:8990' },
+      body: JSON.stringify({}),
+    });
+    assert.strictEqual(res.status, 403);
+    assert.deepStrictEqual(res.json, { error: 'host not allowed' });
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+test('guard: the built-in Tailscale Host passes the allowlist (the phone path, proxy forwards the original Host)', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const layoutsPath = join(fenceRoot, 'lane-layouts.json');
+  const { rawCall, cleanup } = await withServer({ fence: { roots: [fenceRoot] }, layoutsPath });
+  try {
+    const res = await rawCall('PUT', '/api/lane-planner/layouts/host-tailscale-ok', {
+      // The allowlist carries the Tailscale host bare and with the configured
+      // port; the test server listens on an ephemeral port, so the bare form
+      // is the one that is stable here (the live phone path sends :8990 and
+      // config.port is 8990 in production).
+      headers: { ...MUT_HEADERS, Host: 'anthonys-macbook-pro.tailb0b3c2.ts.net' },
+      body: JSON.stringify({ schemaVersion: 1, title: 'x' }),
+    });
+    assert.strictEqual(res.status, 200);
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// The read guard on every lane-planner GET data route (defeats a
+// DNS-rebinding page reading a fenced file through a plain cross-site GET,
+// which carries no preflight so the mutation guard's custom-header trick
+// does not apply to it).
+// ---------------------------------------------------------------------------
+
+test('read guard: GET /api/lane-planner/plan with a Host outside the allowlist returns 403', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const targetPath = join(fenceRoot, 'PLAN-readguard.md');
+  fs.writeFileSync(targetPath, '# Read Guard\n');
+  const { rawCall, cleanup } = await withServer({ fence: { roots: [fenceRoot] } });
+  try {
+    const res = await rawCall('GET', `/api/lane-planner/plan?path=${encodeURIComponent(targetPath)}`, {
+      headers: { Host: 'evil.example:8990' },
+    });
+    assert.strictEqual(res.status, 403);
+    assert.deepStrictEqual(res.json, { error: 'host not allowed' });
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+test('read guard: GET /api/lane-planner/targets with Sec-Fetch-Site: cross-site returns 403', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const { rawCall, cleanup } = await withServer({ fence: { roots: [fenceRoot] } });
+  try {
+    const res = await rawCall('GET', '/api/lane-planner/targets', {
+      headers: { 'Sec-Fetch-Site': 'cross-site' },
+    });
+    assert.strictEqual(res.status, 403);
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+test('read guard: GET /api/lane-planner/targets with the loopback Host still returns 200', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] } });
+  try {
+    const res = await call('GET', '/api/lane-planner/targets');
+    assert.strictEqual(res.status, 200);
   } finally {
     await cleanup();
     rmSync(fenceRoot, { recursive: true, force: true });
@@ -319,9 +550,9 @@ test('body: malformed JSON returns 400', async () => {
 // Generator lazy-load and the 503 when it is missing
 // ---------------------------------------------------------------------------
 
-test('generator: preview answers 503 when the generator module is missing (no override, real lazy import)', async () => {
+test('generator: preview answers 503 when loadGenerator resolves to null (module missing)', async () => {
   const fenceRoot = tmpFenceRoot();
-  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] } });
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] }, loadGenerator: async () => null });
   try {
     const layout = { schemaVersion: 1, mode: 'new', title: 'Missing Gen', planId: 'missing-gen', targetDocsDir: fenceRoot, lanes: [] };
     const res = await call('POST', '/api/lane-planner/preview', {
@@ -336,9 +567,9 @@ test('generator: preview answers 503 when the generator module is missing (no ov
   }
 });
 
-test('generator: write answers 503 when the generator module is missing', async () => {
+test('generator: write answers 503 when loadGenerator resolves to null (module missing)', async () => {
   const fenceRoot = tmpFenceRoot();
-  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] } });
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] }, loadGenerator: async () => null });
   try {
     const layout = { schemaVersion: 1, mode: 'new', title: 'Missing Gen', planId: 'missing-gen', targetDocsDir: fenceRoot, lanes: [] };
     const res = await call('POST', '/api/lane-planner/write', {
@@ -347,6 +578,35 @@ test('generator: write answers 503 when the generator module is missing', async 
     });
     assert.strictEqual(res.status, 503);
     assert.deepStrictEqual(res.json, { error: 'generator module missing' });
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+test('generator: with no override, the real dashboard/lane-planner/generator.js loads lazily and preview renders a plan (post-merge)', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] } });
+  try {
+    const layout = {
+      schemaVersion: 1, mode: 'new', title: 'Real Gen', planId: 'real-gen', targetDocsDir: fenceRoot,
+      runner: 'coordinator', coordinator: { modelId: 'fable-5-1' },
+      lanes: [
+        { id: 'L0', role: 'critic', title: 'Attack this plan', modelId: 'opus-5', effort: 'high', readOnly: true, dependsOn: [] },
+        { id: 'L1', role: 'integration', title: 'Integration', modelId: 'fable-5-1', completionReviewer: { modelId: 'opus-5', effort: 'high' }, hygiene: 'gemini-3.8-flash-low', dependsOn: ['L0'] },
+      ],
+      overrides: [],
+    };
+    const res = await call('POST', '/api/lane-planner/preview', {
+      headers: MUT_HEADERS,
+      body: JSON.stringify({ layout }),
+    });
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.json.exists, false);
+    assert.strictEqual(res.json.sha256, null);
+    assert.ok(res.json.text.startsWith('# Real Gen\n'));
+    assert.ok(res.json.text.includes('### Lane 0: Attack this plan'));
+    assert.strictEqual(res.json.targetPath, `${fenceRoot}/PLAN-real-gen.md`);
   } finally {
     await cleanup();
     rmSync(fenceRoot, { recursive: true, force: true });
@@ -471,6 +731,36 @@ test('write: a matching sha256 with confirm: true overwrites the existing file',
   }
 });
 
+test('preview: new mode over an already-existing target returns a real diff, not null', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const targetPath = join(fenceRoot, 'PLAN-existing-plan-4.md');
+  fs.writeFileSync(targetPath, '# Existing4\n\noriginal\n');
+  const loadGenerator = async () => makeFakeGenerator({ planText: '# Existing4\n\nCHANGED\n' });
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] }, loadGenerator });
+  try {
+    const layout = { schemaVersion: 1, mode: 'new', title: 'Existing4', planId: 'existing-plan-4', targetDocsDir: fenceRoot, lanes: [] };
+
+    const preview = await call('POST', '/api/lane-planner/preview', { headers: MUT_HEADERS, body: JSON.stringify({ layout }) });
+    assert.strictEqual(preview.status, 200);
+    assert.strictEqual(preview.json.exists, true);
+    assert.strictEqual(typeof preview.json.diff, 'string', 'new-mode preview over an existing file has a real diff, not null');
+    assert.ok(preview.json.diff.startsWith('--- a/'), 'the diff carries a unified-diff header');
+    assert.strictEqual(preview.json.report, null, 'new mode never produces a lane-by-lane report');
+
+    // The 409 fresh preview returned by write follows the same rule.
+    const write = await call('POST', '/api/lane-planner/write', {
+      headers: MUT_HEADERS,
+      body: JSON.stringify({ layout, confirm: false }),
+    });
+    assert.strictEqual(write.status, 409);
+    assert.strictEqual(typeof write.json.preview.diff, 'string', 'the 409 fresh preview also carries a real diff');
+    assert.ok(write.json.preview.diff.startsWith('--- a/'));
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
 // ---------------------------------------------------------------------------
 // The record tree script: argv-only spawn, never a shell string
 // ---------------------------------------------------------------------------
@@ -528,6 +818,27 @@ test('spawn: stderr lines mentioning "warning" are surfaced separately in script
     assert.strictEqual(write.status, 200);
     assert.deepStrictEqual(write.json.scriptWarnings, ['warning: something odd']);
     assert.ok(write.json.scriptOutput.includes('warning: something odd'));
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+test('spawn: a non-function spawn override falls back to the real spawn instead of crashing', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const loadGenerator = async () => makeFakeGenerator({ planText: '# Nonsense Spawn\n\nbody\n' });
+  // 'nonsense' is truthy, so a naive `d.spawn || realSpawn` would use the
+  // string itself as the spawn function; calling a string throws, which
+  // would surface here as a 500 instead of a clean write.
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] }, loadGenerator, spawn: 'nonsense' });
+  try {
+    const layout = { schemaVersion: 1, mode: 'new', title: 'Nonsense Spawn', planId: 'nonsense-spawn', targetDocsDir: fenceRoot, lanes: [] };
+    const write = await call('POST', '/api/lane-planner/write', {
+      headers: MUT_HEADERS,
+      body: JSON.stringify({ layout, confirm: true }),
+    });
+    assert.strictEqual(write.status, 200, JSON.stringify(write.json));
+    assert.strictEqual(typeof write.json.scriptExitCode, 'number', 'the real spawn ran the real script instead of throwing');
   } finally {
     await cleanup();
     rmSync(fenceRoot, { recursive: true, force: true });
@@ -615,6 +926,47 @@ test('write: seeds front matter only for lane files the real script just created
 });
 
 // ---------------------------------------------------------------------------
+// layout.planId validation
+// ---------------------------------------------------------------------------
+
+test('validation: an invalid planId is rejected with 400 for both write and preview, before the script ever runs', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const fakeSpawn = makeFakeSpawn();
+  const loadGenerator = async () => makeFakeGenerator({ planText: '# Should Never Render\n' });
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] }, loadGenerator, spawn: fakeSpawn });
+  try {
+    const badPlanIds = ['../escape', 'ab', 'Has Caps'];
+    for (const planId of badPlanIds) {
+      const layout = { schemaVersion: 1, mode: 'new', title: 'Bad Plan Id', planId, targetDocsDir: fenceRoot, lanes: [] };
+
+      const writeRes = await call('POST', '/api/lane-planner/write', {
+        headers: MUT_HEADERS,
+        body: JSON.stringify({ layout, confirm: true }),
+      });
+      assert.strictEqual(writeRes.status, 400, `write rejects planId ${JSON.stringify(planId)}`);
+      assert.match(writeRes.json.error, /planId/);
+
+      const previewRes = await call('POST', '/api/lane-planner/preview', {
+        headers: MUT_HEADERS,
+        body: JSON.stringify({ layout }),
+      });
+      assert.strictEqual(previewRes.status, 400, `preview rejects planId ${JSON.stringify(planId)}`);
+      assert.match(previewRes.json.error, /planId/);
+    }
+
+    // deriveRunTreePath (and everything downstream of it: mkdir, the spawn
+    // call) is only ever reached after layout validation passes, so an
+    // invalid planId must never trigger a spawn or create a run tree
+    // directory under the fence root.
+    assert.strictEqual(fakeSpawn.calls.length, 0, 'the record tree script was never spawned for an invalid planId');
+    assert.ok(!fs.existsSync(join(fenceRoot, 'runs')), 'no run tree directory was ever created under the fence root');
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Layouts: round trip through PUT, GET, DELETE
 // ---------------------------------------------------------------------------
 
@@ -670,6 +1022,23 @@ test('layouts: an invalid name is rejected with 400', async () => {
   }
 });
 
+test('layouts: a malformed percent-escape in the name returns 400 JSON instead of a 500', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const layoutsPath = join(fenceRoot, 'lane-layouts.json');
+  const { rawCall, cleanup } = await withServer({ layoutsPath });
+  try {
+    // A lone "%" (or any escape not followed by two valid hex digits) makes
+    // decodeURIComponent throw a URIError; before the fix that propagated
+    // as an unhandled rejection and surfaced as a 500.
+    const res = await rawCall('GET', '/api/lane-planner/layouts/%', {});
+    assert.strictEqual(res.status, 400);
+    assert.deepStrictEqual(res.json, { error: 'invalid layout name' });
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Unknown routes and the existing API surface
 // ---------------------------------------------------------------------------
@@ -706,13 +1075,15 @@ test('routing: the existing /api/ 404 fallback still behaves the same for an unr
   }
 });
 
-test('routing: GET /lane-planner and /lane-planner/ 404 cleanly when the page has not landed yet (Lane 2)', async () => {
+test('routing: GET /lane-planner and /lane-planner/ both serve the page as text/html (post-merge)', async () => {
   const { call, cleanup } = await withServer();
   try {
     const res1 = await call('GET', '/lane-planner');
-    assert.strictEqual(res1.status, 404);
+    assert.strictEqual(res1.status, 200);
+    assert.ok(String(res1.resHeaders.get('content-type') || '').startsWith('text/html'));
+    assert.ok(res1.text.includes('/lane-planner/app.js'));
     const res2 = await call('GET', '/lane-planner/');
-    assert.strictEqual(res2.status, 404);
+    assert.strictEqual(res2.status, 200);
   } finally {
     await cleanup();
   }

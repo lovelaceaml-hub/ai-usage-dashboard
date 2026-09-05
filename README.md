@@ -14,7 +14,7 @@
   - [Status Contract](docs/STATUS-CONTRACT.md) — the exact shape of status.json, for the Swift app and dashboard to stay in sync
   - [UI Quality Report](docs/UI-QUALITY-REPORT.md) — latest desktop, phone, accessibility, and performance verification
   - [Active plan](docs/PLAN-2026-08-USAGE-ACCURACY-REVIEW.md) — current accuracy repair, whole-app review, and Build log
-  - [Lane Planner plan](/Users/anthony/Projects/docs/PLAN-lane-planner.md): the plan behind the Lane Planner page below
+  - [Lane Planner plan](file:///Users/anthony/Projects/docs/PLAN-lane-planner.md): the plan behind the Lane Planner page below
   - [Original plan](docs/PLAN.md) — historical original build plan, now superseded
   - [All documents →](docs/)
 - **Lane Planner:** http://127.0.0.1:8990/lane-planner (Mac) · https://anthonys-macbook-pro.tailb0b3c2.ts.net:8990/lane-planner (Phone via Tailscale). See the [User Manual](docs/USER-MANUAL.md#lane-planner).

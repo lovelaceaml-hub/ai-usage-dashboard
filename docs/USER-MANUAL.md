@@ -346,14 +346,19 @@ finished plan file (and the folder structure that goes with it) for you.
 through the same Tailscale address you already use for the rest of the dashboard:
 https://anthonys-macbook-pro.tailb0b3c2.ts.net:8990/lane-planner.
 
+**Plan title and plan id:** the page has a Plan title field and a Plan id field. The plan
+id defaults to today's date plus a slug of the title, and you can still edit it by hand if
+you want something different.
+
 **The six steps:**
 
 1. **Pick New plan or Update lanes.** New plan starts a fresh plan file from a template.
    Update lanes opens an existing plan file and edits only the lanes you change, leaving
    the rest of that file exactly as it was.
-2. **Set the counts.** Use the plus and minus buttons next to each role (writer, reviewer,
-   critic, researcher) to create empty slots. The count next to a role is simply how many
-   slots of that role exist.
+2. **Set the counts.** Use the plus and minus buttons next to each role (writer, critic,
+   researcher) to create empty slots. The count next to a role is simply how many slots of
+   that role exist. Reviewer slots are not counted here: every writer lane always carries
+   one reviewer slot, and the integration lane always carries one completion reviewer slot.
 3. **Fill each slot with a model.** Drag a model card onto a slot, or, if dragging is
    awkward (this works well on the phone too), tap the slot and then tap a card. Every
    writer slot gets a reviewer slot alongside it (Sonnet 5 · high by default), and the
@@ -365,8 +370,12 @@ https://anthonys-macbook-pro.tailb0b3c2.ts.net:8990/lane-planner.
    second look, but it never stops you from keeping your choice (see "What each warning
    means" below).
 6. **Write it.** The page shows you a preview of the exact file it is about to write. Once
-   you approve it, it saves the plan file and, the first time for a new plan, also builds
-   the plan's record-tree folders for you.
+   you approve it, it saves the plan file and also builds the plan's record-tree folders
+   for you. This record-tree step runs every time you save, not just the first time: it
+   never overwrites a file that is already there, and on a later save it only adds files
+   for any lanes that are new since the last save. If something about the plan's index
+   file needs a person to look at it by hand, you will see a warning printed alongside the
+   save, not a silent skip.
 
 **What each warning means:**
 
@@ -383,17 +392,22 @@ https://anthonys-macbook-pro.tailb0b3c2.ts.net:8990/lane-planner.
 - **Fable outside the coordinator slot**: Fable is meant to coordinate a plan, not to sit
   in an ordinary work slot.
 
-If you keep a flagged choice anyway, the page writes down why: your reason is saved into
-the plan's Decisions section and into that plan's record tree, so anyone reading the plan
-later can see it was a deliberate choice, not an oversight.
+If you keep a flagged choice anyway, the page writes down that you did: it saves the
+warning's own message, with a timestamp, into the plan's Decisions section and into that
+plan's record tree, so anyone reading the plan later can see it was a deliberate choice,
+not an oversight. There is no separate field to type your own reason.
 
 **Using it on the phone:** the whole page works down to a 375-pixel-wide screen, which is
 narrower than an iPhone screen held upright, so it fits without pinching or side-scrolling.
 Dragging works with a finger the same way it works with a mouse, and tap-then-tap is there
 as a fallback for anywhere a drag feels fiddly. Phone access goes through the same
 Tailscale link as the rest of the dashboard, and it can write plan files back to this Mac,
-inside a restricted set of folders. It will always ask you to confirm before it overwrites
-a file that already exists.
+inside a restricted set of folders. The write endpoint refuses, and the folder picker
+hides, the docs folders for OptimuMedicine, NEW OPTIMUMEDICINE, Finances, and Family
+budget, because those projects carry a confidentiality boundary; that list lives in the
+server code (`collector/lib/lane-planner-api.js`, `DEFAULT_DENY`) and can be extended
+through `config.json` under `lanePlanner.fence.deny`. It will always ask you to confirm
+before it overwrites a file that already exists.
 
 **Saved layouts:** if you save a layout by name, it is written to
 `/Users/anthony/Projects/ai-usage-dashboard/data/lane-layouts.json` on this Mac, the same

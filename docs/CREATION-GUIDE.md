@@ -176,10 +176,15 @@ so the server enforces a narrow fence before it writes anything: the target path
 resolve (after following any symlinks) to somewhere under `/Users/anthony/Projects/docs/`
 or under the `docs/` folder of exactly one other project folder under
 `/Users/anthony/Projects/`; any path outside that fence, or any path containing `..`, is
-refused with a 400 error. The endpoint will not silently overwrite a file that already
-exists: a save request must carry the exact SHA-256 checksum of that file's last-seen
-contents, and if the file has changed since, the server refuses with a 409 error and sends
-back a fresh preview instead of guessing which version is right. When the request also
+refused with a 400 error. Inside that fence, the write endpoint still refuses, and the
+folder picker still hides, the docs folders for OptimuMedicine, NEW OPTIMUMEDICINE,
+Finances, and Family budget, because those projects carry a confidentiality boundary; the
+deny list (`DEFAULT_DENY`) lives in `collector/lib/lane-planner-api.js` and can be extended
+through `config.json` under `lanePlanner.fence.deny`. The endpoint will not silently
+overwrite a file that already exists: a save request must carry the exact SHA-256 checksum
+of that file's last-seen contents, and if the file has changed since, the server refuses
+with a 409 error and sends back a fresh preview instead of guessing which version is
+right. When the request also
 seeds a new record tree, the server runs `/Users/anthony/.claude/scripts/new-run-tree.sh`
 directly with checked arguments (never by building a shell command string), so a stray
 character in a title can't turn into an unintended command.

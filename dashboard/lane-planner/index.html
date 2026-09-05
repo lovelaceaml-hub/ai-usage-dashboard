@@ -31,6 +31,18 @@
   <main id="lp-main" class="lp-main" aria-label="Lane planner board">
     <div class="lp-warning" id="api-error-banner" role="alert" hidden></div>
 
+    <section class="lp-meta" aria-label="Plan identity">
+      <div class="lp-field">
+        <label for="plan-title-input">Plan title</label>
+        <input type="text" id="plan-title-input" value="Lane Planner">
+      </div>
+      <div class="lp-field">
+        <label for="plan-id-input">Plan id</label>
+        <input type="text" id="plan-id-input" value="" aria-describedby="plan-id-error">
+        <p class="lp-field__error" id="plan-id-error" hidden></p>
+      </div>
+    </section>
+
     <section class="lp-tray" aria-label="Model cards">
       <p class="lp-tray__label">Models (drag onto a slot, or tap a card then tap a slot)</p>
       <div class="lp-tray__row" id="model-tray" role="listbox" aria-label="Model cards"></div>
@@ -78,10 +90,26 @@
       <div class="lp-field" id="existing-plan-field" hidden>
         <label for="existing-plan-select">Existing plan</label>
         <select id="existing-plan-select"></select>
+        <div class="lp-warning" id="existing-plan-zero-lanes-warning" role="alert" hidden></div>
       </div>
 
       <div id="write-dialog-body">
         <p class="lp-status-line" id="write-status-line">Choose a target folder, then preview.</p>
+        <p class="lp-status-line" id="write-target-paths-line" hidden></p>
+        <div id="write-overwrite-warning" class="lp-overwrite-warning" hidden role="alert">
+          <p class="lp-overwrite-warning__text" id="write-overwrite-warning-text"></p>
+          <label class="lp-overwrite-warning__ack">
+            <input type="checkbox" id="write-overwrite-ack">
+            I understand this replaces the existing file
+          </label>
+        </div>
+        <div id="write-title-differs-warning" class="lp-overwrite-warning" hidden role="alert">
+          <p class="lp-overwrite-warning__text" id="write-title-differs-warning-text"></p>
+          <label class="lp-overwrite-warning__ack">
+            <input type="checkbox" id="write-title-differs-ack">
+            I understand these lanes will be rewritten
+          </label>
+        </div>
         <pre id="write-preview-pre" hidden></pre>
         <div id="write-report" hidden>
           <p class="lp-tray__label">Updated</p>
@@ -102,7 +130,9 @@
           </div>
           <p class="lp-tray__label">Record tree script output</p>
           <pre id="write-result-script"></pre>
-          <p><a id="write-result-plan-link" href="#">Open the plan file</a></p>
+          <p class="lp-tray__label" id="write-result-plan-path-label">Plan file path</p>
+          <p class="lp-code-path" id="write-result-plan-path" aria-labelledby="write-result-plan-path-label" tabindex="0"></p>
+          <button type="button" class="lp-btn" id="copy-plan-path-btn">Copy path</button>
         </div>
       </div>
 

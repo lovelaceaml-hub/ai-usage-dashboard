@@ -18,42 +18,61 @@ import { ROLES, findModel } from './catalog.js';
  * - the window itself is missing from the provider's `windows` array,
  *   or
  * - the window carries `expired: true`, or
+ * - the window carries `suspect: true`, or
  * - the window's `utilization` is not a finite number.
  *
  * This mirrors the routing table's rule 3: "Missing, expired, or stale
- * is unknown, never 0."
+ * is unknown, never 0." Per the status contract, `suspect: true` gets
+ * the exact same treatment as `expired: true`: "no consumer may present
+ * the number as current, same as expired."
  */
 function resolveWindow(providerStatus, key) {
   if (key == null) {
-    return { known: false, reason: 'this model has no window for this pool slot' };
+    return { key, known: false, reason: 'this model has no window for this pool slot' };
   }
   if (!providerStatus) {
-    return { known: false, reason: 'provider is missing from status.json' };
+    return { key, known: false, reason: 'provider is missing from status.json' };
   }
   if (providerStatus.stale === true) {
-    return { known: false, reason: 'status.json marks this provider stale' };
+    return { key, known: false, reason: 'status.json marks this provider stale' };
   }
   const windows = Array.isArray(providerStatus.windows) ? providerStatus.windows : [];
   const window = windows.find((candidate) => candidate && candidate.key === key);
   if (!window) {
-    return { known: false, reason: `window "${key}" is missing from status.json` };
+    return { key, known: false, reason: `window "${key}" is missing from status.json` };
   }
   if (window.expired === true) {
-    return { known: false, reason: `window "${key}" is expired` };
+    return { key, known: false, reason: `window "${key}" is expired` };
+  }
+  if (window.suspect === true) {
+    return { key, known: false, reason: `window "${key}" is marked suspect (its number looks frozen)` };
   }
   if (typeof window.utilization !== 'number' || !Number.isFinite(window.utilization)) {
-    return { known: false, reason: `window "${key}" has no numeric utilization` };
+    return { key, known: false, reason: `window "${key}" has no numeric utilization` };
   }
-  return { known: true, percent: window.utilization, resetsAt: window.resetsAt ?? null };
+  return {
+    key,
+    known: true,
+    percent: window.utilization,
+    resetsAt: window.resetsAt ?? null,
+    resetsFriendly: window.resetsFriendly ?? null,
+    resetsCountdown: window.resetsCountdown ?? null,
+  };
 }
 
 /**
  * Resolves a model's pool state against a status.json shaped object.
  *
- * Returns `{ percent, resetsAt, unknown, reason }`. `percent` and
- * `resetsAt` are `null` whenever `unknown` is true; `unknown` is never
- * used to paper over a real number, and a real number is never
- * defaulted to 0 when a window cannot be read.
+ * Returns `{ percent, resetsAt, unknown, reason, resetsFriendly,
+ * resetsCountdown, partial, partialWindowKey, partialReason }`.
+ * `percent` and `resetsAt` are `null` whenever `unknown` is true;
+ * `unknown` is never used to paper over a real number, and a real
+ * number is never defaulted to 0 when a window cannot be read.
+ * `resetsFriendly` and `resetsCountdown` are the same precomputed
+ * phrasing carried straight off the winning window (per the status
+ * contract's `resetsFriendly`/`resetsCountdown` fields); they are
+ * `null` whenever the window did not supply them, including whenever
+ * `unknown` is true.
  *
  * Design choice, since the routing table's "worst of its two windows"
  * language does not say how to combine one known and one unknown
@@ -64,11 +83,33 @@ function resolveWindow(providerStatus, key) {
  * has is unmeasurable does the whole card read as unknown. This still
  * satisfies "unknown is never zero": a missing or expired window never
  * contributes a 0 to the comparison, it is simply excluded from it.
+ *
+ * `partial` names the other half of that same design choice: showing
+ * the worst known number must never let a bad gating window hide
+ * silently behind a healthy companion. Whenever this model has two
+ * configured windows and exactly one of them cannot be read, `partial`
+ * is `true`, `partialWindowKey` names the unreadable window's key, and
+ * `partialReason` carries its reason, even though `unknown` stays
+ * `false` and `percent` still shows the other window's real number.
+ * `partial` is `false` (and both companion fields `null`) whenever
+ * every configured window is readable, whenever only one window is
+ * configured at all, and whenever `unknown` is `true` (every window
+ * unreadable is the `unknown` case, not the `partial` case).
  */
 export function poolStateFor(modelId, status) {
   const model = findModel(modelId);
   if (!model) {
-    return { percent: null, resetsAt: null, unknown: true, reason: `unknown model id "${modelId}"` };
+    return {
+      percent: null,
+      resetsAt: null,
+      unknown: true,
+      reason: `unknown model id "${modelId}"`,
+      resetsFriendly: null,
+      resetsCountdown: null,
+      partial: false,
+      partialWindowKey: null,
+      partialReason: null,
+    };
   }
 
   const providerStatus = status && status.providers ? status.providers[model.provider] : null;
@@ -78,15 +119,37 @@ export function poolStateFor(modelId, status) {
 
   const candidates = [primary, secondary].filter(Boolean);
   const known = candidates.filter((candidate) => candidate.known);
+  const unreadable = candidates.filter((candidate) => !candidate.known);
 
   if (known.length === 0) {
     const uniqueReasons = [...new Set(candidates.map((candidate) => candidate.reason))];
     const reason = uniqueReasons.join('; ') || 'no pool window is configured for this model';
-    return { percent: null, resetsAt: null, unknown: true, reason };
+    return {
+      percent: null,
+      resetsAt: null,
+      unknown: true,
+      reason,
+      resetsFriendly: null,
+      resetsCountdown: null,
+      partial: false,
+      partialWindowKey: null,
+      partialReason: null,
+    };
   }
 
   const worst = known.reduce((worstSoFar, candidate) => (candidate.percent > worstSoFar.percent ? candidate : worstSoFar));
-  return { percent: worst.percent, resetsAt: worst.resetsAt, unknown: false, reason: null };
+  const partialCandidate = unreadable.length > 0 ? unreadable[0] : null;
+  return {
+    percent: worst.percent,
+    resetsAt: worst.resetsAt,
+    unknown: false,
+    reason: null,
+    resetsFriendly: worst.resetsFriendly ?? null,
+    resetsCountdown: worst.resetsCountdown ?? null,
+    partial: partialCandidate !== null,
+    partialWindowKey: partialCandidate ? partialCandidate.key : null,
+    partialReason: partialCandidate ? partialCandidate.reason : null,
+  };
 }
 
 function labelFor(modelId) {
@@ -107,12 +170,51 @@ function pushPoolWarnings(warnings, slotId, modelId, status) {
       code: 'pool-unknown',
       message: `${labelFor(modelId)}'s pool is unknown: ${pool.reason}.`,
     });
-  } else if (typeof pool.percent === 'number' && pool.percent >= 100) {
-    const resetText = pool.resetsAt ? `, resets ${pool.resetsAt}` : '';
+    return;
+  }
+
+  if (pool.partial) {
+    warnings.push({
+      slotId,
+      code: 'pool-unknown',
+      message: `${labelFor(modelId)}'s ${pool.partialWindowKey} window is unreadable: ${pool.partialReason}; the shown percent comes from the other window.`,
+    });
+  }
+
+  if (typeof pool.percent === 'number' && pool.percent >= 100) {
+    let resetText = '';
+    if (pool.resetsFriendly) {
+      resetText = `, resets ${pool.resetsFriendly}`;
+      if (pool.resetsCountdown) {
+        resetText += ` (${pool.resetsCountdown})`;
+      }
+    } else if (pool.resetsAt) {
+      resetText = `, resets ${pool.resetsAt}`;
+    }
     warnings.push({
       slotId,
       code: 'pool-full',
       message: `${labelFor(modelId)}'s pool is at 100 percent${resetText}.`,
+    });
+  }
+}
+
+/**
+ * Pushes `role-not-allowed` when `modelId` is not on its model card's
+ * `allowedRoles` list for the given slot `role`. Silently does nothing
+ * for a null or empty `modelId`, and for a `modelId` the catalog does
+ * not recognize (that case is `pool-unknown`'s job via the "unknown
+ * model id" reason, not this check's).
+ */
+function pushRoleWarning(warnings, slotId, modelId, role) {
+  if (!modelId) return;
+  const model = findModel(modelId);
+  if (!model) return;
+  if (!model.allowedRoles.includes(role)) {
+    warnings.push({
+      slotId,
+      code: 'role-not-allowed',
+      message: `${model.label} is not allowed in a ${role} slot. It may fill: ${model.allowedRoles.join(', ')}.`,
     });
   }
 }
@@ -131,7 +233,11 @@ const FANOUT_ROLES = Object.freeze([ROLES.WRITER, ROLES.CRITIC, ROLES.RESEARCHER
  * Warning codes:
  * - `pool-full`: the assigned model's gating pool reads 100 percent.
  * - `pool-unknown`: the assigned model's gating pool cannot be read
- *   (missing, expired, or stale window).
+ *   (missing, expired, or stale window), or the model has two
+ *   configured windows and only one of them can be read (`partial` in
+ *   `poolStateFor`'s return), in which case the message names the
+ *   unreadable window and notes that the shown percent comes from the
+ *   other one.
  * - `fanout-on-opus-or-fable`: Opus 5 or Fable 5.1 is assigned to a
  *   writer, critic, or researcher lane. This does not apply to a
  *   reviewer or completion reviewer slot, where Opus 5 is the ordinary
@@ -144,6 +250,11 @@ const FANOUT_ROLES = Object.freeze([ROLES.WRITER, ROLES.CRITIC, ROLES.RESEARCHER
  *   slots, since Fable reviewing anything is a coordinator acting
  *   outside its lane.
  * - `missing-critic`: no lane in the layout has role `critic`.
+ * - `role-not-allowed`: a lane's own model, its reviewer's model, or
+ *   its completion reviewer's model is not on that model card's
+ *   `allowedRoles` list for the slot's role (a lane's own slot checks
+ *   its `role`; a reviewer or completion reviewer slot always checks
+ *   role `reviewer`). Never fires for a null or empty model id.
  */
 export function checkLayout(layout, status) {
   const warnings = [];
@@ -162,6 +273,7 @@ export function checkLayout(layout, status) {
     const laneId = lane.id ?? null;
 
     pushPoolWarnings(warnings, laneId, lane.modelId, status);
+    pushRoleWarning(warnings, laneId, lane.modelId, lane.role);
 
     if (lane.modelId && FANOUT_ROLES.includes(lane.role) && isOpusOrFable(lane.modelId)) {
       warnings.push({
@@ -182,6 +294,7 @@ export function checkLayout(layout, status) {
     if (lane.reviewer && lane.reviewer.modelId) {
       const reviewerSlotId = `${laneId}:reviewer`;
       pushPoolWarnings(warnings, reviewerSlotId, lane.reviewer.modelId, status);
+      pushRoleWarning(warnings, reviewerSlotId, lane.reviewer.modelId, ROLES.REVIEWER);
       if (lane.reviewer.modelId === 'fable-5-1') {
         warnings.push({
           slotId: reviewerSlotId,
@@ -194,6 +307,7 @@ export function checkLayout(layout, status) {
     if (lane.completionReviewer && lane.completionReviewer.modelId) {
       const completionSlotId = `${laneId}:completionReviewer`;
       pushPoolWarnings(warnings, completionSlotId, lane.completionReviewer.modelId, status);
+      pushRoleWarning(warnings, completionSlotId, lane.completionReviewer.modelId, ROLES.REVIEWER);
       if (lane.completionReviewer.modelId === 'fable-5-1') {
         warnings.push({
           slotId: completionSlotId,

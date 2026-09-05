@@ -237,7 +237,10 @@ function nowUtc() {
  * object: an H1 from `layout.title`, a Context stub, the `## Lanes`
  * section with the Runner line and one `### Lane N: Title` block per
  * lane (integration always last, always depending on every other
- * lane, each writer lane's allowlist block included), a `## Decisions
+ * lane, each writer lane's allowlist block included, every lane
+ * carrying the same empty work-order stub `newLaneBlockLines` gives an
+ * appended lane, so a brand new plan and a later patched plan are
+ * byte identical in shape), a `## Decisions
  * log` section carrying any kept override warnings as dated lines, a
  * `## Build log` section with a baseline placeholder, and a `##
  * Kickoff` section with the Parallel kickoff prompt.
@@ -260,14 +263,7 @@ export function renderNewPlan(layout) {
   parts.push('');
 
   lanes.forEach((lane, index) => {
-    parts.push(`### Lane ${laneNumber(lane.id)}: ${lane.title || ''}`);
-    parts.push('');
-    for (const line of setupBlockLines(lane, normalized)) parts.push(line);
-    const allowlist = allowlistBlockLines(lane);
-    if (allowlist.length) {
-      parts.push('');
-      for (const line of allowlist) parts.push(line);
-    }
+    for (const line of newLaneBlockLines(lane, normalized)) parts.push(line);
     if (index < lanes.length - 1) parts.push('');
   });
 
@@ -301,21 +297,50 @@ export function renderNewPlan(layout) {
  * appends any layout lane absent from the file at the end of the
  * Lanes section with an empty work-order stub, and flags (without
  * deleting) any file lane absent from the layout. Also rewrites the
- * plan-level `Runner:` line if one exists anywhere in the file, else
- * inserts one directly under the `## Lanes` heading.
+ * plan-level `Runner:` line if one exists in the Lanes section, else
+ * inserts one directly under the `## Lanes` heading. Applies
+ * `normalizeIntegrationDependsOn` first, matching renderNewPlan, so a
+ * patched integration lane's `Depends on:` line is always every other
+ * lane's id regardless of what the caller's layout supplied.
+ *
+ * All of this only ever looks inside the Lanes region: the lines from
+ * the `## Lanes` heading (an exact `^## Lanes\s*$` line) to the next
+ * `^## ` heading or the end of the file. A fenced code block (a line
+ * starting with three backticks toggles fence state) is tracked across
+ * the whole file, and every line inside one is ignored for header
+ * detection and for the setup-block boundary search, so an example
+ * `### Lane N: Title` header quoted in a fenced sample, or a lane block
+ * documented in a section that comes after the Lanes section (an
+ * appendix, say), is never mistaken for a real lane, never rewritten,
+ * and never reported as updated or flagged missing. New lanes are
+ * always appended at the end of the Lanes region, directly before
+ * whatever section follows it, never after a later section. If the
+ * file has no `## Lanes` heading at all, one is inserted, with the
+ * Runner line, before the first `## ` heading after the H1 (or at the
+ * end of the file if there is none), and every layout lane is appended
+ * there.
  *
  * The setup line block for an existing lane is the run starting at
  * the first line matching `^Setup:` after that lane's `### Lane N:`
- * header (and before the next `##` or `###` header), through the last
- * consecutive line matching `^(Setup|Worktree|Depends on|Agents|
- * Reviewers|Hygiene):` or `^\s+(Claude|Codex|Antigravity):`. Any prose
- * between the header and that first `Setup:` line is preserved byte
- * for byte, since it is not part of the block being replaced.
+ * header (and before the next lane header or the end of the Lanes
+ * region), through the last consecutive line matching
+ * `^(Setup|Worktree|Depends on|Agents|Reviewers|Hygiene):` or
+ * `^\s+(Claude|Codex|Antigravity):`. Any prose between the header and
+ * that first `Setup:` line is preserved byte for byte, since it is not
+ * part of the block being replaced.
  *
  * When a matched lane's layout title differs from the file's header
  * title, the header is never rewritten (only decision 3's setup block
  * is in scope); that lane's id is instead collected into
  * `report.titleDiffers` so the caller can surface the mismatch.
+ *
+ * Any override in `layout.overrides` that was kept gets one dated line
+ * appended under the `## Decisions log` heading, in the same format
+ * `renderNewPlan` uses (`- <keptAt>: kept <code> on <slotId>:
+ * <message>`); a line already present byte for byte in the file is
+ * never duplicated. If the file has no `## Decisions log` heading, one
+ * is added directly after the Lanes region (after any lanes just
+ * appended there).
  *
  * Returns `{ text, report }`, where `report` is
  * `{ updated, appended, flaggedMissing, titleDiffers }`, each an array
@@ -324,116 +349,180 @@ export function renderNewPlan(layout) {
  * layout has no layout id to report).
  */
 export function renderLanesPatch(existingPlanText, layout) {
+  const normalizedLayout = normalizeIntegrationDependsOn(layout);
   const hasTrailingNewline = existingPlanText.endsWith('\n');
   const rawLines = existingPlanText.split('\n');
   const lines = hasTrailingNewline ? rawLines.slice(0, -1) : rawLines.slice();
 
-  const layoutLanes = Array.isArray(layout.lanes) ? layout.lanes : [];
+  // A line starting with three backticks toggles fence state; the
+  // delimiter line itself, and every line between a pair of them, is
+  // "fenced" and ignored for header detection, section boundaries, and
+  // the setup-block scan below.
+  const fenced = new Array(lines.length).fill(false);
+  {
+    let inFence = false;
+    for (let i = 0; i < lines.length; i++) {
+      if (/^```/.test(lines[i])) {
+        inFence = !inFence;
+        fenced[i] = true;
+        continue;
+      }
+      fenced[i] = inFence;
+    }
+  }
+
+  const isTopHeading = (i) => !fenced[i] && /^## /.test(lines[i]);
+  const nextTopHeadingAfter = (start) => {
+    for (let i = start; i < lines.length; i++) {
+      if (isTopHeading(i)) return i;
+    }
+    return lines.length;
+  };
+
+  const layoutLanes = Array.isArray(normalizedLayout.lanes) ? normalizedLayout.lanes : [];
   const layoutLaneByNumber = new Map();
   for (const lane of layoutLanes) {
     layoutLaneByNumber.set(laneNumber(lane.id), lane);
   }
 
   const headerRegex = /^### Lane (\S+): (.*)$/;
-  const headers = [];
-  lines.forEach((line, index) => {
-    const match = headerRegex.exec(line);
-    if (match) headers.push({ index, number: match[1], title: match[2] });
-  });
-
   const report = { updated: [], appended: [], flaggedMissing: [], titleDiffers: [] };
   const editRanges = [];
 
-  for (const header of headers) {
-    const lane = layoutLaneByNumber.get(header.number);
-    if (!lane) {
-      report.flaggedMissing.push(`L${header.number}`);
-      continue;
-    }
-    if (lane.title !== header.title) {
-      report.titleDiffers.push(lane.id);
-    }
+  const lanesHeadingIndex = lines.findIndex((line, i) => !fenced[i] && /^## Lanes\s*$/.test(line));
+  let lanesRegionEnd;
 
-    let boundary = lines.length;
-    for (const other of headers) {
-      if (other.index > header.index && other.index < boundary) boundary = other.index;
-    }
-    for (let i = header.index + 1; i < boundary; i++) {
-      if (/^## /.test(lines[i])) {
-        boundary = i;
+  if (lanesHeadingIndex === -1) {
+    // No "## Lanes" heading anywhere in the file: synthesize one, with
+    // the Runner line, before the first "## " heading after the H1 (or
+    // at the end of the file), and append every layout lane there.
+    let insertAt = lines.length;
+    for (let i = 1; i < lines.length; i++) {
+      if (isTopHeading(i)) {
+        insertAt = i;
         break;
       }
     }
-
-    let setupStart = -1;
-    for (let i = header.index + 1; i < boundary; i++) {
-      if (/^Setup:/.test(lines[i])) {
-        setupStart = i;
-        break;
-      }
-    }
-    if (setupStart === -1) {
-      // No Setup: line found for this lane before the next header or
-      // the next top level section: nothing to rewrite, so this lane's
-      // block is left completely untouched (and it is not counted as
-      // updated, since nothing changed).
-      continue;
-    }
-
-    let setupEnd = setupStart;
-    while (
-      setupEnd < boundary &&
-      (/^(Setup|Worktree|Depends on|Agents|Reviewers|Hygiene):/.test(lines[setupEnd]) ||
-        /^\s+(Claude|Codex|Antigravity):/.test(lines[setupEnd]))
-    ) {
-      setupEnd++;
-    }
-
-    editRanges.push({ start: setupStart, end: setupEnd, replacementLines: setupBlockLines(lane, layout) });
-    report.updated.push(lane.id);
-  }
-
-  const lanesHeadingIndex = lines.findIndex((line) => /^## Lanes\s*$/.test(line));
-
-  let lanesSectionEnd = lines.length;
-  if (headers.length > 0) {
-    const lastHeaderIndex = headers[headers.length - 1].index;
-    for (let i = lastHeaderIndex + 1; i < lines.length; i++) {
-      if (/^## /.test(lines[i])) {
-        lanesSectionEnd = i;
-        break;
-      }
-    }
-  } else if (lanesHeadingIndex !== -1) {
-    for (let i = lanesHeadingIndex + 1; i < lines.length; i++) {
-      if (/^## /.test(lines[i])) {
-        lanesSectionEnd = i;
-        break;
-      }
-    }
-  }
-
-  const runnerIndex = lines.findIndex((line) => /^Runner:/.test(line));
-  if (runnerIndex !== -1) {
-    editRanges.push({ start: runnerIndex, end: runnerIndex + 1, replacementLines: [`Runner: ${layout.runner}`] });
-  } else if (lanesHeadingIndex !== -1) {
-    editRanges.push({
-      start: lanesHeadingIndex + 1,
-      end: lanesHeadingIndex + 1,
-      replacementLines: ['', `Runner: ${layout.runner}`],
-    });
-  }
-
-  const newLanes = layoutLanes.filter((lane) => !headers.some((header) => header.number === laneNumber(lane.id)));
-  if (newLanes.length > 0) {
-    const appendedBlockLines = [];
-    for (const lane of newLanes) {
-      appendedBlockLines.push('');
-      for (const line of newLaneBlockLines(lane, layout)) appendedBlockLines.push(line);
+    const sectionLines = ['## Lanes', '', `Runner: ${normalizedLayout.runner}`, ''];
+    for (const lane of layoutLanes) {
+      for (const line of newLaneBlockLines(lane, normalizedLayout)) sectionLines.push(line);
+      sectionLines.push('');
       report.appended.push(lane.id);
     }
-    appendedBlockLines.push('');
-    editRanges.push({ start: lanesSectionEnd, end: lanesSectionEnd, replacementLines: appendedBlockLines });
+    editRanges.push({ start: insertAt, end: insertAt, replacementLines: sectionLines });
+    lanesRegionEnd = insertAt;
+  } else {
+    const regionStart = lanesHeadingIndex + 1;
+    lanesRegionEnd = nextTopHeadingAfter(regionStart);
+
+    const headers = [];
+    for (let i = regionStart; i < lanesRegionEnd; i++) {
+      if (fenced[i]) continue;
+      const match = headerRegex.exec(lines[i]);
+      if (match) headers.push({ index: i, number: match[1], title: match[2] });
+    }
+
+    headers.forEach((header, h) => {
+      const lane = layoutLaneByNumber.get(header.number);
+      if (!lane) {
+        report.flaggedMissing.push(`L${header.number}`);
+        return;
+      }
+      if (lane.title !== header.title) {
+        report.titleDiffers.push(lane.id);
+      }
+
+      const boundary = h + 1 < headers.length ? headers[h + 1].index : lanesRegionEnd;
+
+      let setupStart = -1;
+      for (let i = header.index + 1; i < boundary; i++) {
+        if (fenced[i]) continue;
+        if (/^Setup:/.test(lines[i])) {
+          setupStart = i;
+          break;
+        }
+      }
+      if (setupStart === -1) {
+        // No Setup: line found for this lane before the next header or
+        // the end of the Lanes region: nothing to rewrite, so this
+        // lane's block is left completely untouched (and it is not
+        // counted as updated, since nothing changed).
+        return;
+      }
+
+      let setupEnd = setupStart;
+      while (
+        setupEnd < boundary &&
+        !fenced[setupEnd] &&
+        (/^(Setup|Worktree|Depends on|Agents|Reviewers|Hygiene):/.test(lines[setupEnd]) ||
+          /^\s+(Claude|Codex|Antigravity):/.test(lines[setupEnd]))
+      ) {
+        setupEnd++;
+      }
+
+      editRanges.push({ start: setupStart, end: setupEnd, replacementLines: setupBlockLines(lane, normalizedLayout) });
+      report.updated.push(lane.id);
+    });
+
+    let runnerIndex = -1;
+    for (let i = regionStart; i < lanesRegionEnd; i++) {
+      if (!fenced[i] && /^Runner:/.test(lines[i])) {
+        runnerIndex = i;
+        break;
+      }
+    }
+    if (runnerIndex !== -1) {
+      editRanges.push({
+        start: runnerIndex,
+        end: runnerIndex + 1,
+        replacementLines: [`Runner: ${normalizedLayout.runner}`],
+      });
+    } else {
+      editRanges.push({ start: regionStart, end: regionStart, replacementLines: ['', `Runner: ${normalizedLayout.runner}`] });
+    }
+
+    const newLanes = layoutLanes.filter((lane) => !headers.some((header) => header.number === laneNumber(lane.id)));
+    if (newLanes.length > 0) {
+      const appendedBlockLines = [];
+      for (const lane of newLanes) {
+        appendedBlockLines.push('');
+        for (const line of newLaneBlockLines(lane, normalizedLayout)) appendedBlockLines.push(line);
+        report.appended.push(lane.id);
+      }
+      appendedBlockLines.push('');
+      editRanges.push({ start: lanesRegionEnd, end: lanesRegionEnd, replacementLines: appendedBlockLines });
+    }
+  }
+
+  // Kept override warnings, one dated line each, under the Decisions
+  // log heading; never duplicated, and the section is created after
+  // the Lanes region if it does not already exist.
+  const overrides = Array.isArray(normalizedLayout.overrides) ? normalizedLayout.overrides : [];
+  if (overrides.length > 0) {
+    const existingLines = new Set(lines);
+    const overrideLines = [];
+    for (const override of overrides) {
+      const lineText = `- ${override.keptAt}: kept ${override.code} on ${override.slotId}: ${override.message}`;
+      if (!existingLines.has(lineText)) {
+        existingLines.add(lineText);
+        overrideLines.push(lineText);
+      }
+    }
+    if (overrideLines.length > 0) {
+      const decisionsHeadingIndex = lines.findIndex((line, i) => !fenced[i] && /^## Decisions log\s*$/.test(line));
+      if (decisionsHeadingIndex !== -1) {
+        const decisionsSectionEnd = nextTopHeadingAfter(decisionsHeadingIndex + 1);
+        let insertAt = decisionsSectionEnd;
+        while (insertAt - 1 > decisionsHeadingIndex && lines[insertAt - 1].trim() === '') insertAt--;
+        editRanges.push({ start: insertAt, end: insertAt, replacementLines: overrideLines });
+      } else {
+        editRanges.push({
+          start: lanesRegionEnd,
+          end: lanesRegionEnd,
+          replacementLines: ['', '## Decisions log', '', ...overrideLines, ''],
+        });
+      }
+    }
   }
 
   editRanges.sort((a, b) => a.start - b.start);
@@ -500,17 +589,26 @@ export function renderLaneSeeds(layout, planId) {
 /**
  * Renders the Parallel kickoff prompt text: `Run the <Project Name>
  * plan in parallel at <plan path>`, a blank line, `Read first: <plan
- * path> (including its Build log) and <run tree>/INDEX.md`, then
- * `Critique: Lane 0, <plan path>` directly on the next line, with no
- * blank line before it. `<Project Name>` is `layout.title`, matching
- * the steps skill's own kickoff convention, where the plan's own H1
- * names the project.
+ * path> (including its Build log) and <run tree>/INDEX.md`, then, only
+ * when `layout.lanes` includes a lane whose role is the critic role,
+ * `Critique: Lane <N>, <plan path>` directly on the next line, with no
+ * blank line before it, where `<N>` is that lane's own bare number (so
+ * a critic lane with id L0 prints "Lane 0" and a critic lane with id
+ * L2 prints "Lane 2"). When the layout carries no critic lane, the
+ * Critique line is left out entirely rather than naming a lane that
+ * does not exist. `<Project Name>` is `layout.title`, matching the
+ * steps skill's own kickoff convention, where the plan's own H1 names
+ * the project.
  */
 export function renderKickoff(layout, planPath, runTreePath) {
   const lines = [];
   lines.push(`Run the ${layout.title} plan in parallel at ${planPath}`);
   lines.push('');
   lines.push(`Read first: ${planPath} (including its Build log) and ${runTreePath}/INDEX.md`);
-  lines.push(`Critique: Lane 0, ${planPath}`);
+  const lanes = Array.isArray(layout.lanes) ? layout.lanes : [];
+  const critic = lanes.find((lane) => lane.role === ROLES.CRITIC);
+  if (critic) {
+    lines.push(`Critique: Lane ${laneNumber(critic.id)}, ${planPath}`);
+  }
   return lines.join('\n');
 }

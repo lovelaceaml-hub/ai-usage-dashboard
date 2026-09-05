@@ -112,6 +112,18 @@ test('renderNewPlan writes the allowlist block for a writer lane with owned path
   );
 });
 
+test('renderNewPlan gives every lane block the same empty work-order stub an appended lane gets', () => {
+  const text = renderNewPlan(sampleLayout());
+  const headerIndexes = [...text.matchAll(/^### Lane (\d+):/gm)].map((match) => match.index);
+  assert.strictEqual(headerIndexes.length, 4);
+
+  headerIndexes.forEach((start, i) => {
+    const end = i + 1 < headerIndexes.length ? headerIndexes[i + 1] : text.length;
+    const block = text.slice(start, end);
+    assert.match(block, /\nWork order:\n\n\(empty work-order stub, fill in before this lane runs\)\n/, `lane block at index ${i} is missing the work order stub`);
+  });
+});
+
 test('renderNewPlan never writes a header of the form "Lane L<n>"', () => {
   const text = renderNewPlan(sampleLayout());
   assert.ok(!/Lane L\d/.test(text), 'a generated header names "Lane L<n>" instead of "Lane <n>"');
@@ -252,6 +264,311 @@ test('renderLanesPatch output never contains an em dash or an en dash', () => {
   assertNoEmOrEnDash(text, 'renderLanesPatch output');
 });
 
+test('renderLanesPatch ignores a fenced example header, a fenced real-looking Lane 7 block inside the Lanes section, and a Lane 9 block in an Appendix after the Lanes section', () => {
+  const layout = JSON.parse(readFileSync(join(FIXTURES_DIR, 'fenced-and-appendix-layout.json'), 'utf8'));
+  const existingText = readFileSync(join(FIXTURES_DIR, 'fenced-and-appendix-plan.md'), 'utf8');
+
+  const { text, report } = renderLanesPatch(existingText, layout);
+
+  const fencedPlaceholder = [
+    '```markdown',
+    '### Lane <N>: <Title>',
+    'Setup: <model> · <effort> · Lane: <Codex | Claude | Antigravity> · Review: <controller | controller + independent | none>',
+    '```',
+  ].join('\n');
+  const fencedLane7 = [
+    '```markdown',
+    '### Lane 7: Example',
+    '',
+    'Setup: Opus 5 · high · Lane: Claude · Review: none',
+    '  Claude: Opus 5 · high',
+    '  Codex: (not used for this lane)',
+    '  Antigravity: (not used for this lane)',
+    'Worktree: none (read-only)',
+    'Depends on: none',
+    'Agents: none',
+    'Reviewers: controller=none; independent=none',
+    'Hygiene: none (read-only critic lane)',
+    '```',
+  ].join('\n');
+  const appendixLane9 = [
+    '```markdown',
+    '### Lane 9: Old',
+    '',
+    'Setup: Haiku 4.5 · low · Lane: Claude · Review: none',
+    '  Claude: Haiku 4.5 · low',
+    '  Codex: (not used for this lane)',
+    '  Antigravity: (not used for this lane)',
+    'Worktree: none (read-only)',
+    'Depends on: none',
+    'Agents: none',
+    'Reviewers: controller=none; independent=none',
+    'Hygiene: none (read-only critic lane)',
+    '```',
+  ].join('\n');
+
+  // Every fenced or post-Lanes-section sample survives byte for byte.
+  assert.ok(text.includes(fencedPlaceholder), 'the fenced "### Lane <N>: <Title>" placeholder was altered');
+  assert.ok(text.includes(fencedLane7), 'the fenced real-looking "### Lane 7: Example" block was altered');
+  assert.ok(text.includes(appendixLane9), 'the "### Lane 9: Old" block in the Appendix was altered');
+
+  // None of the fenced or post-Lanes-section samples ever show up in
+  // the report, under any bucket.
+  const allReported = [...report.updated, ...report.appended, ...report.flaggedMissing, ...report.titleDiffers];
+  assert.ok(!allReported.includes('L<N>'), 'report lists the literal fenced placeholder header');
+  assert.ok(!allReported.includes('L7'), 'report lists the fenced Lane 7 example');
+  assert.ok(!allReported.includes('L9'), 'report lists the Appendix Lane 9 block');
+
+  // The real Lanes section lanes are still patched normally.
+  assert.deepStrictEqual(report.updated.sort(), ['L0', 'L1']);
+  assert.deepStrictEqual(report.appended, ['L3']);
+  assert.deepStrictEqual(report.flaggedMissing, []);
+
+  // Runner rewritten inside the real Lanes region.
+  assert.match(text, /## Lanes\n\nRunner: coordinator\n/);
+
+  // The appended Lane 3 lands before the Appendix heading, never after it.
+  const laneThreeIndex = text.indexOf('### Lane 3: New research lane');
+  const appendixIndex = text.indexOf('## Appendix');
+  assert.ok(laneThreeIndex !== -1 && appendixIndex !== -1 && laneThreeIndex < appendixIndex, 'appended Lane 3 did not land before the Appendix');
+});
+
+test('renderLanesPatch output never contains an em dash or an en dash (fenced and appendix fixture)', () => {
+  const layout = JSON.parse(readFileSync(join(FIXTURES_DIR, 'fenced-and-appendix-layout.json'), 'utf8'));
+  const existingText = readFileSync(join(FIXTURES_DIR, 'fenced-and-appendix-plan.md'), 'utf8');
+  const { text } = renderLanesPatch(existingText, layout);
+  assertNoEmOrEnDash(text, 'renderLanesPatch fenced/appendix output');
+});
+
+const REAL_LANE_PLANNER_PLAN = '/Users/anthony/Projects/docs/PLAN-lane-planner.md';
+
+test('renderLanesPatch patches the real Lane Planner plan file with a report listing only L0 through L5', (t) => {
+  if (!existsSync(REAL_LANE_PLANNER_PLAN)) {
+    t.skip(`${REAL_LANE_PLANNER_PLAN} not found in this sandbox`);
+    return;
+  }
+
+  const existingText = readFileSync(REAL_LANE_PLANNER_PLAN, 'utf8');
+  const laneIds = ['L0', 'L1', 'L2', 'L3', 'L4', 'L5'];
+  const layout = {
+    schemaVersion: 1,
+    title: 'Lane Planner',
+    planId: '2026-09-05-lane-planner',
+    targetDocsDir: '/Users/anthony/Projects/docs',
+    mode: 'update',
+    existingPlanPath: REAL_LANE_PLANNER_PLAN,
+    runner: 'coordinator',
+    coordinator: { modelId: 'fable-5-1' },
+    lanes: laneIds.map((id, index) => ({
+      id,
+      role: index === laneIds.length - 1 ? 'integration' : index === 0 ? 'critic' : 'writer',
+      title: `Verification stand-in for ${id}`,
+      modelId: 'sonnet-5',
+      effort: 'high',
+      readOnly: index === 0,
+      dependsOn: [],
+    })),
+    overrides: [],
+  };
+
+  const { report } = renderLanesPatch(existingText, layout);
+  const allReported = [...report.updated, ...report.appended, ...report.flaggedMissing].sort();
+  assert.deepStrictEqual(allReported, ['L0', 'L1', 'L2', 'L3', 'L4', 'L5']);
+  assert.deepStrictEqual(report.flaggedMissing, []);
+});
+
+test('renderLanesPatch writes kept overrides into an existing Decisions log section, never duplicating a line already present', () => {
+  const existingText = [
+    '# A Plan',
+    '',
+    '## Lanes',
+    '',
+    'Runner: fresh-chats',
+    '',
+    '### Lane 0: Writer lane',
+    '',
+    'Setup: Sonnet 5 · high · Lane: Claude · Review: controller',
+    '  Claude: Sonnet 5 · high',
+    '  Codex: (not used for this lane)',
+    '  Antigravity: (not used for this lane)',
+    'Worktree: /Users/anthony/.claude/worktrees/a-plan/L0',
+    'Depends on: none',
+    'Agents: none',
+    'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=none',
+    'Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)',
+    '',
+    'Work order:',
+    '1. Do the work.',
+    '',
+    '## Decisions log',
+    '',
+    '- 2026-09-01T00:00Z: kept pool-full on L0: an already recorded override.',
+    '',
+    '## Build log',
+    '',
+    '- Baseline: pending',
+    '',
+  ].join('\n');
+
+  const layout = {
+    schemaVersion: 1,
+    title: 'A Plan',
+    planId: 'a-plan',
+    targetDocsDir: '/Users/anthony/Projects/docs',
+    mode: 'update',
+    existingPlanPath: null,
+    runner: 'fresh-chats',
+    coordinator: { modelId: 'fable-5-1' },
+    lanes: [
+      { id: 'L0', role: 'writer', title: 'Writer lane', modelId: 'sonnet-5', effort: 'high', dependsOn: [] },
+    ],
+    overrides: [
+      {
+        slotId: 'L0',
+        code: 'pool-full',
+        message: 'an already recorded override.',
+        keptAt: '2026-09-01T00:00Z',
+      },
+      {
+        slotId: 'L0',
+        code: 'pool-unknown',
+        message: 'a brand new override kept just now.',
+        keptAt: '2026-09-05T15:00Z',
+      },
+    ],
+  };
+
+  const { text } = renderLanesPatch(existingText, layout);
+
+  // The new override is written under the existing heading.
+  assert.match(text, /## Decisions log\n\n- 2026-09-01T00:00Z: kept pool-full on L0: an already recorded override\.\n- 2026-09-05T15:00Z: kept pool-unknown on L0: a brand new override kept just now\.\n\n## Build log/);
+
+  // The line that already existed byte for byte is never duplicated.
+  const occurrences = text.split('2026-09-01T00:00Z: kept pool-full on L0').length - 1;
+  assert.strictEqual(occurrences, 1);
+});
+
+test('renderLanesPatch adds a Decisions log section after the Lanes section when none exists', () => {
+  const existingText = [
+    '# A Plan',
+    '',
+    '## Lanes',
+    '',
+    'Runner: fresh-chats',
+    '',
+    '### Lane 0: Writer lane',
+    '',
+    'Setup: Sonnet 5 · high · Lane: Claude · Review: controller',
+    '  Claude: Sonnet 5 · high',
+    '  Codex: (not used for this lane)',
+    '  Antigravity: (not used for this lane)',
+    'Worktree: /Users/anthony/.claude/worktrees/a-plan/L0',
+    'Depends on: none',
+    'Agents: none',
+    'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=none',
+    'Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)',
+    '',
+    'Work order:',
+    '1. Do the work.',
+    '',
+    '## Build log',
+    '',
+    '- Baseline: pending',
+    '',
+  ].join('\n');
+
+  const layout = {
+    schemaVersion: 1,
+    title: 'A Plan',
+    planId: 'a-plan',
+    targetDocsDir: '/Users/anthony/Projects/docs',
+    mode: 'update',
+    existingPlanPath: null,
+    runner: 'fresh-chats',
+    coordinator: { modelId: 'fable-5-1' },
+    lanes: [
+      { id: 'L0', role: 'writer', title: 'Writer lane', modelId: 'sonnet-5', effort: 'high', dependsOn: [] },
+    ],
+    overrides: [
+      { slotId: 'L0', code: 'pool-full', message: 'kept anyway.', keptAt: '2026-09-05T15:00Z' },
+    ],
+  };
+
+  const { text } = renderLanesPatch(existingText, layout);
+  assert.match(text, /Work order:\n1\. Do the work\.\n\n\n## Decisions log\n\n- 2026-09-05T15:00Z: kept pool-full on L0: kept anyway\.\n\n## Build log/);
+});
+
+test('renderLanesPatch normalizes an integration lane\'s Depends on line, overwriting a wrong dependsOn, matching renderNewPlan', () => {
+  const existingText = [
+    '# A Plan',
+    '',
+    '## Lanes',
+    '',
+    'Runner: coordinator',
+    '',
+    '### Lane 0: Writer lane',
+    '',
+    'Setup: Sonnet 5 · high · Lane: Claude · Review: controller',
+    '  Claude: Sonnet 5 · high',
+    '  Codex: (not used for this lane)',
+    '  Antigravity: (not used for this lane)',
+    'Worktree: /Users/anthony/.claude/worktrees/a-plan/L0',
+    'Depends on: none',
+    'Agents: none',
+    'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=none',
+    'Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)',
+    '',
+    'Work order:',
+    '1. Do the work.',
+    '',
+    '### Lane 1: Integration',
+    '',
+    'Setup: Fable 5.1 · high · Lane: Claude · Review: controller + independent',
+    '  Claude: Fable 5.1 · high',
+    '  Codex: (not used for this lane)',
+    '  Antigravity: (not used for this lane)',
+    'Worktree: shared, single writer',
+    'Depends on: L0',
+    'Agents: none',
+    'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=Claude/Opus 5 · high',
+    'Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)',
+    '',
+    'Work order:',
+    '1. Merge.',
+    '',
+  ].join('\n');
+
+  const layout = {
+    schemaVersion: 1,
+    title: 'A Plan',
+    planId: 'a-plan',
+    targetDocsDir: '/Users/anthony/Projects/docs',
+    mode: 'update',
+    existingPlanPath: null,
+    runner: 'coordinator',
+    coordinator: { modelId: 'fable-5-1' },
+    lanes: [
+      { id: 'L0', role: 'writer', title: 'Writer lane', modelId: 'sonnet-5', effort: 'high', dependsOn: [] },
+      {
+        // Intentionally wrong, empty dependsOn: the patch must
+        // overwrite this with every other lane's id, just like
+        // renderNewPlan does.
+        id: 'L1',
+        role: 'integration',
+        title: 'Integration',
+        modelId: 'fable-5-1',
+        completionReviewer: { modelId: 'opus-5', effort: 'high' },
+        dependsOn: [],
+      },
+    ],
+    overrides: [],
+  };
+
+  const { text } = renderLanesPatch(existingText, layout);
+  const integrationBlock = text.slice(text.indexOf('### Lane 1: Integration'));
+  assert.match(integrationBlock, /Depends on: L0\n/);
+});
+
 test('renderLaneSeeds returns the exact front matter field set, in order, for every lane', () => {
   const layout = sampleLayout();
   const seeds = renderLaneSeeds(layout, layout.planId);
@@ -304,8 +621,8 @@ test('renderLaneSeeds output never contains an em dash or an en dash', () => {
   for (const seed of seeds) assertNoEmOrEnDash(seed.frontMatter, `renderLaneSeeds ${seed.fileName}`);
 });
 
-test('renderKickoff emits the exact Parallel kickoff prompt shape', () => {
-  const layout = { title: 'Lane Planner' };
+test('renderKickoff emits the exact Parallel kickoff prompt shape when the critic lane is L0', () => {
+  const layout = { title: 'Lane Planner', lanes: [{ id: 'L0', role: 'critic', title: 'Attack this plan' }] };
   const text = renderKickoff(layout, '/Users/anthony/Projects/docs/PLAN-lane-planner.md', '/Users/anthony/Projects/docs/runs/2026-09-05-lane-planner');
 
   assert.strictEqual(
@@ -319,7 +636,51 @@ test('renderKickoff emits the exact Parallel kickoff prompt shape', () => {
   );
 });
 
+test('renderKickoff names the real critic lane number when the critic is not L0', () => {
+  const layout = {
+    title: 'Lane Planner',
+    lanes: [
+      { id: 'L0', role: 'writer', title: 'Writer lane' },
+      { id: 'L2', role: 'critic', title: 'Attack this plan' },
+    ],
+  };
+  const text = renderKickoff(layout, '/Users/anthony/Projects/docs/PLAN-lane-planner.md', '/Users/anthony/Projects/docs/runs/2026-09-05-lane-planner');
+
+  assert.strictEqual(
+    text,
+    [
+      'Run the Lane Planner plan in parallel at /Users/anthony/Projects/docs/PLAN-lane-planner.md',
+      '',
+      'Read first: /Users/anthony/Projects/docs/PLAN-lane-planner.md (including its Build log) and /Users/anthony/Projects/docs/runs/2026-09-05-lane-planner/INDEX.md',
+      'Critique: Lane 2, /Users/anthony/Projects/docs/PLAN-lane-planner.md',
+    ].join('\n')
+  );
+});
+
+test('renderKickoff omits the Critique line entirely when the layout has no critic lane', () => {
+  const layout = {
+    title: 'Lane Planner',
+    lanes: [{ id: 'L0', role: 'writer', title: 'Writer lane' }],
+  };
+  const text = renderKickoff(layout, '/Users/anthony/Projects/docs/PLAN-lane-planner.md', '/Users/anthony/Projects/docs/runs/2026-09-05-lane-planner');
+
+  assert.strictEqual(
+    text,
+    [
+      'Run the Lane Planner plan in parallel at /Users/anthony/Projects/docs/PLAN-lane-planner.md',
+      '',
+      'Read first: /Users/anthony/Projects/docs/PLAN-lane-planner.md (including its Build log) and /Users/anthony/Projects/docs/runs/2026-09-05-lane-planner/INDEX.md',
+    ].join('\n')
+  );
+});
+
+test('renderKickoff omits the Critique line when layout.lanes is absent', () => {
+  const text = renderKickoff({ title: 'Lane Planner' }, '/Users/anthony/Projects/docs/PLAN-lane-planner.md', '/Users/anthony/Projects/docs/runs/2026-09-05-lane-planner');
+  assert.ok(!text.includes('Critique:'));
+});
+
 test('renderKickoff output never contains an em dash or an en dash', () => {
-  const text = renderKickoff({ title: 'Lane Planner' }, '/a/PLAN.md', '/a/runs/x');
+  const layout = { title: 'Lane Planner', lanes: [{ id: 'L0', role: 'critic', title: 'Attack this plan' }] };
+  const text = renderKickoff(layout, '/a/PLAN.md', '/a/runs/x');
   assertNoEmOrEnDash(text, 'renderKickoff output');
 });

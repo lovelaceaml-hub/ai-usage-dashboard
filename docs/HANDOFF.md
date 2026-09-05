@@ -20,7 +20,7 @@
 > `/Users/anthony/Projects/docs/PLAN-lane-planner.md`. **To verify:** open the page above,
 > run through the six steps in the User Manual on a real layout, confirm the preview text
 > matches what gets written, and run `npm test` in
-> `/Users/anthony/Projects/ai-usage-dashboard` to confirm the full suite still passes.
+> `/Users/anthony/Projects/ai-usage-dashboard` to confirm the full suite still passes. **Known open items (accepted by Anthony on 2026-09-05, follow-up lanes F1 to F5 in the plan):** saved layouts drop empty slots on reload; keyboard focus drops to body after Keep anyway or slot remove; update mode replaces hand-written fallback and Agents lines with placeholders; the slot remove button and hygiene input are under 32 px on the phone; owned paths typed for an existing lane in update mode are ignored by design without a hint.
 
 > **Newest first (2026-09-03): Antigravity's numbers were stale, and its weekly limits
 > were missing entirely.** Two separate causes. Antigravity 2.12 renamed its language
