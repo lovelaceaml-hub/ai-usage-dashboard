@@ -8,6 +8,8 @@ This is Anthony's local AI subscription-usage collector, web dashboard, and macO
 
 The active plan is `docs/PLAN-2026-08-USAGE-ACCURACY-REVIEW.md`; its `## Build log` is the cross-runtime source of truth for this review and repair.
 
+A second active plan, `/Users/anthony/Projects/docs/PLAN-lane-planner.md`, is building the Lane Planner page in this same repository (`dashboard/lane-planner/`, a server-side write endpoint, and this lane's documentation). Its own `## Build log` and record tree at `/Users/anthony/Projects/docs/runs/2026-09-05-lane-planner/` are the source of truth for that work.
+
 ## Verification
 
 - Focused provider or UI tests for every changed module.

@@ -14,8 +14,10 @@
   - [Status Contract](docs/STATUS-CONTRACT.md) — the exact shape of status.json, for the Swift app and dashboard to stay in sync
   - [UI Quality Report](docs/UI-QUALITY-REPORT.md) — latest desktop, phone, accessibility, and performance verification
   - [Active plan](docs/PLAN-2026-08-USAGE-ACCURACY-REVIEW.md) — current accuracy repair, whole-app review, and Build log
+  - [Lane Planner plan](/Users/anthony/Projects/docs/PLAN-lane-planner.md): the plan behind the Lane Planner page below
   - [Original plan](docs/PLAN.md) — historical original build plan, now superseded
   - [All documents →](docs/)
+- **Lane Planner:** http://127.0.0.1:8990/lane-planner (Mac) · https://anthonys-macbook-pro.tailb0b3c2.ts.net:8990/lane-planner (Phone via Tailscale). See the [User Manual](docs/USER-MANUAL.md#lane-planner).
 
 A Mac menu bar widget + local dashboard that shows Anthony everything about his AI
 subscription usage in one place:
@@ -49,6 +51,12 @@ subscription usage in one place:
   reductions in May 2026, so a token counts the same at any time of day. The heatmap is
   about *your* habits, and a config hook exists in the plan in case peak throttling ever
   returns.)
+- **Lane Planner**: a page for laying out a parallel work plan by dragging model cards
+  onto writer, reviewer, critic, and researcher slots, then writing the finished plan file
+  and its record tree for you. It reads live pool percentages and warns (never blocks) on
+  a risky choice. Reachable at http://127.0.0.1:8990/lane-planner on the Mac and at
+  https://anthonys-macbook-pro.tailb0b3c2.ts.net:8990/lane-planner on the phone. See the
+  [User Manual](docs/USER-MANUAL.md#lane-planner) for the full walkthrough.
 
 ## How it fits together
 
