@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "title": "Sample Plan",
+  "planId": "2026-09-05-sample-plan",
+  "targetDocsDir": "/Users/anthony/Projects/docs",
+  "mode": "new",
+  "existingPlanPath": null,
+  "runner": "coordinator",
+  "coordinator": { "modelId": "fable-5-1" },
+  "lanes": [
+    {
+      "id": "L0",
+      "role": "critic",
+      "title": "Attack this revised plan",
+      "modelId": "opus-5",
+      "effort": "xhigh",
+      "readOnly": true,
+      "dependsOn": []
+    },
+    {
+      "id": "L1",
+      "role": "writer",
+      "title": "Plan generator and catalog",
+      "modelId": "sonnet-5",
+      "effort": "medium",
+      "ownedPaths": ["/Users/anthony/.claude/worktrees/sample-plan/L1/dashboard/lane-planner/catalog.js"],
+      "reviewer": { "modelId": "opus-5", "effort": "high" },
+      "dependsOn": []
+    },
+    {
+      "id": "L3",
+      "role": "researcher",
+      "title": "New research lane",
+      "modelId": "gemini-3.8-flash",
+      "effort": "high",
+      "readOnly": true,
+      "dependsOn": []
+    }
+  ],
+  "overrides": []
+}
