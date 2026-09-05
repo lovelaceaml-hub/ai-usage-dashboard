@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lane Planner</title>
+<link rel="stylesheet" href="/lane-planner/style.css">
+</head>
+<body>
+<div class="lp-page">
+  <header class="lp-header">
+    <div>
+      <h1 class="lp-header__title">Lane Planner</h1>
+      <p class="lp-header__subtitle">Lay out critics, writers, and researchers on model cards, catch rule warnings before you commit, then write the plan file.</p>
+    </div>
+    <div class="lp-header__actions">
+      <a class="lp-back-link" href="/">Back to dashboard</a>
+      <div class="theme-toggle" role="group" aria-label="Theme">
+        <button type="button" data-set-theme="" aria-pressed="true">Auto</button>
+        <button type="button" data-set-theme="light" aria-pressed="false">Light</button>
+        <button type="button" data-set-theme="dark" aria-pressed="false">Dark</button>
+      </div>
+      <div class="lp-layouts-menu">
+        <button type="button" class="lp-btn" id="layouts-menu-btn" aria-haspopup="true" aria-expanded="false" aria-controls="layouts-menu-panel">Layouts</button>
+        <div class="lp-layouts-menu__panel" id="layouts-menu-panel" hidden></div>
+      </div>
+      <button type="button" class="lp-btn lp-btn--primary" id="open-write-dialog-btn">Write plan&hellip;</button>
+    </div>
+  </header>
+
+  <main id="lp-main" class="lp-main" aria-label="Lane planner board">
+    <div class="lp-warning" id="api-error-banner" role="alert" hidden></div>
+
+    <section class="lp-tray" aria-label="Model cards">
+      <p class="lp-tray__label">Models (drag onto a slot, or tap a card then tap a slot)</p>
+      <div class="lp-tray__row" id="model-tray" role="listbox" aria-label="Model cards"></div>
+    </section>
+
+    <section class="lp-board" id="lane-board" aria-label="Lane columns"></section>
+
+    <section class="lp-preview" aria-label="Generated plan preview">
+      <div class="lp-preview__head">
+        <h2 class="lp-preview__title">Preview</h2>
+        <div class="lp-header__actions">
+          <button type="button" class="lp-btn" id="copy-kickoff-btn">Copy kickoff prompt</button>
+        </div>
+      </div>
+      <div>
+        <p class="lp-tray__label" id="plan-preview-label">Plan markdown</p>
+        <pre id="plan-preview" aria-labelledby="plan-preview-label"></pre>
+      </div>
+      <div>
+        <p class="lp-tray__label" id="kickoff-preview-label">Kickoff prompt</p>
+        <pre id="kickoff-preview" aria-labelledby="kickoff-preview-label"></pre>
+      </div>
+    </section>
+  </main>
+
+  <div class="lp-live-region" role="status" aria-live="polite" id="warnings-live-region"></div>
+
+  <dialog class="lp-dialog" id="write-dialog" aria-labelledby="write-dialog-title">
+    <div class="lp-dialog__inner">
+      <div class="lp-dialog__head">
+        <h2 id="write-dialog-title">Write plan</h2>
+        <button type="button" class="lp-btn lp-btn--ghost" id="close-write-dialog-btn" aria-label="Close">&times;</button>
+      </div>
+
+      <div class="lp-mode-toggle" role="group" aria-label="Write mode">
+        <button type="button" data-write-mode="new" aria-pressed="true">New plan</button>
+        <button type="button" data-write-mode="update" aria-pressed="false">Update lanes</button>
+      </div>
+
+      <div class="lp-field">
+        <label for="target-dir-select">Target docs folder</label>
+        <select id="target-dir-select"></select>
+      </div>
+
+      <div class="lp-field" id="existing-plan-field" hidden>
+        <label for="existing-plan-select">Existing plan</label>
+        <select id="existing-plan-select"></select>
+      </div>
+
+      <div id="write-dialog-body">
+        <p class="lp-status-line" id="write-status-line">Choose a target folder, then preview.</p>
+        <pre id="write-preview-pre" hidden></pre>
+        <div id="write-report" hidden>
+          <p class="lp-tray__label">Updated</p>
+          <ul class="lp-report-list" id="write-report-updated"></ul>
+          <p class="lp-tray__label">Appended</p>
+          <ul class="lp-report-list" id="write-report-appended"></ul>
+          <p class="lp-tray__label">Flagged, missing from the layout</p>
+          <ul class="lp-report-list" id="write-report-flagged-missing"></ul>
+          <p class="lp-tray__label">Title differs, left unchanged</p>
+          <ul class="lp-report-list" id="write-report-title-differs"></ul>
+        </div>
+        <div id="write-result" hidden>
+          <p class="lp-tray__label">Written paths</p>
+          <ul class="lp-report-list" id="write-result-paths"></ul>
+          <div id="write-result-warnings" hidden role="alert">
+            <p class="lp-tray__label">Warnings</p>
+            <ul class="lp-report-list" id="write-result-warnings-list"></ul>
+          </div>
+          <p class="lp-tray__label">Record tree script output</p>
+          <pre id="write-result-script"></pre>
+          <p><a id="write-result-plan-link" href="#">Open the plan file</a></p>
+        </div>
+      </div>
+
+      <div class="lp-dialog__footer">
+        <button type="button" class="lp-btn" id="write-preview-btn">Preview</button>
+        <button type="button" class="lp-btn lp-btn--primary" id="write-confirm-btn" disabled>Confirm and write</button>
+      </div>
+    </div>
+  </dialog>
+</div>
+
+<script type="module" src="/lane-planner/app.js"></script>
+</body>
+</html>
