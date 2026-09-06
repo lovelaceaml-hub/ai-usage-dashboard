@@ -17,6 +17,7 @@
 import { MODELS, DEFAULTS, PRESETS } from './catalog.js';
 import { checkLayout, poolStateFor } from './rules.js';
 import * as generatorMod from './generator.js';
+import { promptDialog, confirmDialog, isDialogOpen } from './dialogs.js';
 
 // ---------------------------------------------------------------------
 // Small helpers
@@ -86,15 +87,152 @@ function currentFocusKey() {
   return active.getAttribute('data-focus-key');
 }
 
+/** Single-step "next more general fallback key" for one focus key shape
+ * (F2). Returns the shape's own immediate ancestor key, or a
+ * `role-column:<role>` pseudo-key once the ancestor chain bottoms out at
+ * a whole slot's own key (resolveFocusKey below expands that
+ * pseudo-key into a real one), or `null` for a key shape with no known
+ * ancestor (e.g. a model tray card, or an already-role-level key). Pure
+ * string matching only - no DOM, no state - so resolveFocusKey stays a
+ * pure function of "the key we wanted" and "the keys that exist now". */
+/** The preset row's own Load key(s) (see toggleLayoutsMenu), excluded
+ * from "the next remaining saved layout" search in resolveFocusKey's
+ * 'layouts-next-load' handling below - a built in preset is never a
+ * "saved" layout. */
+const PRESET_LOAD_KEYS = new Set(PRESETS.map((p) => `layouts-load:${p.id}`));
+
+function focusKeyAncestorOf(key) {
+  // Keep anyway's own button disappears the moment it is clicked
+  // (renderWarningBadges swaps it for static "(kept)" text): the
+  // coordinator's 2026-09-06 ruling sends focus straight to that
+  // warning's own slot box.
+  let m = /^keep:(.+):[^:]+$/.exec(key);
+  if (m) return `slot:${m[1]}`;
+
+  // A slot's own nested field (title, effort, owned paths, remove
+  // button, the fallback model/effort pair, or the agents note) losing
+  // its key means the slot itself is what changed shape or was rebuilt;
+  // its own outer box survives every such re-render.
+  m = /^slot-(?:remove|title|effort|paths|fallback-model|fallback-effort|agents):(.+)$/.exec(key);
+  if (m) return `slot:${m[1]}`;
+
+  // A writer's nested reviewer box losing its key falls back to that
+  // writer's own outer slot box.
+  m = /^slot:(.+):reviewer$/.exec(key);
+  if (m) return `slot:${m[1]}`;
+
+  // A whole role slot's own key (critic/writer/researcher) has nothing
+  // narrower left to try: the slot itself is gone (removed by the "-"
+  // stepper, or by "every slot filled" confirm-and-discard). Hand off to
+  // the role column's own always-present anchors.
+  m = /^slot:slot-(critic|writer|researcher)-\d+$/.exec(key);
+  if (m) return `role-column:${m[1]}`;
+
+  // Removing a column's last slot leaves that column at zero, which
+  // disables its own Remove stepper (see renderColumn: `disabled:
+  // list.length === 0`) - restoreFocus treats a disabled control as not
+  // present at all (see its own comment), so the Remove stepper itself
+  // needs a next step too: its column's always-enabled Add stepper.
+  m = /^stepper-remove:(critic|writer|researcher)$/.exec(key);
+  if (m) return `stepper-add:${m[1]}`;
+
+  // Layouts panel rows (2026-09-06 second landing review finding). A
+  // deleted saved layout's own Delete button losing its key hands off
+  // to a pseudo-key resolveFocusKey expands into "the next remaining
+  // saved layout's Load key, in list order" (falling through to
+  // layouts-save when none remain) - that needs to search presentKeys,
+  // not just rewrite the key string, so it cannot be a plain mapping
+  // the way every other case here is.
+  m = /^layouts-delete:(.+)$/.exec(key);
+  if (m) return 'layouts-next-load';
+
+  // A saved layout's own Load key (or the built in preset's) losing its
+  // key means that row is gone entirely: the always-present Save
+  // current as... row is the next best anchor.
+  m = /^layouts-load:(.+)$/.exec(key);
+  if (m) return 'layouts-save';
+
+  // Save current as... itself losing its key (the whole Layouts panel
+  // closed, e.g. after a Load) hands off to the persistent toggle
+  // button that opens/closes the panel.
+  if (key === 'layouts-save') return 'layouts-toggle';
+
+  return null;
+}
+
+/** Pure resolver behind restoreFocus's F2 fallback: given the focus key
+ * a re-render was asked to restore and the set of focus keys actually
+ * present in the freshly rendered DOM, walks progressively more general
+ * ancestors (focusKeyAncestorOf) until one survives. `presentKeys` may
+ * be a Set or a plain array. A `role-column:<role>` step (produced once
+ * a whole slot's own key is gone) tries another surviving slot in that
+ * same role column first, then that column's Add stepper, then its
+ * Remove stepper - both steppers always exist once that column has
+ * rendered at all, so this only ever returns null when `presentKeys` is
+ * empty or the starting key's shape is not one this function
+ * recognizes. Kept dependency free (no DOM, no module state) so it is
+ * directly unit testable as a pure function of two plain values. */
+export function resolveFocusKey(key, presentKeys) {
+  if (!key) return null;
+  const keySet = presentKeys instanceof Set ? presentKeys : new Set(presentKeys || []);
+  const has = (k) => keySet.has(k);
+
+  let candidate = key;
+  const seen = new Set();
+  while (candidate && !seen.has(candidate)) {
+    seen.add(candidate);
+    const roleMatch = /^role-column:(critic|writer|researcher)$/.exec(candidate);
+    if (roleMatch) {
+      const role = roleMatch[1];
+      const slotKeyRe = new RegExp(`^slot:slot-${role}-\\d+$`);
+      for (const k of keySet) {
+        if (slotKeyRe.test(k)) return k;
+      }
+      if (has(`stepper-add:${role}`)) return `stepper-add:${role}`;
+      if (has(`stepper-remove:${role}`)) return `stepper-remove:${role}`;
+      return null;
+    }
+    // 'layouts-next-load': the first surviving saved layout's Load key,
+    // in list order (presentKeys preserves DOM/list order - see
+    // restoreFocus, which builds it from a document-order
+    // querySelectorAll), excluding the built in preset's own Load key.
+    // Falls through to layouts-save (checked on the loop's next turn)
+    // when no saved layout survives.
+    if (candidate === 'layouts-next-load') {
+      for (const k of keySet) {
+        if (/^layouts-load:/.test(k) && !PRESET_LOAD_KEYS.has(k)) return k;
+      }
+      candidate = 'layouts-save';
+      continue;
+    }
+    if (has(candidate)) return candidate;
+    candidate = focusKeyAncestorOf(candidate);
+  }
+  return null;
+}
+
 function restoreFocus(key) {
   if (!key) return;
-  const candidates = document.querySelectorAll('[data-focus-key]');
-  for (const candidate of candidates) {
-    if (candidate.getAttribute('data-focus-key') === key && typeof candidate.focus === 'function') {
-      candidate.focus();
-      return;
-    }
+  const elements = document.querySelectorAll('[data-focus-key]');
+  const byKey = new Map();
+  const presentKeys = new Set();
+  for (const el of elements) {
+    // A disabled control (e.g. the "-" stepper once its column reaches
+    // zero slots, or F5's disabled Owned paths field) cannot actually
+    // take focus in a real browser: treating it as "not present" here,
+    // rather than as a surviving exact match, is what makes
+    // resolveFocusKey's fallback chain actually kick in for it instead
+    // of silently no-op-focusing an unfocusable element and dropping
+    // focus to <body>.
+    if (typeof el.hasAttribute === 'function' && el.hasAttribute('disabled')) continue;
+    const k = el.getAttribute('data-focus-key');
+    presentKeys.add(k);
+    if (!byKey.has(k)) byKey.set(k, el);
   }
+  const resolvedKey = resolveFocusKey(key, presentKeys);
+  if (!resolvedKey) return;
+  const target = byKey.get(resolvedKey);
+  if (target && typeof target.focus === 'function') target.focus();
 }
 
 /** Shows a visible, non-dismissed-by-itself error banner in the page. Used
@@ -554,6 +692,24 @@ const slotRegistry = new Map();
 // interfaces section)
 // ---------------------------------------------------------------------
 
+/** Attaches a filled slot's optional Fallback (model + effort) and
+ * Agents (free text) fields onto a lane object being built, leaving
+ * both keys entirely absent when the slot carries no fallback and no
+ * non-blank agents note (per the settled interfaces: "leave them absent
+ * when empty"), rather than writing `null` or `""` placeholders. Shared
+ * by every lane push site in both buildLanesForNewMode and
+ * buildLanesForUpdateMode so a filled critic, writer, or researcher
+ * slot always serializes these two fields the same way regardless of
+ * write mode. Mutates and returns `lane` for a compact call site. */
+function attachOptionalFields(lane, slot) {
+  if (slot.assigned.fallback && slot.assigned.fallback.modelId) {
+    lane.fallback = { modelId: slot.assigned.fallback.modelId, effort: slot.assigned.fallback.effort };
+  }
+  const agents = String(slot.assigned.agents || '').trim();
+  if (agents) lane.agents = agents;
+  return lane;
+}
+
 /** New-plan mode's lane-id assignment: purely positional (critics, then
  * writers, then researchers, then integration), matching the file's own
  * lane numbering trivially since the file does not exist yet (or, in the
@@ -569,7 +725,7 @@ function buildLanesForNewMode() {
 
   for (const slot of state.slots.critic) {
     if (!slot.assigned) continue;
-    lanes.push({
+    lanes.push(attachOptionalFields({
       id: nextId(),
       role: 'critic',
       title: slot.assigned.title || 'Attack this plan',
@@ -578,11 +734,11 @@ function buildLanesForNewMode() {
       readOnly: true,
       dependsOn: [],
       _slotUid: slot.uid,
-    });
+    }, slot));
   }
   for (const slot of state.slots.writer) {
     if (!slot.assigned) continue;
-    lanes.push({
+    lanes.push(attachOptionalFields({
       id: nextId(),
       role: 'writer',
       title: slot.assigned.title || '',
@@ -592,11 +748,11 @@ function buildLanesForNewMode() {
       reviewer: slot.assigned.reviewer ? { modelId: slot.assigned.reviewer.modelId, effort: slot.assigned.reviewer.effort } : null,
       dependsOn: [],
       _slotUid: slot.uid,
-    });
+    }, slot));
   }
   for (const slot of state.slots.researcher) {
     if (!slot.assigned) continue;
-    lanes.push({
+    lanes.push(attachOptionalFields({
       id: nextId(),
       role: 'researcher',
       title: slot.assigned.title || '',
@@ -605,7 +761,7 @@ function buildLanesForNewMode() {
       readOnly: true,
       dependsOn: [],
       _slotUid: slot.uid,
-    });
+    }, slot));
   }
 
   const integrationId = nextId();
@@ -684,7 +840,7 @@ function buildLanesForUpdateMode() {
   for (const slot of state.slots.critic) {
     if (!slot.assigned) continue;
     const title = slot.assigned.title || 'Attack this plan';
-    lanes.push({
+    lanes.push(attachOptionalFields({
       id: idFor(title),
       role: 'critic',
       title,
@@ -693,12 +849,12 @@ function buildLanesForUpdateMode() {
       readOnly: true,
       dependsOn: [],
       _slotUid: slot.uid,
-    });
+    }, slot));
   }
   for (const slot of state.slots.writer) {
     if (!slot.assigned) continue;
     const title = slot.assigned.title || '';
-    lanes.push({
+    lanes.push(attachOptionalFields({
       id: idFor(title),
       role: 'writer',
       title,
@@ -708,12 +864,12 @@ function buildLanesForUpdateMode() {
       reviewer: slot.assigned.reviewer ? { modelId: slot.assigned.reviewer.modelId, effort: slot.assigned.reviewer.effort } : null,
       dependsOn: [],
       _slotUid: slot.uid,
-    });
+    }, slot));
   }
   for (const slot of state.slots.researcher) {
     if (!slot.assigned) continue;
     const title = slot.assigned.title || '';
-    lanes.push({
+    lanes.push(attachOptionalFields({
       id: idFor(title),
       role: 'researcher',
       title,
@@ -722,7 +878,7 @@ function buildLanesForUpdateMode() {
       readOnly: true,
       dependsOn: [],
       _slotUid: slot.uid,
-    });
+    }, slot));
   }
 
   let integrationId;
@@ -778,8 +934,59 @@ function buildLayout() {
  * wire to generator.js or the Write API. The wire format is exactly the
  * Layout JSON schema (version 1) from the plan's Settled interfaces section:
  * schemaVersion, title, planId, targetDocsDir, mode, existingPlanPath,
- * runner, coordinator, lanes, overrides. Nothing else. */
+ * runner, coordinator, lanes, overrides. Nothing else - in particular,
+ * `emptySlots` (see buildLayoutForSave, F1) is a saved-layout-only field
+ * and is dropped here unconditionally, even though buildLayout() itself
+ * never sets it, as defense in depth against a future call site handing
+ * this function a saved layout by mistake: the preview and write APIs
+ * must never see it. */
 function toApiLayout(layout) {
+  const { emptySlots, ...rest } = layout;
+  void emptySlots;
+  return {
+    ...rest,
+    lanes: rest.lanes.map(({ _slotUid, ...others }) => others),
+  };
+}
+
+/** Counts a role column's unfilled slots (no model dropped onto them
+ * yet). Used only by buildLayoutForSave (F1); buildLayout()'s own lanes
+ * never include an empty slot; see attachOptionalFields and the lane
+ * push loops above, all of which skip a slot with no `assigned`. */
+function countEmptySlots(role) {
+  return state.slots[role].filter((slot) => !slot.assigned).length;
+}
+
+/** Builds the layout used only for Save current as... (PUT
+ * /api/lane-planner/layouts/:name), per F1 and the coordinator's
+ * 2026-09-06 ruling: identical to buildLayout(), plus one additional
+ * top-level `emptySlots: { critic, writer, researcher }` field counting
+ * each role column's unfilled slots. This never puts a null-id or
+ * null-model placeholder lane into `lanes` itself - the preview and
+ * write APIs, and generator.js, only ever see real lanes with a real
+ * modelId, in every write mode. Load (applySavedLayout) reads
+ * `emptySlots` back to recreate that many empty slots per role after
+ * placing the filled ones. toApiLayout strips `emptySlots` before any
+ * layout reaches preview/write, so this function must never be used for
+ * those calls - only for the Save current as... PUT body. */
+function buildLayoutForSave() {
+  const layout = buildLayout();
+  return {
+    ...layout,
+    emptySlots: {
+      critic: countEmptySlots('critic'),
+      writer: countEmptySlots('writer'),
+      researcher: countEmptySlots('researcher'),
+    },
+  };
+}
+
+/** Strips only this app's own bookkeeping (_slotUid) from a
+ * buildLayoutForSave() result, keeping `emptySlots` intact - the wire
+ * format PUT /api/lane-planner/layouts/:name actually saves and GET
+ * .../:name returns back. Never use this for preview/write; use
+ * toApiLayout for those. */
+function toSavedLayoutPayload(layout) {
   return {
     ...layout,
     lanes: layout.lanes.map(({ _slotUid, ...rest }) => rest),
@@ -1014,6 +1221,12 @@ function assignToSlot(uid, modelId) {
     title: prev?.title || '',
     effort,
     ownedPaths: prev?.ownedPaths || '',
+    // A fallback model/effort and a free-text Agents note are independent
+    // choices from which model writes the lane (same reasoning as the
+    // reviewer carry-forward above): reassigning the primary model must
+    // not silently discard either one.
+    fallback: prev?.fallback ? { modelId: prev.fallback.modelId, effort: prev.fallback.effort } : null,
+    agents: prev?.agents || '',
     reviewer: found.role === 'writer'
       ? (prev?.reviewer || { modelId: DEFAULTS.reviewer.modelId, effort: DEFAULTS.reviewer.effort })
       : undefined,
@@ -1246,6 +1459,26 @@ function renderReviewerBlock(parent, uid, current, labelText, warnings, slotIdFo
   parent.appendChild(wrap);
 }
 
+/** Pure predicate behind F5: whether a writer slot's Owned paths field
+ * should be disabled because, in update mode, its own lane title
+ * already names a lane in the selected existing file (other than
+ * Integration, which is never a writer slot's own title). Editing the
+ * field in that case would have no effect: renderLanesPatch
+ * (generator.js) only ever rewrites a matched lane's setup block, never
+ * touches its allowlist block, so the file's existing allowlist is
+ * preserved regardless of what this field holds. Kept dependency free
+ * (no DOM, no module state) so it is directly unit testable as a pure
+ * function of its three inputs. */
+export function ownedPathsDisabledFor(mode, existingPlanLanes, slotTitle) {
+  if (mode !== 'update') return false;
+  const trimmedTitle = String(slotTitle || '').trim();
+  if (!trimmedTitle) return false;
+  return (existingPlanLanes || []).some((fileLane) => {
+    const fileTitle = String(fileLane && fileLane.title || '').trim();
+    return fileTitle !== '' && fileTitle === trimmedTitle && fileTitle !== 'Integration';
+  });
+}
+
 function renderSlot(slot, role, warnings, laneId) {
   const isSelected = state.selectedSlotUid === slot.uid;
   const container = el('div', {
@@ -1299,6 +1532,16 @@ function renderSlot(slot, role, warnings, laneId) {
   ]);
   container.appendChild(head);
 
+  // Populated by the Owned paths field below (writer role only) so the
+  // Lane title field's own oninput handler, which deliberately patches
+  // the DOM in place rather than calling renderAll() (see its own
+  // comment), can also keep F5's disabled state and hint in sync live as
+  // the title is typed - without either of them a title that comes to
+  // exactly match an existing file lane would only disable the field on
+  // some later, unrelated full re-render.
+  let pathsTextareaEl = null;
+  let pathsHintEl = null;
+
   if (role === 'writer' || role === 'researcher') {
     const titleErrorId = `slot-title-error:${slot.uid}`;
     const titleEmpty = !String(slot.assigned.title || '').trim();
@@ -1324,6 +1567,11 @@ function renderSlot(slot, role, warnings, laneId) {
           input.setAttribute('aria-invalid', isEmpty ? 'true' : 'false');
           const errorEl = document.getElementById(titleErrorId);
           if (errorEl) errorEl.toggleAttribute('hidden', !isEmpty);
+          if (pathsTextareaEl) {
+            const disablePaths = ownedPathsDisabledFor(state.mode, state.existingPlanLanes, slot.assigned.title);
+            pathsTextareaEl.toggleAttribute('disabled', disablePaths);
+            if (pathsHintEl) pathsHintEl.toggleAttribute('hidden', !disablePaths);
+          }
           renderPreview();
         },
       }),
@@ -1333,17 +1581,28 @@ function renderSlot(slot, role, warnings, laneId) {
   }
 
   if (role === 'writer') {
-    const pathsField = el('div', { class: 'lp-slot__field' }, [
+    const disablePaths = ownedPathsDisabledFor(state.mode, state.existingPlanLanes, slot.assigned.title);
+    pathsTextareaEl = el('textarea', {
+      'aria-label': 'Owned paths, one per line',
+      'data-focus-key': `slot-paths:${slot.uid}`,
+      disabled: disablePaths ? true : undefined,
+      onclick: (ev) => ev.stopPropagation(),
+      oninput: (ev) => { slot.assigned.ownedPaths = ev.target.value; renderPreview(); },
+      text: slot.assigned.ownedPaths || '',
+    });
+    // Always rendered (like the title field's own inline error above),
+    // just hidden when not applicable, so the title oninput handler
+    // above can toggle it live instead of needing to insert/remove it.
+    pathsHintEl = el('p', {
+      class: 'lp-field__hint',
+      hidden: disablePaths ? undefined : true,
+      text: 'This lane already exists in the file; its allowlist block is preserved on write and this field is not sent.',
+    });
+    container.appendChild(el('div', { class: 'lp-slot__field' }, [
       el('label', { text: 'Owned paths (one per line)' }),
-      el('textarea', {
-        'aria-label': 'Owned paths, one per line',
-        'data-focus-key': `slot-paths:${slot.uid}`,
-        onclick: (ev) => ev.stopPropagation(),
-        oninput: (ev) => { slot.assigned.ownedPaths = ev.target.value; renderPreview(); },
-        text: slot.assigned.ownedPaths || '',
-      }),
-    ]);
-    container.appendChild(pathsField);
+      pathsTextareaEl,
+      pathsHintEl,
+    ]));
   }
 
   const effortField = el('div', { class: 'lp-slot__field' }, [
@@ -1356,6 +1615,68 @@ function renderSlot(slot, role, warnings, laneId) {
     }, (model ? model.efforts : ['high']).map((eff) => el('option', { value: eff, selected: eff === slot.assigned.effort ? true : undefined, text: eff }))),
   ]);
   container.appendChild(effortField);
+
+  // Fallback (model + effort) and Agents (free text): optional per-lane
+  // fields on every filled writer, critic, or researcher slot (the work
+  // order's item 5), carried into the layout by attachOptionalFields
+  // above and left entirely absent from the wire form when empty.
+  const fallbackModel = slot.assigned.fallback ? modelById(slot.assigned.fallback.modelId) : null;
+  const fallbackFieldChildren = [
+    el('label', { text: 'Fallback' }),
+    el('select', {
+      'aria-label': 'Fallback model',
+      'data-focus-key': `slot-fallback-model:${slot.uid}`,
+      onclick: (ev) => ev.stopPropagation(),
+      onchange: (ev) => {
+        const val = ev.target.value;
+        if (!val) {
+          slot.assigned.fallback = null;
+        } else {
+          const chosen = modelById(val);
+          const prevFallback = slot.assigned.fallback;
+          const fbEffort = prevFallback && chosen && chosen.efforts.includes(prevFallback.effort)
+            ? prevFallback.effort
+            : defaultEffortFor(chosen);
+          slot.assigned.fallback = { modelId: val, effort: fbEffort };
+        }
+        renderAll();
+      },
+    }, [
+      el('option', { value: '', selected: !slot.assigned.fallback ? true : undefined, text: '(none)' }),
+      ...nonCoordinatorModels().map((m) => el('option', {
+        value: m.id,
+        selected: slot.assigned.fallback && slot.assigned.fallback.modelId === m.id ? true : undefined,
+        text: m.label,
+      })),
+    ]),
+  ];
+  if (slot.assigned.fallback) {
+    fallbackFieldChildren.push(el('select', {
+      'aria-label': 'Fallback effort',
+      'data-focus-key': `slot-fallback-effort:${slot.uid}`,
+      onclick: (ev) => ev.stopPropagation(),
+      onchange: (ev) => { slot.assigned.fallback.effort = ev.target.value; renderAll(); },
+    }, (fallbackModel ? fallbackModel.efforts : ['high']).map((eff) => el('option', {
+      value: eff,
+      selected: eff === slot.assigned.fallback.effort ? true : undefined,
+      text: eff,
+    }))));
+  }
+  container.appendChild(el('div', { class: 'lp-slot__field' }, fallbackFieldChildren));
+
+  const agentsField = el('div', { class: 'lp-slot__field' }, [
+    el('label', { text: 'Agents' }),
+    el('input', {
+      type: 'text',
+      value: slot.assigned.agents || '',
+      placeholder: 'e.g. none',
+      'aria-label': 'Agents',
+      'data-focus-key': `slot-agents:${slot.uid}`,
+      onclick: (ev) => ev.stopPropagation(),
+      oninput: (ev) => { slot.assigned.agents = ev.target.value; renderPreview(); },
+    }),
+  ]);
+  container.appendChild(agentsField);
 
   if (laneId !== null) renderWarningBadges(container, warnings, laneId, slot.uid);
 
@@ -1386,8 +1707,9 @@ function laneIdForSlot(layout, slotUid) {
 /** Removes a slot from the stepper's minus button. Prefers the last empty
  * slot in the list (so a filled lane is never silently discarded just
  * because it happens to sit at the end); when every slot is filled, asks
- * with window.confirm before discarding the last one. */
-function removeLastRemovableSlot(list, roleLabel) {
+ * with the in-page confirmDialog (dialogs.js) before discarding the
+ * last one, in place of the native window.confirm. */
+async function removeLastRemovableSlot(list, roleLabel) {
   if (list.length === 0) return;
   for (let i = list.length - 1; i >= 0; i -= 1) {
     if (!list[i].assigned) {
@@ -1399,7 +1721,11 @@ function removeLastRemovableSlot(list, roleLabel) {
   const last = list[list.length - 1];
   const model = modelById(last.assigned.modelId);
   const label = model ? model.label : last.assigned.modelId;
-  const ok = window.confirm(`Every ${roleLabel.toLowerCase()} slot is filled. Remove the last one (${label}) and discard its assignment?`);
+  const ok = await confirmDialog({
+    title: 'Remove the last slot?',
+    message: `Every ${roleLabel.toLowerCase()} slot is filled. Remove the last one (${label}) and discard its assignment?`,
+    confirmLabel: 'Remove',
+  });
   if (!ok) return;
   list.pop();
   renderAll();
@@ -1642,6 +1968,8 @@ function loadPreset(preset) {
         title: laneSpec.title || '',
         effort: laneSpec.effort || defaultEffortFor(modelById(laneSpec.modelId)),
         ownedPaths: '',
+        fallback: laneSpec.fallback ? { modelId: laneSpec.fallback.modelId, effort: laneSpec.fallback.effort } : null,
+        agents: laneSpec.agents || '',
         reviewer: laneSpec.role === 'writer' ? { modelId: DEFAULTS.reviewer.modelId, effort: DEFAULTS.reviewer.effort } : undefined,
       };
     }
@@ -1669,15 +1997,35 @@ function applySavedLayout(layout) {
       if (lane.hygiene) state.integration.hygiene = lane.hygiene;
       continue;
     }
+    if (!state.slots[lane.role]) continue;
     const slot = makeSlot(lane.role);
-    slot.assigned = {
-      modelId: lane.modelId,
-      title: lane.title || '',
-      effort: lane.effort || 'high',
-      ownedPaths: Array.isArray(lane.ownedPaths) ? lane.ownedPaths.join('\n') : '',
-      reviewer: lane.reviewer ? { modelId: lane.reviewer.modelId, effort: lane.reviewer.effort } : undefined,
-    };
+    // F1: every lane on the wire now names a real modelId (empty slots
+    // travel separately as layout.emptySlots counts, recreated below);
+    // this guard is defense in depth against a malformed layout rather
+    // than a case the normal save/load round trip ever produces.
+    if (lane.modelId) {
+      slot.assigned = {
+        modelId: lane.modelId,
+        title: lane.title || '',
+        effort: lane.effort || 'high',
+        ownedPaths: Array.isArray(lane.ownedPaths) ? lane.ownedPaths.join('\n') : '',
+        fallback: lane.fallback ? { modelId: lane.fallback.modelId, effort: lane.fallback.effort } : null,
+        agents: lane.agents || '',
+        reviewer: lane.reviewer ? { modelId: lane.reviewer.modelId, effort: lane.reviewer.effort } : undefined,
+      };
+    }
     state.slots[lane.role].push(slot);
+  }
+  // F1: recreate each role column's empty slots (a saved-layout-only
+  // count; see buildLayoutForSave) after every filled slot from `lanes`
+  // above, so a loaded layout's column counts match what was saved even
+  // though an empty slot carries no lane of its own.
+  const emptySlots = layout.emptySlots || {};
+  for (const role of ['critic', 'writer', 'researcher']) {
+    const count = Number(emptySlots[role]) || 0;
+    for (let i = 0; i < count; i += 1) {
+      state.slots[role].push(makeSlot(role));
+    }
   }
   // The loaded layout's overrides are wire-format (lane-id keyed, against
   // that layout's own numbering at save time); translate them onto this
@@ -1704,13 +2052,44 @@ async function toggleLayoutsMenu(forceOpen) {
     btn.setAttribute('aria-expanded', 'false');
     return;
   }
+  // 2026-09-06 landing review: every refresh of this panel (opening it,
+  // Delete's own toggleLayoutsMenu(true), and Save current as...'s
+  // toggleLayoutsMenu(true) below) wipes and rebuilds every row via
+  // panel.innerHTML = '', which destroys whatever row control currently
+  // has focus - including, for the Save current as... journey, the very
+  // button a caller's dialog just handed focus back to. Capturing and
+  // restoring around the rebuild here (the same currentFocusKey/
+  // restoreFocus pattern the board already uses) fixes every refresh at
+  // once rather than requiring each call site to manage it. Every row
+  // control below carries a stable data-focus-key (`layouts-save`,
+  // `layouts-load:<name>`, `layouts-delete:<name>`) precisely so the
+  // rebuilt row's equivalent control is what gets found again.
+  const focusKeyBeforeRebuild = currentFocusKey();
   panel.removeAttribute('hidden');
   btn.setAttribute('aria-expanded', 'true');
   panel.innerHTML = 'Loading...';
   const rows = [];
   rows.push(el('div', { class: 'lp-layouts-menu__row' }, [
     el('span', { text: 'Last run shape (preset)' }),
-    el('button', { type: 'button', text: 'Load', onclick: () => { loadPreset(PRESETS[0]); toggleLayoutsMenu(false); } }),
+    el('button', {
+      type: 'button',
+      text: 'Load',
+      'data-focus-key': `layouts-load:${PRESETS[0].id}`,
+      onclick: async (ev) => {
+        // Stops this click from ever reaching the document-level click-
+        // outside listener (2026-09-06 second landing review finding):
+        // toggleLayoutsMenu(false) below can otherwise detach this very
+        // button from the document before the click finishes bubbling.
+        ev.stopPropagation();
+        loadPreset(PRESETS[0]);
+        await toggleLayoutsMenu(false);
+        // Closing (rather than refreshing) the panel does not run
+        // toggleLayoutsMenu's own capture/restore dance, so a Load that
+        // closes the menu restores focus to the toggle button itself
+        // here instead of leaving it on <body>.
+        restoreFocus('layouts-toggle');
+      },
+    }),
   ]));
   // GET /api/lane-planner/layouts only returns { name, savedAt } pairs
   // (not the layout body itself) - a Load click fetches that one layout by
@@ -1727,21 +2106,26 @@ async function toggleLayoutsMenu(forceOpen) {
         el('button', {
           type: 'button',
           text: 'Load',
-          onclick: async () => {
+          'data-focus-key': `layouts-load:${item.name}`,
+          onclick: async (ev) => {
+            ev.stopPropagation();
             const loadRes = await apiFetch(`/api/lane-planner/layouts/${encodeURIComponent(item.name)}`);
             if (!loadRes.ok || !loadRes.json) {
               if (!MOCK_ENABLED) showApiError(`Could not load the saved layout "${item.name}".`);
               return;
             }
             applySavedLayout(loadRes.json);
-            toggleLayoutsMenu(false);
+            await toggleLayoutsMenu(false);
+            restoreFocus('layouts-toggle');
           },
         }),
         el('button', {
           type: 'button',
           class: 'lp-layouts-menu__delete',
           text: 'Delete',
-          onclick: async () => {
+          'data-focus-key': `layouts-delete:${item.name}`,
+          onclick: async (ev) => {
+            ev.stopPropagation();
             const delRes = await apiFetch(`/api/lane-planner/layouts/${encodeURIComponent(item.name)}`, { method: 'DELETE' });
             if (!delRes.ok && !MOCK_ENABLED) {
               showApiError(`Could not delete the saved layout "${item.name}".`);
@@ -1756,30 +2140,42 @@ async function toggleLayoutsMenu(forceOpen) {
     el('button', {
       type: 'button',
       text: 'Save current as...',
-      onclick: async () => {
-        const name = window.prompt('Save this layout as (lowercase letters, digits, hyphens):');
+      'data-focus-key': 'layouts-save',
+      onclick: async (ev) => {
+        ev.stopPropagation();
+        const name = await promptDialog({
+          title: 'Save this layout',
+          label: 'Save this layout as',
+          pattern: '[a-z0-9][a-z0-9-]{0,39}',
+          help: LAYOUT_NAME_HELP,
+        });
+        // promptDialog's own `pattern` option already rejects (with an
+        // inline error, see dialogs.js) any value that would fail
+        // LAYOUT_NAME_RE, and only ever resolves with null (Cancel) or a
+        // value that already passed it - so there is no reachable
+        // invalid-name case left to re-check here.
         if (!name) return;
-        if (!LAYOUT_NAME_RE.test(name)) {
-          window.alert(`"${name}" is not a valid layout name.\n\n${LAYOUT_NAME_HELP}`);
-          return;
-        }
         // PUT /api/lane-planner/layouts/:name saves the request body AS the
         // layout object directly (symmetric with GET .../:name returning it
-        // directly) - not wrapped in { name, layout }.
+        // directly) - not wrapped in { name, layout }. This is the one save
+        // path that must carry `emptySlots` (F1): buildLayoutForSave, not
+        // plain buildLayout, plus toSavedLayoutPayload rather than
+        // toApiLayout, which would strip it.
         const putRes = await apiFetch(`/api/lane-planner/layouts/${encodeURIComponent(name)}`, {
           method: 'PUT',
-          body: JSON.stringify(toApiLayout(buildLayout())),
+          body: JSON.stringify(toSavedLayoutPayload(buildLayoutForSave())),
         });
         if (!putRes.ok && !MOCK_ENABLED) {
           const reason = (putRes.json && putRes.json.error) || 'Save failed.';
           showApiError(`Could not save layout "${name}": ${reason}`);
         }
-        toggleLayoutsMenu(true);
+        await toggleLayoutsMenu(true);
       },
     }),
   ]));
   panel.innerHTML = '';
   rows.forEach((r) => panel.appendChild(r));
+  restoreFocus(focusKeyBeforeRebuild);
 }
 
 // ---------------------------------------------------------------------
@@ -2338,6 +2734,54 @@ function initPlanIdentity() {
 // Boot
 // ---------------------------------------------------------------------
 
+/** Pure predicate behind the Layouts panel's click-outside-to-close
+ * listener (2026-09-06 landing review finding). A click only counts as
+ * "outside" the panel when it is not the toggle button, not inside the
+ * panel itself, and not inside (or the cause of) an open dialogs.js
+ * dialog. That last condition matters because a promptDialog is
+ * appended to document.body - a sibling of the panel, never a
+ * descendant of it - so panel.contains(...) alone misclassifies every
+ * click inside the open "Save current as..." prompt as an outside click
+ * and hides the panel out from under it while the dialog is still
+ * showing (the actual bug this fixes: the dialog's own opener button
+ * then sits inside a `[hidden]`/`display:none` panel when the dialog's
+ * native focus restore tries to return focus to it, so focus silently
+ * lands on `<body>` instead).
+ *
+ * `targetInsideDialog` and `aDialogIsOpen` are passed in as plain
+ * booleans (computed by the caller from `ev.target` and
+ * `isDialogOpen()`) rather than this function touching the DOM itself,
+ * so it stays a pure function of plain values and is directly unit
+ * testable without a DOM. Both are checked (not just one) as
+ * belt-and-braces: `aDialogIsOpen` alone would ignore every click while
+ * any dialog is open even if `ev.target` did resolve as inside the
+ * panel; `targetInsideDialog` alone would miss a dialog-caused
+ * side-effect click that does not itself carry a `.closest('dialog')`
+ * target.
+ *
+ * `targetDisconnected` (2026-09-06 second landing review finding) is
+ * `target.isConnected === false`: a Layouts row action (Delete, or Load
+ * before it hides the menu) calls toggleLayoutsMenu(...) inside its own
+ * handler, which can rebuild the panel (wiping and recreating every row)
+ * before this click finishes bubbling to document - by the time this
+ * listener runs, `ev.target` (the very button just clicked) may already
+ * be detached from the document, so `panelEl.contains(target)` reads
+ * false even though the click plainly originated inside the panel. A
+ * disconnected target is treated the same as "inside": there is nothing
+ * left to test containment against, so the safe reading is "not
+ * outside" rather than defaulting to "outside" and closing the panel
+ * out from under the very action that is still completing. Each
+ * Layouts row button's own handler additionally calls
+ * ev.stopPropagation() (see toggleLayoutsMenu) so this listener never
+ * even sees a row click in the first place; this check is the
+ * belt-and-braces half of that fix. */
+export function isOutsideLayoutsMenuClick(target, panelEl, btnEl, targetInsideDialog, aDialogIsOpen, targetDisconnected) {
+  if (targetInsideDialog || aDialogIsOpen || targetDisconnected) return false;
+  if (target === btnEl) return false;
+  if (panelEl && typeof panelEl.contains === 'function' && panelEl.contains(target)) return false;
+  return true;
+}
+
 function initHeaderFields() {
   document.getElementById('copy-kickoff-btn')?.addEventListener('click', async () => {
     const text = document.getElementById('kickoff-preview')?.textContent || '';
@@ -2349,7 +2793,9 @@ function initHeaderFields() {
     const panel = document.getElementById('layouts-menu-panel');
     const btn = document.getElementById('layouts-menu-btn');
     if (!panel || panel.hasAttribute('hidden')) return;
-    if (ev.target === btn || panel.contains(/** @type {Node} */ (ev.target))) return;
+    const targetInsideDialog = !!(ev.target && typeof ev.target.closest === 'function' && ev.target.closest('dialog'));
+    const targetDisconnected = !!(ev.target && ev.target.isConnected === false);
+    if (!isOutsideLayoutsMenuClick(ev.target, panel, btn, targetInsideDialog, isDialogOpen(), targetDisconnected)) return;
     toggleLayoutsMenu(false);
   });
 }
@@ -2365,3 +2811,25 @@ async function boot() {
 }
 
 boot();
+
+// ---------------------------------------------------------------------
+// Test-only exports. index.html never imports any of these by name (it
+// only runs this module for its side effect, `boot()` above); they
+// exist so tests/lane-planner-page.test.js can drive the real state
+// functions directly as behavior tests (decision 4) instead of
+// resorting to source-text regexes for what this lane changed.
+// Exporting a name does not change what boot() itself does.
+// ---------------------------------------------------------------------
+export {
+  state,
+  makeSlot,
+  findSlot,
+  assignToSlot,
+  loadPreset,
+  buildLayout,
+  buildLayoutForSave,
+  toApiLayout,
+  toSavedLayoutPayload,
+  applySavedLayout,
+  removeLastRemovableSlot,
+};
