@@ -180,12 +180,16 @@ export function findModel(modelId) {
  * the packed "model-id-effort" string form used only for the hygiene
  * field (every other model reference in the Layout JSON is a plain
  * `{ modelId, effort }` pair; hygiene alone is a single token because
- * it is never a droppable slot, only a fixed sweep line).
+ * it is never a droppable slot, only a fixed sweep line). `writerFallback`
+ * is the declared spill target for a build lane, matching the routing
+ * table's spill chain: when a writer's primary model's pool is full,
+ * this is the model and effort it falls back to.
  */
 export const DEFAULTS = Object.freeze({
   reviewer: Object.freeze({ modelId: 'sonnet-5', effort: 'high' }),
   completionReviewer: Object.freeze({ modelId: 'opus-5', effort: 'high' }),
   hygiene: 'gemini-3.8-flash-low',
+  writerFallback: Object.freeze({ modelId: 'sonnet-5', effort: 'high' }),
 });
 
 /**
@@ -216,18 +220,44 @@ export const PRESETS = Object.freeze([
         modelId: 'opus-5',
         effort: 'high',
         readOnly: true,
+        fallback: null,
       }),
-      Object.freeze({ role: ROLES.WRITER, title: '', modelId: null, effort: null }),
-      Object.freeze({ role: ROLES.WRITER, title: '', modelId: null, effort: null }),
-      Object.freeze({ role: ROLES.WRITER, title: '', modelId: null, effort: null }),
-      Object.freeze({ role: ROLES.WRITER, title: '', modelId: null, effort: null }),
-      Object.freeze({ role: ROLES.RESEARCHER, title: '', modelId: null, effort: null }),
+      Object.freeze({
+        role: ROLES.WRITER,
+        title: '',
+        modelId: null,
+        effort: null,
+        fallback: Object.freeze({ ...DEFAULTS.writerFallback }),
+      }),
+      Object.freeze({
+        role: ROLES.WRITER,
+        title: '',
+        modelId: null,
+        effort: null,
+        fallback: Object.freeze({ ...DEFAULTS.writerFallback }),
+      }),
+      Object.freeze({
+        role: ROLES.WRITER,
+        title: '',
+        modelId: null,
+        effort: null,
+        fallback: Object.freeze({ ...DEFAULTS.writerFallback }),
+      }),
+      Object.freeze({
+        role: ROLES.WRITER,
+        title: '',
+        modelId: null,
+        effort: null,
+        fallback: Object.freeze({ ...DEFAULTS.writerFallback }),
+      }),
+      Object.freeze({ role: ROLES.RESEARCHER, title: '', modelId: null, effort: null, fallback: null }),
       Object.freeze({
         role: ROLES.INTEGRATION,
         title: 'Integration',
         modelId: DEFAULTS.completionReviewer === null ? null : 'fable-5-1',
         completionReviewer: Object.freeze({ ...DEFAULTS.completionReviewer }),
         hygiene: DEFAULTS.hygiene,
+        fallback: null,
       }),
     ]),
   }),
