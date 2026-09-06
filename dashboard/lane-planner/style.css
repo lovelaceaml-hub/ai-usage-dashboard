@@ -775,7 +775,24 @@ a { color: var(--accent); }
   border-radius: var(--radius-sm);
 }
 .lp-layouts-menu__row:hover { background: var(--surface-2); }
-.lp-layouts-menu__row button { border: none; background: transparent; cursor: pointer; color: inherit; font-size: 0.78rem; }
+/* Completion review finding (2026-09-06): a row's Load/Delete buttons
+   measured 16.5px tall at 375px - well under a real touch target. Same
+   min-height/min-width 32px treatment as .lp-column__stepper button and
+   .lp-slot__remove above, plus centered inline-flex layout so the label
+   stays centered in the now-taller box. */
+.lp-layouts-menu__row button {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: inherit;
+  font-size: 0.78rem;
+  min-height: 32px;
+  min-width: 32px;
+  padding: 4px 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
 .lp-layouts-menu__row button.lp-layouts-menu__delete { color: var(--danger); }
 
 /* ---- 375px: columns stack, tray stays a horizontal scroller ---- */

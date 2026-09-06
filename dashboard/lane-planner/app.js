@@ -1387,6 +1387,29 @@ function findSlot(uid) {
   return null;
 }
 
+/** Low finding (2026-09-06 completion review): a preset's writer fallback
+ * never reaches a slot, because a preset's writer lanes start out empty
+ * (modelId: null; see catalog.js PRESETS) and the fallback the preset
+ * speced for them has nowhere to land until a real model gets dropped
+ * onto the slot later - at which point assignToSlot was building a brand
+ * new `assigned` object with no memory of the preset's intent. Rather
+ * than plumb that intent through, this applies the same shared default
+ * (DEFAULTS.writerFallback from catalog.js) at assignment time instead:
+ * a writer slot that carries no fallback of its own yet picks up the
+ * default the moment a model is assigned, unless that default names the
+ * very model just assigned (a model is never its own fallback, so it is
+ * left empty in that one case). A non-writer slot, or a slot that already
+ * carries a fallback (carried forward untouched, same as every other
+ * independent per-slot choice), is untouched. Pure function of the three
+ * pieces of state that decide it, so it is directly unit testable. */
+function defaultFallbackFor(role, modelId, prevFallback) {
+  if (prevFallback) return { modelId: prevFallback.modelId, effort: prevFallback.effort };
+  if (role !== 'writer') return null;
+  const def = DEFAULTS.writerFallback;
+  if (!def || !def.modelId || def.modelId === modelId) return null;
+  return { modelId: def.modelId, effort: def.effort };
+}
+
 function assignToSlot(uid, modelId) {
   if (uid === 'integration-reviewer') {
     state.integration.completionReviewer.modelId = modelId;
@@ -1407,6 +1430,7 @@ function assignToSlot(uid, modelId) {
   if (!found) return;
   const model = modelById(modelId);
   const prev = found.slot.assigned;
+  const fallback = defaultFallbackFor(found.role, modelId, prev?.fallback);
   // Reassigning a slot's model must not silently reset choices the user
   // already made on it: carry the previous effort forward when the new
   // model still offers that tier (falling back to the model's own default
@@ -1424,8 +1448,11 @@ function assignToSlot(uid, modelId) {
     // A fallback model/effort and a free-text Agents note are independent
     // choices from which model writes the lane (same reasoning as the
     // reviewer carry-forward above): reassigning the primary model must
-    // not silently discard either one.
-    fallback: prev?.fallback ? { modelId: prev.fallback.modelId, effort: prev.fallback.effort } : null,
+    // not silently discard either one. When there was no prior fallback,
+    // defaultFallbackFor applies the shared writer default instead of
+    // leaving it empty (see its own comment: a preset's writer fallback
+    // otherwise never reaches a slot at all).
+    fallback,
     agents: prev?.agents || '',
     reviewer: found.role === 'writer'
       ? (prev?.reviewer || { modelId: DEFAULTS.reviewer.modelId, effort: DEFAULTS.reviewer.effort })
@@ -2628,6 +2655,23 @@ async function toggleLayoutsMenu(forceOpen) {
           'data-focus-key': `layouts-delete:${item.name}`,
           onclick: async (ev) => {
             ev.stopPropagation();
+            // Medium finding (2026-09-06 completion review): Delete used to
+            // fire the DELETE request straight from the click, destroying a
+            // saved layout with no chance to back out. Route it through
+            // confirmDialog first; on cancel, nothing is sent and focus
+            // returns to this row's own Delete button (data-focus-key
+            // above, restored explicitly here rather than relying only on
+            // confirmDialog's own opener-restore, since the click handler
+            // knows exactly which row it must return to).
+            const confirmed = await confirmDialog({
+              title: 'Delete this layout',
+              message: `Delete the saved layout ${item.name}?`,
+              confirmLabel: 'Delete',
+            });
+            if (!confirmed) {
+              restoreFocus(`layouts-delete:${item.name}`);
+              return;
+            }
             const delRes = await apiFetch(`/api/lane-planner/layouts/${encodeURIComponent(item.name)}`, { method: 'DELETE' });
             if (!delRes.ok && !MOCK_ENABLED) {
               showApiError(`Could not delete the saved layout "${item.name}".`);
@@ -3386,6 +3430,7 @@ export {
   makeSlot,
   findSlot,
   assignToSlot,
+  defaultFallbackFor,
   loadPreset,
   buildLayout,
   buildLayoutForSave,
