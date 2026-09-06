@@ -147,6 +147,28 @@ test('renderNewPlan output never contains an em dash or an en dash', () => {
   assertNoEmOrEnDash(renderNewPlan(sampleLayout()), 'renderNewPlan output');
 });
 
+test('round 6 finding H1 (second symptom): a lane whose independent reviewer is gpt-5.6-terra (Codex) renders its Reviewers line with a "Codex/" prefix, never a hardcoded "Claude/"', () => {
+  const layout = sampleLayout();
+  const writerLane = layout.lanes.find((l) => l.id === 'L1');
+  writerLane.reviewer = { modelId: 'gpt-5.6-terra', effort: 'high' };
+
+  const text = renderNewPlan(layout);
+  const lane1Block = text.slice(text.indexOf('### Lane 1:'), text.indexOf('### Lane 2:'));
+  const reviewersLine = lane1Block.split('\n').find((l) => l.startsWith('Reviewers:'));
+
+  assert.ok(reviewersLine, 'expected Lane 1 to carry a Reviewers line');
+  assert.match(
+    reviewersLine,
+    /independent=Codex\/GPT-5\.6 Terra · high/,
+    `expected the independent segment to name the real Codex runtime prefix: ${JSON.stringify(reviewersLine)}`,
+  );
+  assert.doesNotMatch(
+    reviewersLine,
+    /independent=Claude\/GPT-5\.6 Terra/,
+    `expected no hardcoded "Claude/" prefix in front of a Codex model: ${JSON.stringify(reviewersLine)}`,
+  );
+});
+
 test('renderNewPlan output parses with new-run-tree.sh and seeds one lane file per lane header', (t) => {
   if (!existsSync(NEW_RUN_TREE_SCRIPT)) {
     t.skip(`new-run-tree.sh not found at ${NEW_RUN_TREE_SCRIPT} in this sandbox`);

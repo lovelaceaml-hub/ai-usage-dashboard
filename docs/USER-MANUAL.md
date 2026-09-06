@@ -427,7 +427,11 @@ effort updates only the independent half of that lane's Reviewers line and never
 touches the controller half, and when the imported line already read
 "independent=none," an edit to that slot changes nothing in the written Reviewers
 line at all, since the plan never agreed to an independent reviewer for that lane
-and the page never invents one on your behalf.
+and the page never invents one on your behalf. The integration lane's own Reviewer
+control works the other way round: it stands for that lane's completion reviewer,
+which the controller half of its Reviewers line names, so editing its model or
+effort updates only the controller half and leaves the independent half, a
+separately agreed reviewer, exactly as imported.
 
 **Fallback and Agents fields:** each filled slot also carries a Fallback model and effort
 picker and a free-text Agents field. Fallback is the model that takes over writing that

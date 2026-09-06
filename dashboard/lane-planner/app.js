@@ -14,7 +14,7 @@
  * in-page mock (see mockFetch()). Without that flag every call is real: a
  * failure shows a visible error in the page and never fabricates success.
  */
-import { MODELS, DEFAULTS, PRESETS } from './catalog.js';
+import { MODELS, DEFAULTS, PRESETS, ROLES } from './catalog.js';
 import { checkLayout, poolStateFor } from './rules.js';
 import * as generatorMod from './generator.js';
 import { promptDialog, confirmDialog, isDialogOpen } from './dialogs.js';
@@ -1008,6 +1008,25 @@ function reviewerUnchangedFrom(imported, lane) {
  * with no recognizable "; independent=" marker to preserve a controller
  * half from) - the caller then leaves setupBlockLines' own fresh
  * controller+independent computation in place, same as before this fix.
+ *
+ * Wave 2 round 6 finding H1: the rule above is right for an ordinary
+ * writer lane, but wrong for the integration lane. parsePlanLanes reads
+ * the completion reviewer back out of the *controller* half whenever it
+ * carries the "completion review" wording (extractReviewerModel(ctrlText)
+ * in generator.js), so an edit to the integration lane's completion
+ * reviewer is an edit to that half, not the independent half - the
+ * independent half names a wholly separate, independently authored
+ * reviewer (e.g. a Codex reviewer agreed alongside the controller's own
+ * completion review) that an edit to the completion reviewer must leave
+ * byte identical. Detected by the lane's own role (the integration lane)
+ * or, defensively, by the controller half itself already carrying the
+ * "completion review" wording (the same signal parsePlanLanes uses),
+ * in case a caller ever hands this a lane object with a stale/missing
+ * role. In that case controllerSegmentWithReviewer (generator.js)
+ * replaces just the old reviewer's runtime/model/effort text inside the
+ * controller half, preserving its "controller=" lead-in and any trailing
+ * hand written wording, while the independent half is left exactly as
+ * imported.
  */
 function mergedReviewersLine(imported, lane) {
   const line = imported.reviewersLine;
@@ -1016,10 +1035,20 @@ function mergedReviewersLine(imported, lane) {
   const idx = line.indexOf(marker);
   const unchanged = reviewerUnchangedFrom(imported, lane);
   if (idx === -1) return unchanged ? line : null;
-  const importedIndependentRaw = line.slice(idx + marker.length).trim();
+  const controllerSegment = line.slice(0, idx);
+  const independentSegmentRaw = line.slice(idx + marker.length);
+  const isCompletionReviewController =
+    lane.role === ROLES.INTEGRATION || /completion review/i.test(controllerSegment);
+
+  if (isCompletionReviewController) {
+    if (unchanged) return line;
+    const newControllerSegment = generatorMod.controllerSegmentWithReviewer(controllerSegment, lane.completionReviewer);
+    return `${newControllerSegment}${marker}${independentSegmentRaw}`;
+  }
+
+  const importedIndependentRaw = independentSegmentRaw.trim();
   const hasNamedIndependent = Boolean(importedIndependentRaw) && !/^none\b/i.test(importedIndependentRaw);
   if (!hasNamedIndependent || unchanged) return line;
-  const controllerSegment = line.slice(0, idx);
   const independentSegment = generatorMod.independentLineFor(lane);
   return `${controllerSegment}${marker}${independentSegment}`;
 }

@@ -424,15 +424,91 @@ function controllerLineFor(lane, layout) {
  * mergedReviewersLine (app.js) can recompute just this half of an
  * imported Reviewers line after an edit to the lane's reviewer, without
  * touching the hand written controller half alongside it.
+ *
+ * Wave 2 round 6 finding H1 (second symptom): the runtime prefix in
+ * front of the model label used to be a hardcoded "Claude/", so an
+ * authored Codex or Antigravity reviewer round tripped as a Claude
+ * model that does not exist under that runtime (e.g. "Claude/GPT-5.6
+ * Terra"). The prefix is now derived from the model's own catalog
+ * entry the same way runtimeLabelFor already does for a lane's own
+ * Setup line, so a Codex reviewer renders "Codex/GPT-5.6 Terra" and an
+ * Antigravity one "Antigravity/...".
  */
 export function independentLineFor(lane) {
   if (lane.completionReviewer && lane.completionReviewer.modelId) {
-    return `Claude/${labelFor(lane.completionReviewer.modelId)} ${DOT} ${lane.completionReviewer.effort || 'high'}`;
+    const model = findModel(lane.completionReviewer.modelId);
+    return `${runtimeLabelFor(model)}/${labelFor(lane.completionReviewer.modelId)} ${DOT} ${lane.completionReviewer.effort || 'high'}`;
   }
   if (lane.reviewer && lane.reviewer.modelId) {
-    return `Claude/${labelFor(lane.reviewer.modelId)} ${DOT} ${lane.reviewer.effort || 'high'}`;
+    const model = findModel(lane.reviewer.modelId);
+    return `${runtimeLabelFor(model)}/${labelFor(lane.reviewer.modelId)} ${DOT} ${lane.reviewer.effort || 'high'}`;
   }
   return 'none';
+}
+
+/**
+ * Wave 2 round 6 finding H1 (first symptom): the integration lane's
+ * Reviewers line reads `controller=<hand authored text naming the
+ * completion reviewer>; independent=<hand authored text naming the
+ * separately agreed independent reviewer>` (see parsePlanLanes: the
+ * controller half is where a completion reviewer is actually read
+ * from, whenever it carries the "completion review" wording). Editing
+ * the completion reviewer on the board must therefore update the
+ * *controller* half, not the independent half - the independent half
+ * names a different, separately authored reviewer entirely and must
+ * survive byte identical (see mergedReviewersLine in app.js).
+ *
+ * This finds the old reviewer's "<runtime>/<model label> <dot>
+ * <effort>" text inside `oldControllerSegment` (the literal
+ * "controller=..." text up to but not including the "; independent="
+ * marker) using the same longest-label-first matching
+ * extractReviewerModel uses, replaces just that text with the new
+ * reviewer's own runtime/label/effort, and leaves every other
+ * character - the "controller=" lead-in and any trailing hand written
+ * wording such as " completion review with the material definition" -
+ * untouched. When the old model text cannot be found at all (a
+ * "controller=" segment matching no known model, e.g. still "none"),
+ * there is nothing to anchor the replacement on, so this falls back to
+ * a fresh, wording-free "controller=<runtime>/<label> <dot> <effort>"
+ * segment for the new reviewer instead of guessing where to splice.
+ */
+export function controllerSegmentWithReviewer(oldControllerSegment, reviewer) {
+  const segment = typeof oldControllerSegment === 'string' ? oldControllerSegment : '';
+  if (!reviewer || !reviewer.modelId) return segment;
+  const model = findModel(reviewer.modelId);
+  const newReviewerText = `${runtimeLabelFor(model)}/${labelFor(reviewer.modelId)} ${DOT} ${reviewer.effort || 'high'}`;
+
+  const prefixMatch = /^(controller=)/i.exec(segment);
+  const prefix = prefixMatch ? prefixMatch[1] : '';
+  const rest = segment.slice(prefix.length);
+
+  const withoutRuntime = rest.replace(/^(?:Claude|Codex|Antigravity)\//i, '');
+  const runtimeCharCount = rest.length - withoutRuntime.length;
+
+  const sortedModels = [...MODELS].sort((a, b) => b.label.length - a.label.length);
+  let matchLength = 0;
+  for (const m of sortedModels) {
+    const targetLower = withoutRuntime.toLowerCase();
+    if (targetLower.startsWith(m.label.toLowerCase())) {
+      matchLength = m.label.length;
+      break;
+    }
+    if (targetLower.startsWith(m.id.toLowerCase())) {
+      matchLength = m.id.length;
+      break;
+    }
+  }
+  if (matchLength === 0) {
+    return `${prefix || 'controller='}${newReviewerText}`;
+  }
+
+  let consumed = runtimeCharCount + matchLength;
+  const afterModel = rest.slice(consumed);
+  const effortMatch = new RegExp(`^\\s*${DOT}\\s*(low|medium|high|xhigh|max)\\b`, 'i').exec(afterModel);
+  if (effortMatch) consumed += effortMatch[0].length;
+  const trailing = rest.slice(consumed);
+
+  return `${prefix}${newReviewerText}${trailing}`;
 }
 
 /**

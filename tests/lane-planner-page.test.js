@@ -1582,6 +1582,61 @@ test('round 5 finding H-B: editing an imported lane\'s reviewer effort when the 
   }
 });
 
+test('round 6 finding H1: editing the integration lane\'s completion reviewer effort updates only the controller half of its Reviewers line, keeping the independent half (a separately authored Codex reviewer) byte identical', async () => {
+  // Round 6 completion review finding H1: Lane 6 ("Integration")'s
+  // fixture line is "Reviewers: controller=Claude/Opus 5 · high
+  // completion review with the material definition; independent=Codex/
+  // gpt-5.6-terra · high read-only if codex primary is below 100
+  // percent". parsePlanLanes reads the completion reviewer back out of
+  // the *controller* half (it carries the "completion review" wording),
+  // so editing it on the board must recompute the controller half, not
+  // the independent half - the independent half names a wholly separate
+  // Codex reviewer that must survive untouched.
+  const { app, originalText } = await loadFixtureIntoFreshApp('wave2-plan.md');
+
+  assert.equal(app.state.integration.completionReviewer.modelId, 'opus-5');
+  assert.equal(app.state.integration.completionReviewer.effort, 'high');
+  app.state.integration.completionReviewer.effort = 'max';
+
+  const layout = app.toApiLayout(app.buildLayout());
+  const { text: patchedText } = renderLanesPatch(originalText, layout);
+
+  const originalLines = lanesSectionOf(originalText).split('\n');
+  const patchedLines = lanesSectionOf(patchedText).split('\n');
+  assert.equal(patchedLines.length, originalLines.length, 'a reviewer effort edit must not add or remove any line');
+
+  const lane6HeaderIndex = originalLines.findIndex((l) => /^### Lane 6:/.test(l));
+  assert.notEqual(lane6HeaderIndex, -1, 'expected to find the "### Lane 6:" header in the fixture');
+  const lane6ReviewersIndex = originalLines.findIndex((l, i) => i > lane6HeaderIndex && l.startsWith('Reviewers:'));
+  assert.notEqual(lane6ReviewersIndex, -1, 'expected to find Lane 6\'s own Reviewers line in the fixture');
+  assert.equal(
+    originalLines[lane6ReviewersIndex],
+    'Reviewers: controller=Claude/Opus 5 · high completion review with the material definition; independent=Codex/gpt-5.6-terra · high read-only if codex primary is below 100 percent',
+    'expected Lane 6\'s fixture Reviewers line to match what this test assumes',
+  );
+
+  const changedIndexes = [];
+  for (let i = 0; i < originalLines.length; i++) {
+    if (originalLines[i] !== patchedLines[i]) changedIndexes.push(i);
+  }
+  assert.deepEqual(changedIndexes, [lane6ReviewersIndex], 'expected only Lane 6\'s Reviewers line to change');
+
+  const patchedReviewersLine = patchedLines[lane6ReviewersIndex];
+  assert.equal(
+    patchedReviewersLine,
+    'Reviewers: controller=Claude/Opus 5 · max completion review with the material definition; independent=Codex/gpt-5.6-terra · high read-only if codex primary is below 100 percent',
+    `expected only the controller half's effort to change, independent half byte identical: ${JSON.stringify(patchedReviewersLine)}`,
+  );
+
+  // The independent half - a separately authored Codex reviewer - must
+  // survive byte identical: still "Codex/gpt-5.6-terra", never rewritten
+  // into the edited completion reviewer or into a hardcoded "Claude/".
+  assert.match(
+    patchedReviewersLine,
+    /; independent=Codex\/gpt-5\.6-terra · high read-only if codex primary is below 100 percent$/,
+  );
+});
+
 test('finding M1: loadPlanIntoBoard imports the plan id the file\'s own docs/runs reference names, not the id its filename would suggest', async () => {
   // Round 3 completion review finding M1: PLAN-lane-planner-wave2.md's
   // own filename suggests plan id "lane-planner-wave2", but its real
