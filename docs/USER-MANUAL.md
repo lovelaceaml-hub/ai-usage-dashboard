@@ -375,7 +375,10 @@ you want something different.
    never overwrites a file that is already there, and on a later save it only adds files
    for any lanes that are new since the last save. If something about the plan's index
    file needs a person to look at it by hand, you will see a warning printed alongside the
-   save, not a silent skip.
+   save, not a silent skip. Every save also writes one work order for each new lane into
+   that plan's `orders/` folder, named `orders/<lane id>.md` (for example `orders/L3.md`)
+   and left untouched on a later save once it exists, so each lane's kickoff chat opens
+   with a ready made instructions file instead of the plan being copied out by hand.
 
 **What each warning means:**
 
