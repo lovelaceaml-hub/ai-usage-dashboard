@@ -1,5 +1,38 @@
 # Handoff: read this first (updated 2026-09-05, Lane Planner page added)
 
+> **Newest first (2026-09-06, Wave 2 Lane 3, corrected): the Lane Planner gained a
+> read-only run route and run view module, mounted beneath the plan preview by the page
+> itself (that mounting lands with Lane 2).** The collector exposes
+> `GET /api/lane-planner/run?path=<runTreePath>`, protected by the read guard (Host check
+> and cross-site request blocking) and path fencing (must resolve inside allowed roots
+> and end in a `runs/<id>` folder). It parses lane front matter with the exact rules from
+> `lane-board.mjs` (id from the `lane:` key only, never a made-up `id:` key; state
+> compared case-insensitively after trim, reported lowercase; one outer pair of double
+> quotes stripped, a single-quoted value left untouched), parses event log file names
+> into `{ file, stamp, laneId, title }` (`laneId` only ever set from a real `L<digits>`
+> segment, never the first hyphen-delimited word), and prefers each log file's own first
+> `# heading` for `title` when the file can be read, falling back to the filename-derived
+> title otherwise. It extracts the published lane board link from `INDEX.md` in either
+> its plain `Lane board: <url>` or real bulleted `- Lane board: <url> (note)` form,
+> reporting it only when it parses as an https URL. Every path read is re-checked with
+> `isInsideDir` against the resolved run tree, only `*.md` files are opened, and the
+> response caps at 50 lane files, 200 log file names, and 256 KB read per file, reporting
+> `truncated: true` when any cap applies. Missing `lanes/` returns 404 JSON, and
+> malformed front matter marks the lane state as `unknown` with a warning.
+> The accompanying frontend module `dashboard/lane-planner/run-view.js` exports
+> `mountRunView(container, { fetchJson, defaultRunTreePath })` (the default run tree path
+> may be `null`, in which case it falls back to `<targetDocsDir>/runs/<planId>` read from
+> the page's own inputs). Every dynamic value (lane title, model, log title, board URL,
+> error text) is written through `textContent` on elements the module builds itself with
+> `document.createElement`; it never assigns run-tree data to `.innerHTML`, so a lane or
+> log title containing markup always renders as inert text. It renders a run picker, a
+> Refresh button with a 60-second auto-refresh while visible, a lane strip with state
+> cards (planned, running, landed, reviewed, merged, deployed, blocked), the last ten log
+> event titles (newest first), and the board link, whose anchor is created only for an
+> https URL. It ships its own scoped styles (every class prefixed `lp-run-`) via one
+> injected `<style>` element, never touching `style.css`. All formatting helpers run in
+> plain Node without a DOM, and the layout stacks cleanly at 375 px width.
+
 > **Newest first (2026-09-06): the Lane Planner's write endpoint now writes one work
 > order per lane on every save, and a landing-review finding hardened the path it writes
 > to.** When the shared generator module exposes a `renderWorkOrder` export,

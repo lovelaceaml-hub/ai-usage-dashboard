@@ -1038,6 +1038,437 @@ async function handlePlan(res, url, deps) {
   sendJson(res, 200, { path: check.resolved, text, sha256: sha256(text) });
 }
 
+export const KNOWN_STATES = ['planned', 'running', 'landed', 'reviewed', 'merged', 'deployed', 'blocked'];
+
+/**
+ * Strips one outer pair of double quotes only, matching lane-board.mjs's
+ * stripQuotes exactly: a single-quoted value is left untouched (the single
+ * quote characters are part of the value), since that script never treats
+ * `'` as a quote delimiter either.
+ * @param {string} s
+ * @returns {string}
+ */
+export function stripQuotes(s) {
+  if (!s || typeof s !== 'string') return '';
+  const trimmed = s.trim();
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+/**
+ * Parses front matter from lane file content using the same rules as lane-board.mjs.
+ * @param {string} content
+ * @returns {{ attrs: Record<string, string>, body: string, malformed: boolean }}
+ */
+export function parseLaneFrontMatter(content) {
+  const lines = content.split(/\r?\n/);
+  if ((lines[0] || '').trim() !== '---') {
+    return { attrs: {}, body: content, malformed: false };
+  }
+  let end = -1;
+  for (let i = 1; i < lines.length; i++) {
+    if (lines[i].trim() === '---') {
+      end = i;
+      break;
+    }
+  }
+  if (end === -1) {
+    return { attrs: {}, body: content, malformed: true };
+  }
+  const attrs = {};
+  for (const line of lines.slice(1, end)) {
+    const m = line.match(/^([A-Za-z0-9_]+):\s*(.*)$/);
+    if (m) {
+      attrs[m[1]] = stripQuotes(m[2].trim());
+    }
+  }
+  const body = lines.slice(end + 1).join('\n');
+  return { attrs, body, malformed: false };
+}
+
+/**
+ * Parses a log filename into { file, stamp, laneId, title }.
+ *
+ * laneId is set only when the stamp is immediately followed by a segment
+ * matching LANE_ID_RE (^L[0-9]+$, the same pattern write-time order and
+ * lane files use everywhere else in this module) - never from the first
+ * hyphen-delimited word in general. A log written by the coordinator
+ * (e.g. "2026-09-06T13-20Z-coordinator-f6-and-guide.md") has no lane id:
+ * "coordinator" is part of the title, not a lane.
+ *
+ * title here is always derived from the filename. The caller
+ * (handleRun) prefers the log file's own first "# " heading when the file
+ * can be read within the byte cap; this filename-derived title is only
+ * the fallback used when that read fails, is capped away, or finds no
+ * heading.
+ * @param {string} fileName
+ * @returns {{ file: string, stamp: string|null, laneId: string|null, title: string }}
+ */
+export function parseLogFileName(fileName) {
+  const base = fileName.replace(/\.md$/, '');
+  const stampMatch = /^(\d{4}(?:-\d{2}-\d{2}|\d{4})(?:T[0-9:-]+Z?)?)-(.*)$/.exec(base);
+  if (!stampMatch) {
+    return { file: fileName, stamp: null, laneId: null, title: base };
+  }
+  const stamp = stampMatch[1];
+  const remainder = stampMatch[2];
+  const laneMatch = /^(L[0-9]+)-(.*)$/.exec(remainder);
+  if (laneMatch) {
+    return {
+      file: fileName,
+      stamp,
+      laneId: laneMatch[1],
+      title: laneMatch[2],
+    };
+  }
+  if (LANE_ID_RE.test(remainder)) {
+    return {
+      file: fileName,
+      stamp,
+      laneId: remainder,
+      title: remainder,
+    };
+  }
+  return {
+    file: fileName,
+    stamp,
+    laneId: null,
+    title: remainder,
+  };
+}
+
+/**
+ * Extracts the published Lane board URL from an INDEX.md's content.
+ * Matches either the pre-publish "Lane board: pending" form new-run-tree.sh
+ * seeds, or the bulleted, note-suffixed form the coordinator republishes as
+ * "- Lane board: <url> (source: ..., regenerated at each lane event)" -
+ * takes the first whitespace-delimited token on that line and returns it
+ * only when it parses as an https URL (a bare "pending", an http:// link,
+ * or anything else that fails to parse yields null).
+ * @param {string} indexContent
+ * @returns {string|null}
+ */
+export function extractBoardUrl(indexContent) {
+  const lineMatch = /^-?\s*Lane board:\s*(.*)$/m.exec(indexContent || '');
+  if (!lineMatch) return null;
+  const token = lineMatch[1].trim().split(/\s+/)[0] || '';
+  if (!token) return null;
+  let parsed;
+  try {
+    parsed = new URL(token);
+  } catch {
+    return null;
+  }
+  return parsed.protocol === 'https:' ? token : null;
+}
+
+const MAX_LANE_FILES = 50;
+const MAX_LOG_FILES = 200;
+const MAX_READ_BYTES = 256 * 1024;
+
+/**
+ * Reads a file capped at maxBytes. Returns the decoded text (utf8; a cap
+ * mid multi-byte sequence is tolerated, since this is best-effort display
+ * text, not something re-written to disk) and whether the cap truncated it.
+ * @param {string} filePath
+ * @param {number} maxBytes
+ * @returns {{ text: string, truncated: boolean }}
+ */
+function readCappedFile(filePath, maxBytes) {
+  const buf = fs.readFileSync(filePath);
+  if (buf.length > maxBytes) {
+    return { text: buf.subarray(0, maxBytes).toString('utf8'), truncated: true };
+  }
+  return { text: buf.toString('utf8'), truncated: false };
+}
+
+/**
+ * Returns the text of a file's first ATX heading ("# Heading"), or null
+ * when there isn't one.
+ * @param {string} text
+ * @returns {string|null}
+ */
+function firstHeading(text) {
+  const m = /^#\s+(.+)$/m.exec(text || '');
+  return m ? m[1].trim() : null;
+}
+
+/**
+ * Reads one file inside a run tree with symlink protection.
+ *
+ * The lexical isInsideDir check the caller runs first only inspects the
+ * path STRING; it cannot see that a path lexically inside the run tree
+ * (e.g. runTree/INDEX.md) is actually a symlink whose target lives
+ * somewhere else entirely. This closes that hole: the entry is lstat'd
+ * (never stat'd) so a symlink is detected without ever being followed,
+ * and refused outright rather than read - and even a non-symlink regular
+ * file has its real path independently verified (via the native
+ * realpath, matching resolveFenced's own case-canonicalizing realpath
+ * elsewhere in this module) to sit inside the run tree's own real path
+ * before its content is read.
+ * @param {string} filePath
+ * @param {string} runTreeRealPath - the run tree root's own realpath (resolveFenced's `resolved`)
+ * @param {number} maxBytes
+ * @returns {{ text: string|null, truncated: boolean, warning: string|null }}
+ */
+function readGuardedTreeFile(filePath, runTreeRealPath, maxBytes) {
+  let lst;
+  try {
+    lst = fs.lstatSync(filePath);
+  } catch {
+    return { text: null, truncated: false, warning: null }; // does not exist: not a safety issue
+  }
+  if (lst.isSymbolicLink()) {
+    return { text: null, truncated: false, warning: 'symlink skipped (not followed)' };
+  }
+  if (!lst.isFile()) {
+    return { text: null, truncated: false, warning: null };
+  }
+  let real;
+  try {
+    real = fs.realpathSync.native(filePath);
+  } catch {
+    return { text: null, truncated: false, warning: 'could not resolve real path' };
+  }
+  if (real !== runTreeRealPath && !real.startsWith(runTreeRealPath + path.sep)) {
+    return { text: null, truncated: false, warning: 'real path escapes the run tree' };
+  }
+  try {
+    const capped = readCappedFile(filePath, maxBytes);
+    return { text: capped.text, truncated: capped.truncated, warning: null };
+  } catch {
+    return { text: null, truncated: false, warning: 'could not be read' };
+  }
+}
+
+/**
+ * Lists the regular-file names in `dir` ending in `extension`, verified
+ * with fs.lstatSync on every entry rather than trusting the readdir
+ * dirent's own isFile()/isDirectory() flags. A symlinked entry (whether it
+ * points at a file or a directory) is never treated as a hit: it is
+ * skipped and reported in `warnings`, exactly like a symlinked file this
+ * module refuses to read via readGuardedTreeFile above - the same rule
+ * applied at listing time instead of read time, so a symlinked directory
+ * dropped into lanes/ or logs/ can never smuggle extra entries in either.
+ * @param {string} dir
+ * @param {string} extension
+ * @param {string} label - directory name used in a skipped-entry warning (e.g. "lanes")
+ * @param {string[]} warnings
+ * @returns {string[]}
+ */
+function listRegularFiles(dir, extension, label, warnings) {
+  let names = [];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const name of names) {
+    if (!name.endsWith(extension)) continue;
+    const full = path.join(dir, name);
+    let lst;
+    try {
+      lst = fs.lstatSync(full);
+    } catch {
+      continue;
+    }
+    if (lst.isSymbolicLink()) {
+      warnings.push(`${label}/${name}: symlink skipped (not followed)`);
+      continue;
+    }
+    if (!lst.isFile()) continue;
+    out.push(name);
+  }
+  return out;
+}
+
+/**
+ * Handles GET /api/lane-planner/run?path=<runTreePath>
+ * @param {import('node:http').ServerResponse} res
+ * @param {URL} url
+ * @param {ReturnType<typeof resolveDeps>} deps
+ */
+async function handleRun(res, url, deps) {
+  const p = url.searchParams.get('path');
+  if (!p) {
+    sendJson(res, 400, { error: 'path is required' });
+    return;
+  }
+  const check = resolveFenced(p, deps.fence);
+  if (!check.ok) {
+    sendJson(res, 400, { error: 'path is outside the allowed fence' });
+    return;
+  }
+  const resolved = check.resolved;
+  const parentDir = path.dirname(resolved);
+  if (path.basename(parentDir) !== 'runs') {
+    sendJson(res, 400, { error: 'path must end in a runs/<id> folder' });
+    return;
+  }
+  const id = path.basename(resolved);
+  if (!id || id === '.' || id === '..' || id === 'runs') {
+    sendJson(res, 400, { error: 'path must end in a runs/<id> folder' });
+    return;
+  }
+
+  const lanesDir = path.join(resolved, 'lanes');
+  if (!isExistingDir(lanesDir)) {
+    sendJson(res, 404, { error: 'run tree has no lanes directory' });
+    return;
+  }
+
+  // Read safety: every file this route reads (INDEX.md, lanes/*.md,
+  // logs/*.md) goes through readGuardedTreeFile, which lstat's the entry
+  // (never stat, so a symlink is detected without ever being followed)
+  // and independently verifies its realpath sits inside the run tree's
+  // own realpath before any content is read - the lexical isInsideDir
+  // check alone only inspects the path STRING, so a symlink at an
+  // in-tree path whose target lives outside the fence would otherwise be
+  // followed and its content leaked. Directory listings use the matching
+  // listRegularFiles helper, which lstat's every entry itself rather than
+  // trusting the readdir dirent's own flags, so a symlinked file OR
+  // directory dropped into lanes/ or logs/ is skipped (with a warning)
+  // at listing time rather than reaching the read step at all.
+  const warnings = [];
+  const indexPath = path.join(resolved, 'INDEX.md');
+  let board = null;
+  let planPath = null;
+  let truncated = false;
+  let indexRefused = false;
+  if (isInsideDir(indexPath, resolved)) {
+    const indexRead = readGuardedTreeFile(indexPath, resolved, MAX_READ_BYTES);
+    if (indexRead.warning) {
+      warnings.push(`INDEX.md: ${indexRead.warning}`);
+      indexRefused = true;
+    } else if (indexRead.text != null) {
+      if (indexRead.truncated) truncated = true;
+      const indexContent = indexRead.text;
+      board = extractBoardUrl(indexContent);
+      const planMatch = /^(?:Plan|Plan path|Plan file):\s*(.*)$/im.exec(indexContent);
+      if (planMatch && planMatch[1].trim()) {
+        planPath = planMatch[1].trim();
+      } else {
+        const readFirstMatch = /^Read first:\s*([^\s,]+)/im.exec(indexContent);
+        if (readFirstMatch && readFirstMatch[1].trim()) {
+          planPath = readFirstMatch[1].trim();
+        }
+      }
+    }
+  }
+
+  // A refused (symlinked, or resolving outside the tree) INDEX.md is left
+  // exactly as-is - board and planPath both null, with the warning above
+  // as the only explanation - rather than silently falling back to a
+  // derived plan path the way a genuinely absent INDEX.md does below:
+  // that fallback is for "there is nothing here", not for "something
+  // here was refused for safety".
+  if (!indexRefused) {
+    if (planPath) {
+      const linkMatch = /\[.*?\]\((.*?)\)/.exec(planPath);
+      if (linkMatch) planPath = linkMatch[1];
+      planPath = stripQuotes(planPath);
+    } else {
+      const docsDir = path.dirname(parentDir);
+      const planId = path.basename(resolved);
+      planPath = path.join(docsDir, `PLAN-${planId}.md`);
+    }
+  }
+
+  let laneFiles = listRegularFiles(lanesDir, '.md', 'lanes', warnings);
+  laneFiles.sort((a, b) => {
+    const numA = parseInt((a.match(/\d+/) || [Infinity])[0], 10);
+    const numB = parseInt((b.match(/\d+/) || [Infinity])[0], 10);
+    if (!Number.isNaN(numA) && !Number.isNaN(numB) && numA !== numB) {
+      return numA - numB;
+    }
+    return a.localeCompare(b);
+  });
+  if (laneFiles.length > MAX_LANE_FILES) {
+    truncated = true;
+    laneFiles = laneFiles.slice(0, MAX_LANE_FILES);
+  }
+
+  const lanes = [];
+  for (const name of laneFiles) {
+    const laneFilePath = path.join(lanesDir, name);
+    if (!isInsideDir(laneFilePath, resolved)) continue;
+    const laneRead = readGuardedTreeFile(laneFilePath, resolved, MAX_READ_BYTES);
+    if (laneRead.warning) {
+      warnings.push(`lanes/${name}: ${laneRead.warning}`);
+      continue;
+    }
+    if (laneRead.text == null) continue;
+    if (laneRead.truncated) truncated = true;
+    const fileText = laneRead.text;
+    const parsed = parseLaneFrontMatter(fileText);
+    const fallbackId = name.replace(/\.md$/, '');
+    // Front matter parity with lane-board.mjs: the id comes only from the
+    // `lane:` key (never a made-up `id:` key), and the state is compared
+    // case-insensitively after trim, with the normalized lowercase form
+    // reported back rather than whatever case the file happened to use.
+    const laneId = parsed.attrs.lane || fallbackId;
+    const rawState = typeof parsed.attrs.state === 'string' ? parsed.attrs.state.trim().toLowerCase() : '';
+    const state = parsed.malformed || !KNOWN_STATES.includes(rawState) ? 'unknown' : rawState;
+    const laneObj = {
+      id: laneId,
+      title: parsed.attrs.title || '',
+      state,
+      model: parsed.attrs.model || null,
+      runner: parsed.attrs.runner || null,
+      worktree: parsed.attrs.worktree || null,
+      review: parsed.attrs.review || null,
+      dependsOn: parsed.attrs.dependsOn || parsed.attrs.depends_on || null,
+      updated: parsed.attrs.updated || null,
+    };
+    if (parsed.malformed) {
+      laneObj.warning = 'malformed front matter';
+    }
+    lanes.push(laneObj);
+  }
+
+  const logsDir = path.join(resolved, 'logs');
+  let logs = [];
+  if (isExistingDir(logsDir)) {
+    let logFiles = listRegularFiles(logsDir, '.md', 'logs', warnings);
+    logFiles.sort((a, b) => a.localeCompare(b));
+    if (logFiles.length > MAX_LOG_FILES) {
+      truncated = true;
+      logFiles = logFiles.slice(0, MAX_LOG_FILES);
+    }
+    logs = logFiles.map((name) => {
+      const parsedName = parseLogFileName(name);
+      const logFilePath = path.join(logsDir, name);
+      // Title prefers the log file's own first "# " heading; the
+      // filename-derived title from parseLogFileName is only the fallback
+      // used when the file cannot be safely read (missing, refused, no
+      // heading of its own).
+      if (!isInsideDir(logFilePath, resolved)) return parsedName;
+      const logRead = readGuardedTreeFile(logFilePath, resolved, MAX_READ_BYTES);
+      if (logRead.warning) {
+        warnings.push(`logs/${name}: ${logRead.warning}`);
+        return parsedName;
+      }
+      if (logRead.text == null) return parsedName;
+      if (logRead.truncated) truncated = true;
+      const heading = firstHeading(logRead.text);
+      return heading ? { ...parsedName, title: heading } : parsedName;
+    });
+  }
+
+  sendJson(res, 200, {
+    runTreePath: resolved,
+    planPath,
+    lanes,
+    logs,
+    board,
+    truncated,
+    warnings,
+  });
+}
+
 /**
  * @param {import('node:http').ServerResponse} res
  * @param {ReturnType<typeof resolveDeps>} deps
@@ -1520,6 +1951,12 @@ export function handleLanePlannerRequest(req, res, rawDeps) {
   if (pathname === '/api/lane-planner/plan' && method === 'GET') {
     if (!enforceReadGuard(req, res, deps)) return true;
     handlePlan(res, url, deps).catch(fail);
+    return true;
+  }
+
+  if (pathname === '/api/lane-planner/run' && method === 'GET') {
+    if (!enforceReadGuard(req, res, deps)) return true;
+    handleRun(res, url, deps).catch(fail);
     return true;
   }
 
