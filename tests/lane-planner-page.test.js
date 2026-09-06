@@ -891,26 +891,63 @@ test('formatResetCountdown: formats future dates correctly (>= 24h, < 24h, zero-
   assert.equal(app.formatResetCountdown(future24h.toISOString(), base), 'resets in 1d 00h');
 });
 
-test('formatResetCountdown: returns unknown for null, undefined, past, or invalid inputs', async () => {
+test('formatResetCountdown: renders nothing extra (empty string) for null, undefined, past, or invalid inputs', async () => {
+  // Coordinator ruling (2026-09-06 plan critique, countdown): a past,
+  // missing, or invalid resetsAt renders nothing extra - '' - not a
+  // placeholder string like "unknown" (that word is reserved for
+  // poolBadgeInfo's own top-level "the pool state itself is unknown"
+  // case, a different thing from "no countdown to show").
   const app = await freshApp();
   const base = new Date('2026-09-06T12:00:00Z');
 
-  assert.equal(app.formatResetCountdown(null, base), 'unknown');
-  assert.equal(app.formatResetCountdown(undefined, base), 'unknown');
-  assert.equal(app.formatResetCountdown('not-a-date', base), 'unknown');
+  assert.equal(app.formatResetCountdown(null, base), '');
+  assert.equal(app.formatResetCountdown(undefined, base), '');
+  assert.equal(app.formatResetCountdown('not-a-date', base), '');
 
   // Past date
   const past = new Date(base.getTime() - 60000);
-  assert.equal(app.formatResetCountdown(past.toISOString(), base), 'unknown');
+  assert.equal(app.formatResetCountdown(past.toISOString(), base), '');
 
   // Exact same time (diffMs <= 0)
-  assert.equal(app.formatResetCountdown(base.toISOString(), base), 'unknown');
+  assert.equal(app.formatResetCountdown(base.toISOString(), base), '');
+});
+
+test('serverCountdownText: composes resetsFriendly/resetsCountdown the same way rules.js does, null when both absent', async () => {
+  const app = await freshApp();
+  assert.equal(app.serverCountdownText({ resetsFriendly: 'tomorrow at 9am', resetsCountdown: '14h 05m' }), 'tomorrow at 9am (14h 05m)');
+  assert.equal(app.serverCountdownText({ resetsFriendly: 'tomorrow at 9am', resetsCountdown: null }), 'tomorrow at 9am');
+  assert.equal(app.serverCountdownText({ resetsFriendly: null, resetsCountdown: '14h 05m' }), '14h 05m');
+  assert.equal(app.serverCountdownText({ resetsFriendly: null, resetsCountdown: null }), null);
+});
+
+test('poolBadgeInfo: prefers the server resetsFriendly/resetsCountdown text over a client re-derivation', async () => {
+  // Coordinator ruling (2026-09-06 plan critique, countdown): the badge
+  // shows the server's own resetsFriendly/resetsCountdown text when
+  // present, and only re-derives from resetsAt when the server sent
+  // neither.
+  const app = await freshApp();
+  const base = new Date();
+  const resetsAt = new Date(base.getTime() + 2 * 3600000 + 5 * 60000).toISOString();
+
+  app.state.status = {
+    providers: {
+      codex: {
+        windows: [{ key: 'primary', utilization: 100, resetsAt, resetsFriendly: 'today at 5pm', resetsCountdown: '2h 05m' }],
+      },
+    },
+  };
+  const withServerText = app.poolBadgeInfo('gpt-5.6-luna');
+  assert.equal(withServerText.countdown, 'today at 5pm (2h 05m)', 'expected the server text, not a client re-derivation from resetsAt');
 });
 
 test('poolBadgeInfo: returns text, countdown, and level based on pool status', async () => {
   const app = await freshApp();
   const base = new Date();
-  const resetsAt = new Date(base.getTime() + 2 * 3600000 + 5 * 60000).toISOString();
+  // +10s slack past the 2h05m mark: poolBadgeInfo's client re-derivation
+  // floors to the minute against `new Date()` at call time, not at setup
+  // time above, so sitting exactly on a minute boundary would be flaky
+  // under real scheduling jitter.
+  const resetsAt = new Date(base.getTime() + 2 * 3600000 + 5 * 60000 + 10000).toISOString();
 
   app.state.status = {
     providers: {
@@ -920,23 +957,35 @@ test('poolBadgeInfo: returns text, countdown, and level based on pool status', a
     },
   };
 
+  // No server resetsFriendly/resetsCountdown on this window, so
+  // poolBadgeInfo falls back to a client re-derivation from resetsAt.
   const badge = app.poolBadgeInfo('gpt-5.6-luna');
   assert.equal(badge.text, '100%');
   assert.equal(badge.level, 'full');
   assert.equal(badge.countdown, 'resets in 2h 05m');
 
-  // Unknown status returns countdown: 'unknown'
+  // Unknown status: text/level read 'unknown'; countdown renders nothing
+  // extra ('') since there is no resetsAt at all to report on.
   app.state.status = null;
   const unknownBadge = app.poolBadgeInfo('gpt-5.6-luna');
   assert.equal(unknownBadge.text, 'unknown');
-  assert.equal(unknownBadge.countdown, 'unknown');
+  assert.equal(unknownBadge.countdown, '');
   assert.equal(unknownBadge.level, 'unknown');
 });
 
-test('updateCountdownBadges: updates card countdown elements in DOM without mutating slots', async () => {
+test('tickCountdownNodes: writes each ref\'s current countdown text by reference, skips nodeless refs, never touches document.activeElement', async () => {
+  // Coordinator ruling (2026-09-06 plan critique, countdown): the tick
+  // writes textContent into nodes held by reference (no DOM query at
+  // all here) and never moves focus - this drives it directly against a
+  // stub node list, then asserts document.activeElement is untouched.
   const app = await freshApp();
   const base = new Date();
-  const resetsAt = new Date(base.getTime() + 90 * 60000).toISOString();
+  // +10s of slack past the 90-minute mark: formatResetCountdown floors to
+  // the minute against `new Date()` at call time (not at setup time
+  // above), so sitting exactly on a minute boundary makes this flaky
+  // under real scheduling jitter - the slack keeps the expected minute
+  // stable without weakening what the assertion below actually checks.
+  const resetsAt = new Date(base.getTime() + 90 * 60000 + 10000).toISOString();
 
   app.state.status = {
     providers: {
@@ -946,33 +995,32 @@ test('updateCountdownBadges: updates card countdown elements in DOM without muta
     },
   };
 
-  let updatedText = '';
-  const countdownSpan = {
+  let updatedText = null;
+  const node = {
     set textContent(val) { updatedText = val; },
     get textContent() { return updatedText; },
   };
-  const poolDiv = {
-    getAttribute(attr) { return attr === 'data-model-id' ? 'gpt-5.3-codex-spark' : null; },
-    querySelector(sel) { return sel === '.lp-card__pool-countdown' ? countdownSpan : null; },
-  };
+  const sentinelFocus = { tag: 'sentinel' };
+  globalThis.document.activeElement = sentinelFocus;
 
-  const origQSA = globalThis.document.querySelectorAll;
-  globalThis.document.querySelectorAll = (sel) => {
-    if (sel === '.lp-card__pool[data-model-id]') return [poolDiv];
-    return [];
-  };
+  const slotsBefore = JSON.stringify(app.state.slots);
+  app.tickCountdownNodes([
+    { modelId: 'gpt-5.3-codex-spark', node },
+    { modelId: 'no-such-model', node: null }, // must not throw
+    null, // must not throw
+  ]);
 
-  try {
-    const slotsBefore = JSON.stringify(app.state.slots);
-    app.updateCountdownBadges();
-    assert.equal(updatedText, 'resets in 1h 30m');
-    assert.equal(JSON.stringify(app.state.slots), slotsBefore, 'slots state must remain untouched');
-  } finally {
-    globalThis.document.querySelectorAll = origQSA;
-  }
+  assert.equal(updatedText, 'resets in 1h 30m');
+  assert.equal(JSON.stringify(app.state.slots), slotsBefore, 'slots state must remain untouched');
+  assert.equal(globalThis.document.activeElement, sentinelFocus, 'a countdown tick must never move focus');
 });
 
-test('swapSlotWithFallback: swaps model and effort, preserves other fields, records 0 overrides', async () => {
+test('swapSlotWithFallback: swap is a replace, clears the fallback field, preserves other fields, records 0 overrides', async () => {
+  // Coordinator ruling (2026-09-06 plan critique): a fallback swap
+  // replaces the slot's model/effort with the fallback's, and CLEARS the
+  // fallback field (it does not swap back to the replaced model) - so a
+  // fresh warning on the swapped-in model renders as an ordinary warning
+  // with only Keep anyway, never a second "Use fallback" button.
   const app = await freshApp();
   const slot = app.state.slots.writer[0];
   assert.ok(slot, 'expected initial writer slot');
@@ -989,10 +1037,10 @@ test('swapSlotWithFallback: swaps model and effort, preserves other fields, reco
   const swapped = app.swapSlotWithFallback(slot.uid);
   assert.equal(swapped, true);
 
-  // Model and effort swapped
+  // Model and effort take the fallback's values; fallback itself clears.
   assert.equal(slot.assigned.modelId, 'gemini-3.8-flash');
   assert.equal(slot.assigned.effort, 'high');
-  assert.deepEqual(slot.assigned.fallback, { modelId: 'gpt-5.6-luna', effort: 'medium' });
+  assert.equal(slot.assigned.fallback, null, 'expected the fallback field to clear (a swap is a replace, not a round trip)');
 
   // Other fields preserved
   assert.equal(slot.assigned.title, 'Special Lane Title');
@@ -1156,11 +1204,90 @@ test('loadPlanIntoBoard: loads parsed lanes into board and keeps title for unkno
   const emptySlot = app.state.slots.writer[0];
   assert.equal(emptySlot.assigned, null);
   assert.equal(emptySlot.title, 'Unknown Model Writer Lane');
+  // Coordinator ruling (2026-09-06 plan critique, unresolved imports):
+  // an unresolved lane's slot carries `unresolved: true`, distinguishing
+  // it from an ordinary blank slot (see renderSlot's note and
+  // buildLanesForUpdateMode's carry-through).
+  assert.equal(emptySlot.unresolved, true);
 
-  // Assigning a model to the empty slot preserves the kept title
+  // Assigning a model to the empty slot preserves the kept title and
+  // clears the unresolved flag - a real model landed on it.
   app.assignToSlot(emptySlot.uid, 'gpt-5.6-luna');
   assert.equal(emptySlot.assigned.modelId, 'gpt-5.6-luna');
   assert.equal(emptySlot.assigned.title, 'Unknown Model Writer Lane');
+  assert.equal(emptySlot.unresolved, false);
+});
+
+test('buildLayout (update mode): an unresolved import slot still gets a lane entry with a null modelId and unresolved: true', async () => {
+  // Coordinator ruling (2026-09-06 plan critique, unresolved imports):
+  // buildLayout in update mode carries an unresolved slot forward with
+  // unresolved: true and a null modelId so the server preserves that
+  // lane's block in the file instead of silently deleting it. New-plan
+  // mode has no existing file to preserve, so it never does this (an
+  // unresolved slot there simply contributes no lane, same as any other
+  // blank slot).
+  const app = await freshApp();
+  const parsed = {
+    title: 'Update Test',
+    lanes: [
+      { id: 'L0', role: 'writer', title: 'Recognized Writer', modelId: 'gpt-5.6-luna', effort: 'high' },
+      { id: 'L1', role: 'writer', title: 'Future Model Lane', modelId: null },
+    ],
+  };
+  app.loadPlanIntoBoard(parsed);
+
+  app.state.mode = 'new';
+  const newLayout = app.buildLayout();
+  assert.equal(
+    newLayout.lanes.some((l) => l.title === 'Future Model Lane'),
+    false,
+    'new-plan mode must never write out a lane for an unresolved slot',
+  );
+
+  app.state.mode = 'update';
+  app.state.existingPlanPath = '/Users/anthony/Projects/docs/PLAN-update-test.md';
+  app.state.existingPlanLanes = [];
+  const updateLayout = app.buildLayout();
+  const unresolvedLane = updateLayout.lanes.find((l) => l.title === 'Future Model Lane');
+  assert.ok(unresolvedLane, 'expected update mode to carry the unresolved slot forward as a lane entry');
+  assert.equal(unresolvedLane.modelId, null);
+  assert.equal(unresolvedLane.unresolved, true);
+  assert.equal(unresolvedLane.role, 'writer');
+
+  // The recognized lane next to it still writes out normally.
+  const recognizedLane = updateLayout.lanes.find((l) => l.title === 'Recognized Writer');
+  assert.ok(recognizedLane);
+  assert.equal(recognizedLane.modelId, 'gpt-5.6-luna');
+  assert.equal(recognizedLane.unresolved, undefined);
+});
+
+test('renderSlot source carries a visible "model not recognized" note for an unresolved slot', () => {
+  // DOM-only rendering (renderSlot appends into a document.createElement
+  // stub that does not capture children - see installMinimalDom's
+  // comment above), so this is a source check like the other
+  // DOM-dependent tests in this file, not a rendered-output assertion.
+  const { js } = readAll();
+  assert.match(js, /slot\.unresolved/, 'expected renderSlot to check the slot\'s unresolved flag');
+  assert.match(js, /Model not recognized/i, 'expected a visible "model not recognized" note in renderSlot');
+});
+
+test('the Write dialog requires the overwrite acknowledgement checkbox before Confirm when the loaded plan carries parse warnings', () => {
+  // Coordinator ruling (2026-09-06 plan critique, unresolved imports):
+  // same single overwrite checkbox as an existing-file overwrite (see
+  // updateConfirmAvailability), now also required whenever the most
+  // recently loaded plan's import still carries parse warnings.
+  const { js } = readAll();
+  assert.match(js, /importWarnings/, 'expected app.js to track the loaded plan\'s import warnings on state.writeDialog');
+  assert.match(
+    js,
+    /overwriteAckRequired\s*=\s*state\.writeDialog\.previewExists\s*\n?\s*\|\|\s*\(state\.writeDialog\.importWarnings/,
+    'expected updateConfirmAvailability to require the overwrite ack when import warnings are present, same as an existing-file overwrite',
+  );
+  assert.match(
+    js,
+    /importWarnings\.length/,
+    'expected showPreview to show the overwrite panel for import warnings even without an existing-file conflict',
+  );
 });
 
 test('mockPlan: returns plan matching settled interface shape', async () => {
@@ -1186,4 +1313,36 @@ test('mountRunView and fetchJson are callable and exportable', async () => {
   assert.equal(typeof app.fetchJson, 'function');
 
   assert.doesNotThrow(() => app.mountRunView(null));
+});
+
+test('computeDefaultRunTreePath: <targetDocsDir>/runs/<planId> when both are present, else null', async () => {
+  // Coordinator ruling (2026-09-06 plan critique, run view mount
+  // contract): mountRunView(container, { fetchJson, defaultRunTreePath })
+  // where defaultRunTreePath is <targetDocsDir>/runs/<planId> when the
+  // page has both, else null (see boot()'s call site).
+  const app = await freshApp();
+  assert.equal(
+    app.computeDefaultRunTreePath('/Users/anthony/Projects/docs', '2026-09-06-lane-planner'),
+    '/Users/anthony/Projects/docs/runs/2026-09-06-lane-planner',
+  );
+  assert.equal(app.computeDefaultRunTreePath('', '2026-09-06-lane-planner'), null);
+  assert.equal(app.computeDefaultRunTreePath('/Users/anthony/Projects/docs', ''), null);
+  assert.equal(app.computeDefaultRunTreePath(null, null), null);
+});
+
+test('boot wires mountRunView with fetchJson and a computeDefaultRunTreePath-derived defaultRunTreePath', () => {
+  // DOM-only (boot()'s own #run-view lookup returns null under
+  // installMinimalDom, so this is a source check like the other
+  // DOM-dependent tests in this file).
+  const { js } = readAll();
+  assert.match(
+    js,
+    /mountRunView\(runViewContainer,\s*\{\s*fetchJson,\s*defaultRunTreePath\s*\}\)/,
+    'expected boot() to call mountRunView with { fetchJson, defaultRunTreePath }',
+  );
+  assert.match(
+    js,
+    /computeDefaultRunTreePath\(state\.targetDocsDir,\s*state\.planId\)/,
+    'expected boot() to derive defaultRunTreePath from computeDefaultRunTreePath(state.targetDocsDir, state.planId)',
+  );
 });

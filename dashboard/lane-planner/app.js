@@ -37,6 +37,15 @@ export function mountRunView(container, options) {
   return null;
 }
 
+/** Coordinator ruling (2026-09-06 plan critique, run view mount contract):
+ * mountRunView's defaultRunTreePath is `<targetDocsDir>/runs/<planId>` when
+ * the page has both, else null. Pure so boot()'s wiring is unit testable
+ * without a real DOM. */
+export function computeDefaultRunTreePath(targetDocsDir, planId) {
+  if (!targetDocsDir || !planId) return null;
+  return `${targetDocsDir}/runs/${planId}`;
+}
+
 // ---------------------------------------------------------------------
 // Small helpers
 // ---------------------------------------------------------------------
@@ -819,6 +828,13 @@ const state = {
     // lanes will be rewritten" checkbox has been checked for that preview.
     titleDiffersPending: false,
     titleDiffersAcked: false,
+    // Coordinator ruling (2026-09-06 plan critique, unresolved imports):
+    // parse warnings from the most recent "Load this plan into the board"
+    // (see initWriteDialog's loadPlanToBoardBtn handler and
+    // loadPlanIntoBoard). Non-empty means the overwrite acknowledgement
+    // checkbox is required before Confirm, same as an existing-file
+    // overwrite (see updateConfirmAvailability and showPreview).
+    importWarnings: [],
   },
 };
 
@@ -846,6 +862,29 @@ function attachOptionalFields(lane, slot) {
   const agents = String(slot.assigned.agents || '').trim();
   if (agents) lane.agents = agents;
   return lane;
+}
+
+/** Coordinator ruling (2026-09-06 plan critique, unresolved imports): in
+ * update mode only, a slot imported from a plan whose model the catalog
+ * did not recognize (see loadPlanIntoBoard) still gets a lane entry - with
+ * a null modelId and `unresolved: true` - so the server preserves that
+ * lane's block in the file instead of the write silently deleting it
+ * (generator.js is adding that preservation on its own side). New-plan
+ * mode never calls this: there is no existing file whose block would
+ * otherwise be lost. Returns null for a slot that is neither assigned nor
+ * unresolved (an ordinary blank slot), which the caller skips. */
+function unresolvedLaneFor(role, slot, idFor) {
+  if (slot.assigned || !slot.unresolved) return null;
+  const title = slot.title || '';
+  return {
+    id: idFor(title),
+    role,
+    title,
+    modelId: null,
+    unresolved: true,
+    dependsOn: [],
+    _slotUid: slot.uid,
+  };
 }
 
 /** New-plan mode's lane-id assignment: purely positional (critics, then
@@ -976,7 +1015,11 @@ function buildLanesForUpdateMode() {
 
   const lanes = [];
   for (const slot of state.slots.critic) {
-    if (!slot.assigned) continue;
+    if (!slot.assigned) {
+      const unresolvedLane = unresolvedLaneFor('critic', slot, idFor);
+      if (unresolvedLane) lanes.push(unresolvedLane);
+      continue;
+    }
     const title = slot.assigned.title || 'Attack this plan';
     lanes.push(attachOptionalFields({
       id: idFor(title),
@@ -990,7 +1033,11 @@ function buildLanesForUpdateMode() {
     }, slot));
   }
   for (const slot of state.slots.writer) {
-    if (!slot.assigned) continue;
+    if (!slot.assigned) {
+      const unresolvedLane = unresolvedLaneFor('writer', slot, idFor);
+      if (unresolvedLane) lanes.push(unresolvedLane);
+      continue;
+    }
     const title = slot.assigned.title || '';
     lanes.push(attachOptionalFields({
       id: idFor(title),
@@ -1005,7 +1052,11 @@ function buildLanesForUpdateMode() {
     }, slot));
   }
   for (const slot of state.slots.researcher) {
-    if (!slot.assigned) continue;
+    if (!slot.assigned) {
+      const unresolvedLane = unresolvedLaneFor('researcher', slot, idFor);
+      if (unresolvedLane) lanes.push(unresolvedLane);
+      continue;
+    }
     const title = slot.assigned.title || '';
     lanes.push(attachOptionalFields({
       id: idFor(title),
@@ -1160,6 +1211,15 @@ function warningsForSlot(warnings, slotId) {
   return warnings.filter((w) => w.slotId === slotId);
 }
 
+/** Coordinator ruling (2026-09-06 plan critique): a fallback swap is a
+ * replace, not a round trip - the slot takes the fallback's model and
+ * effort, and the fallback field itself clears (not swapped back to the
+ * model just replaced). A fresh warning on the swapped-in model therefore
+ * renders as an ordinary warning with only Keep anyway (see
+ * renderWarningBadges, whose "Use fallback" button only appears when the
+ * slot still carries a fallback), and nothing here touches
+ * state.overrides - the swap resolves the warning organically rather than
+ * recording it as kept. */
 export function swapSlotWithFallback(slotUid) {
   const found = findSlot(slotUid);
   if (!found || !found.slot || !found.slot.assigned || !found.slot.assigned.fallback) return false;
@@ -1167,15 +1227,9 @@ export function swapSlotWithFallback(slotUid) {
   const fallback = assigned.fallback;
   if (!fallback.modelId) return false;
 
-  const prevModelId = assigned.modelId;
-  const prevEffort = assigned.effort;
-
   assigned.modelId = fallback.modelId;
   assigned.effort = fallback.effort || defaultEffortFor(modelById(fallback.modelId));
-  assigned.fallback = {
-    modelId: prevModelId,
-    effort: prevEffort,
-  };
+  assigned.fallback = null;
 
   announce(`Swapped to fallback ${modelById(assigned.modelId)?.label || assigned.modelId}`);
   renderAll();
@@ -1299,12 +1353,19 @@ function translateWireOverridesToStable(layout, wireOverrides) {
 // Pool badge rendering
 // ---------------------------------------------------------------------
 
+/** Coordinator ruling (2026-09-06 plan critique, countdown): this is the
+ * client-side fallback only, used when the server sent neither
+ * resetsFriendly nor resetsCountdown (see poolBadgeInfo, and rules.js's
+ * poolStateFor which carries those two straight off the status.json
+ * window). A past, missing, or invalid resetsAt renders nothing extra -
+ * '', never a placeholder string - since there is nothing true left to
+ * say about a reset that has already happened or was never known. */
 export function formatResetCountdown(resetsAt, now = new Date()) {
-  if (!resetsAt) return 'unknown';
+  if (!resetsAt) return '';
   const d = new Date(resetsAt);
-  if (Number.isNaN(d.getTime())) return 'unknown';
+  if (Number.isNaN(d.getTime())) return '';
   const diffMs = d.getTime() - now.getTime();
-  if (diffMs <= 0) return 'unknown';
+  if (diffMs <= 0) return '';
   const diffMins = Math.floor(diffMs / 60000);
   const hours = Math.floor(diffMins / 60);
   const mins = diffMins % 60;
@@ -1316,16 +1377,32 @@ export function formatResetCountdown(resetsAt, now = new Date()) {
   return `resets in ${hours}h ${String(mins).padStart(2, '0')}m`;
 }
 
+/** Coordinator ruling (2026-09-06 plan critique, countdown): prefers the
+ * server's own precomputed resetsFriendly/resetsCountdown text (see
+ * rules.js's poolStateFor and pushPoolWarnings, which compose them the
+ * same way: "<friendly>" or "<friendly> (<countdown>)") over a client
+ * re-derivation, since the server can know things a client clock cannot
+ * (partial windows, provider-specific reset semantics). Returns null
+ * when the server sent neither, so the caller knows to fall back to
+ * formatResetCountdown(resetsAt) instead. */
+export function serverCountdownText(state_) {
+  if (state_.resetsFriendly && state_.resetsCountdown) return `${state_.resetsFriendly} (${state_.resetsCountdown})`;
+  if (state_.resetsFriendly) return state_.resetsFriendly;
+  if (state_.resetsCountdown) return state_.resetsCountdown;
+  return null;
+}
+
 export function poolBadgeInfo(modelId) {
-  let state_ = { percent: null, resetsAt: null, unknown: true, reason: '' };
+  let state_ = { percent: null, resetsAt: null, unknown: true, reason: '', resetsFriendly: null, resetsCountdown: null };
   try {
     state_ = poolStateFor(modelId, state.status);
   } catch {
-    state_ = { percent: null, resetsAt: null, unknown: true, reason: 'rules module error' };
+    state_ = { percent: null, resetsAt: null, unknown: true, reason: 'rules module error', resetsFriendly: null, resetsCountdown: null };
   }
-  const countdown = formatResetCountdown(state_.resetsAt);
+  const fromServer = serverCountdownText(state_);
+  const countdown = fromServer !== null ? fromServer : formatResetCountdown(state_.resetsAt);
   if (state_.unknown || state_.percent === null || state_.percent === undefined) {
-    return { text: 'unknown', countdown: 'unknown', level: 'unknown' };
+    return { text: 'unknown', countdown, level: 'unknown' };
   }
   const pct = Math.round(state_.percent);
   let level = 'ok';
@@ -1334,16 +1411,46 @@ export function poolBadgeInfo(modelId) {
   return { text: `${pct}%`, countdown, level };
 }
 
-export function updateCountdownBadges() {
-  const elements = document.querySelectorAll('.lp-card__pool[data-model-id]');
-  for (const poolEl of elements) {
-    const modelId = poolEl.getAttribute('data-model-id');
-    const countdownEl = poolEl.querySelector('.lp-card__pool-countdown');
-    if (modelId && countdownEl) {
-      const badge = poolBadgeInfo(modelId);
-      countdownEl.textContent = badge.countdown;
-    }
+// Coordinator ruling (2026-09-06 plan critique, countdown): the ticking
+// countdown writes textContent into the DOM nodes renderTray already
+// built for it - held here by reference - rather than re-querying the
+// DOM every tick. renderTray refreshes this list every time it rebuilds
+// the tray (the old nodes it replaces are simply dropped); renderBoard
+// cancels whatever tick is running against the previous list and starts
+// a fresh one against this one, so a tick never writes into a detached
+// node and no render ever accumulates a second timer. The tick period
+// matches pollStatus's own interval (see boot()) rather than inventing a
+// faster cadence, so this folds into the existing 60 second poll instead
+// of running alongside a second one.
+const COUNTDOWN_TICK_MS = 60000;
+let countdownNodeRefs = [];
+let countdownTimerHandle = null;
+
+/** Pure(-ish) tick body, exported so a test can drive it directly against
+ * a stub node list without a real timer or a rendered DOM: writes each
+ * ref's current pool countdown text into `ref.node.textContent` and
+ * nothing else - no re-render, no focus change, no DOM query. */
+export function tickCountdownNodes(nodeRefs) {
+  for (const ref of nodeRefs || []) {
+    if (!ref || !ref.node || !ref.modelId) continue;
+    ref.node.textContent = poolBadgeInfo(ref.modelId).countdown;
   }
+}
+
+function updateCountdownBadges() {
+  tickCountdownNodes(countdownNodeRefs);
+}
+
+/** Called by renderBoard (see below) on every render: cancels the
+ * previous tick (if any) so it can never fire again against nodes this
+ * render just replaced, then starts a fresh one against whatever
+ * renderTray most recently populated `countdownNodeRefs` with. */
+function restartCountdownTick() {
+  if (countdownTimerHandle !== null) {
+    clearInterval(countdownTimerHandle);
+    countdownTimerHandle = null;
+  }
+  countdownTimerHandle = setInterval(updateCountdownBadges, COUNTDOWN_TICK_MS);
 }
 
 // ---------------------------------------------------------------------
@@ -1458,6 +1565,10 @@ function assignToSlot(uid, modelId) {
       ? (prev?.reviewer || { modelId: DEFAULTS.reviewer.modelId, effort: DEFAULTS.reviewer.effort })
       : undefined,
   };
+  // A real model just landed on this slot, so it is no longer an
+  // unresolved import (see loadPlanIntoBoard) - clear the flag so its
+  // "model not recognized" note (renderSlot) does not linger.
+  found.slot.unresolved = false;
   announce(`${model ? model.label : modelId} assigned to a ${found.role} slot`);
 }
 
@@ -1470,9 +1581,18 @@ function renderTray() {
   if (!tray) return;
   const focusKey = currentFocusKey();
   tray.innerHTML = '';
+  // Coordinator ruling (2026-09-06 plan critique, countdown): a fresh
+  // list every render, replacing whatever the previous render left in
+  // countdownNodeRefs - the nodes it named are about to be discarded
+  // along with the tray's own innerHTML above, so the tick must never
+  // hold onto them past this point (renderBoard restarts the tick
+  // against this fresh list once the render pass finishes).
+  const freshCountdownRefs = [];
   for (const model of MODELS) {
     const badge = poolBadgeInfo(model.id);
     const pressed = state.selectedCardId === model.id;
+    const countdownSpan = el('span', { class: 'lp-card__pool-countdown', text: badge.countdown });
+    freshCountdownRefs.push({ modelId: model.id, node: countdownSpan });
     const card = el('div', {
       class: 'lp-card',
       role: 'option',
@@ -1510,11 +1630,12 @@ function renderTray() {
       el('div', { class: 'lp-card__meta', text: `${model.runtime}${model.coordinatorOnly ? ', coordinator only' : ''}` }),
       el('div', { class: 'lp-card__pool', 'data-level': badge.level, 'data-model-id': model.id }, [
         el('span', { class: 'lp-card__pool-pct', text: badge.text }),
-        el('span', { class: 'lp-card__pool-countdown', text: badge.countdown }),
+        countdownSpan,
       ]),
     ]);
     tray.appendChild(card);
   }
+  countdownNodeRefs = freshCountdownRefs;
   restoreFocus(focusKey);
 }
 
@@ -1745,6 +1866,13 @@ function renderSlot(slot, role, warnings, laneId) {
   if (!slot.assigned) {
     const label = slot.title ? `Empty ${role} slot (${slot.title})` : `Empty ${role} slot`;
     container.appendChild(el('span', { text: label }));
+    if (slot.unresolved) {
+      // Coordinator ruling (2026-09-06 plan critique, unresolved imports):
+      // a visible note, not just the empty-slot label, so it is obvious
+      // this slot came from an import whose model the catalog did not
+      // recognize rather than one the user simply has not filled in yet.
+      container.appendChild(el('span', { class: 'lp-slot__unresolved-note', role: 'note', text: 'Model not recognized - drop a card here to assign one.' }));
+    }
     slotRegistry.set(slot.uid, container);
     return container;
   }
@@ -2046,6 +2174,12 @@ function renderIntegrationColumn(layout, warnings) {
 }
 
 function renderBoard() {
+  // Coordinator ruling (2026-09-06 plan critique, countdown): every board
+  // render cancels whatever countdown tick was running against the
+  // previous render's tray nodes and starts a fresh one against the
+  // current renderTray() call's nodes (renderAll always calls renderTray
+  // before renderBoard, so countdownNodeRefs is already current by now).
+  restartCountdownTick();
   const layout = buildLayout();
   let warnings = [];
   try {
@@ -2548,8 +2682,17 @@ export function loadPlanIntoBoard(parsed) {
     if (!state.slots[lane.role]) continue;
     const slot = makeSlot(lane.role);
     if (!lane.modelId || !modelById(lane.modelId)) {
+      // Coordinator ruling (2026-09-06 plan critique, unresolved imports):
+      // a parsed lane whose model the catalog does not recognize keeps its
+      // slot - with the imported title and a visible "model not
+      // recognized" note (see renderSlot) - rather than being dropped
+      // silently. `unresolved` distinguishes this from an ordinary blank
+      // slot with no title, both for that note and for buildLayout in
+      // update mode (see buildLanesForUpdateMode), which must carry it
+      // forward with a null modelId so the server preserves its block.
       slot.title = lane.title || '';
       slot.assigned = null;
+      slot.unresolved = true;
     } else {
       slot.assigned = {
         modelId: lane.modelId,
@@ -2808,11 +2951,19 @@ function initWriteDialog() {
    * checkbox. */
   function updateConfirmAvailability() {
     if (!confirmBtn) return;
+    // Coordinator ruling (2026-09-06 plan critique, unresolved imports):
+    // the overwrite acknowledgement checkbox gates Confirm whenever the
+    // latest preview reported an existing file OR the currently loaded
+    // plan import still carries parse warnings - same single checkbox,
+    // same reasoning as an ordinary overwrite (see showPreview, which
+    // shows the panel and its message for either reason).
+    const overwriteAckRequired = state.writeDialog.previewExists
+      || (state.writeDialog.importWarnings && state.writeDialog.importWarnings.length > 0);
     if (firstUntitledLaneLabel()) {
       confirmBtn.setAttribute('disabled', '');
     } else if (state.mode === 'update' && !state.existingPlanPath) {
       confirmBtn.setAttribute('disabled', '');
-    } else if (state.writeDialog.previewExists && !state.writeDialog.overwriteAcked) {
+    } else if (overwriteAckRequired && !state.writeDialog.overwriteAcked) {
       confirmBtn.setAttribute('disabled', '');
     } else if (state.writeDialog.titleDiffersPending && !state.writeDialog.titleDiffersAcked) {
       confirmBtn.setAttribute('disabled', '');
@@ -2971,8 +3122,15 @@ function initWriteDialog() {
     const parsed = parsePlanLanes(markdown);
     const laneCount = Array.isArray(parsed.lanes) ? parsed.lanes.length : 0;
     if (isBoardNotEmpty()) {
-      const confirmed = await confirmDialog(`Replace current board with the ${laneCount} lanes from this plan?`, {
-        okText: 'Replace board',
+      // Bug fix (2026-09-06 merge review): confirmDialog takes a single
+      // { title, message, confirmLabel } object (see dialogs.js) - the
+      // previous call here passed a bare string plus an unrecognized
+      // `okText` option, so the confirmation text and button label were
+      // both silently dropped in favor of the generic defaults.
+      const confirmed = await confirmDialog({
+        title: 'Replace current board',
+        message: `Replace current board with the ${laneCount} lanes from this plan?`,
+        confirmLabel: 'Replace board',
       });
       if (!confirmed) {
         setStatus('Import cancelled.');
@@ -2980,6 +3138,12 @@ function initWriteDialog() {
       }
     }
     loadPlanIntoBoard(parsed);
+    // Coordinator ruling (2026-09-06 plan critique, unresolved imports):
+    // remember this import's parse warnings so the Write dialog can both
+    // show them (already handled below) and require the overwrite
+    // acknowledgement checkbox before Confirm while any remain (see
+    // showPreview and updateConfirmAvailability).
+    state.writeDialog.importWarnings = Array.isArray(parsed.warnings) ? parsed.warnings : [];
     if (parsed.warnings && parsed.warnings.length && loadPlanWarnings && loadPlanWarningsList) {
       loadPlanWarningsList.innerHTML = '';
       parsed.warnings.forEach((w) => {
@@ -3096,10 +3260,23 @@ function initWriteDialog() {
     state.writeDialog.previewExists = !!data.exists;
     state.writeDialog.overwriteAcked = false;
     if (overwriteAckCheckbox) overwriteAckCheckbox.checked = false;
+    // Coordinator ruling (2026-09-06 plan critique, unresolved imports): the
+    // same overwrite panel and checkbox also cover a loaded plan's parse
+    // warnings (see loadPlanToBoardBtn and updateConfirmAvailability),
+    // shown even when this preview itself reports no existing-file
+    // conflict, so there is a visible checkbox for the user to satisfy.
+    const importWarnings = state.writeDialog.importWarnings || [];
     if (overwriteWarning) {
       if (data.exists) {
         if (overwriteWarningText) {
-          overwriteWarningText.textContent = `This will overwrite an existing file: ${data.targetPath}`;
+          overwriteWarningText.textContent = importWarnings.length
+            ? `This will overwrite an existing file: ${data.targetPath}. The loaded plan also had ${importWarnings.length} parse warning(s); review them above.`
+            : `This will overwrite an existing file: ${data.targetPath}`;
+        }
+        overwriteWarning.removeAttribute('hidden');
+      } else if (importWarnings.length) {
+        if (overwriteWarningText) {
+          overwriteWarningText.textContent = `The loaded plan had ${importWarnings.length} parse warning(s); review them above before writing.`;
         }
         overwriteWarning.removeAttribute('hidden');
       } else {
@@ -3404,15 +3581,19 @@ async function boot() {
   const runViewContainer = document.getElementById('run-view');
   if (runViewContainer) {
     try {
-      mountRunView(runViewContainer, { fetchJson });
+      const defaultRunTreePath = computeDefaultRunTreePath(state.targetDocsDir, state.planId);
+      mountRunView(runViewContainer, { fetchJson, defaultRunTreePath });
     } catch {
       // Graceful isolation
     }
   }
+  // renderAll() -> renderBoard() already starts the countdown tick (see
+  // restartCountdownTick) at the same COUNTDOWN_TICK_MS/60000 cadence as
+  // pollStatus below - one interval per concern, both on the existing 60
+  // second poll's cadence, per the coordinator's 2026-09-06 ruling.
   renderAll();
   await pollStatus();
   setInterval(pollStatus, 60000);
-  setInterval(updateCountdownBadges, 60000);
 }
 
 boot();
