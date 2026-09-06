@@ -122,7 +122,16 @@ export const WORK_ORDER_PREAMBLE = workOrderPreambleFor(
  * defensively rather than rendering a broken header or setup block.
  */
 function isUsableLane(lane) {
-  return !!(lane && lane.id != null && lane.id !== '' && lane.modelId != null && lane.modelId !== '');
+  if (!lane || lane.id == null || lane.id === '') return false;
+  // An unresolved lane (its label matched no known model, or its
+  // Setup line was missing entirely) still keeps its place: it is not
+  // dropped from the layout, and it still counts toward the
+  // integration lane's Depends on line, even though it carries no
+  // modelId. renderLanesPatch special-cases it to leave the existing
+  // setup block untouched rather than trying to render one from a
+  // null model.
+  if (lane.unresolved) return true;
+  return lane.modelId != null && lane.modelId !== '';
 }
 
 /**
@@ -859,7 +868,7 @@ export function renderLanesPatch(existingPlanText, layout) {
   }
 
   const headerRegex = LANE_HEADER_RE;
-  const report = { updated: [], appended: [], flaggedMissing: [], titleDiffers: [] };
+  const report = { updated: [], appended: [], flaggedMissing: [], titleDiffers: [], unresolved: [] };
   const editRanges = [];
 
   const lanesHeadingIndex = lines.findIndex((line, i) => !fenced[i] && /^## Lanes\s*$/.test(line));
@@ -903,6 +912,19 @@ export function renderLanesPatch(existingPlanText, layout) {
       }
       if (lane.title !== header.title) {
         report.titleDiffers.push(lane.id);
+      }
+
+      if (lane.unresolved) {
+        // The label never resolved to a known model (or the Setup
+        // line was missing when this lane was parsed): there is
+        // nothing safe to regenerate, so the existing setup block is
+        // left completely untouched, byte for byte, rather than
+        // risking a rewrite built from a null model. It is still
+        // reported, distinctly from "updated", and it still counted
+        // toward the integration lane's Depends on line above via
+        // isUsableLane/normalizeIntegrationDependsOn.
+        report.unresolved.push(lane.id);
+        return;
       }
 
       const boundary = h + 1 < headers.length ? headers[h + 1].index : lanesRegionEnd;
@@ -974,7 +996,9 @@ export function renderLanesPatch(existingPlanText, layout) {
       editRanges.push({ start: regionStart, end: regionStart, replacementLines: ['', `Runner: ${normalizedLayout.runner}`] });
     }
 
-    const newLanes = layoutLanes.filter((lane) => !headers.some((header) => header.number === laneNumber(lane.id)));
+    const newLanes = layoutLanes.filter(
+      (lane) => !lane.unresolved && !headers.some((header) => header.number === laneNumber(lane.id))
+    );
     if (newLanes.length > 0) {
       const appendedBlockLines = [];
       for (const lane of newLanes) {
@@ -1305,6 +1329,36 @@ function modelIdFromLabel(rawLabel) {
 }
 
 /**
+ * Extracts an effort embedded in a label or id string, either as a
+ * trailing parenthetical note (e.g. "Gemini 3.8 Flash (High)") or as
+ * an agy-style hyphenated suffix (e.g. "gemini-3.8-flash-high").
+ * Returns the lowercased effort ("low", "medium", "high", "xhigh", or
+ * "max"), or null if the string carries no such embedded effort. This
+ * embedded effort takes priority over any effort stated separately on
+ * the Setup line, since it is part of the alias itself.
+ */
+function effortSuffixFromLabel(rawLabel) {
+  if (!rawLabel || typeof rawLabel !== 'string') return null;
+  const trimmed = rawLabel.trim();
+  if (!trimmed) return null;
+
+  const parenMatch = /\(([^)]*)\)\s*$/.exec(trimmed);
+  if (parenMatch) {
+    const inner = parenMatch[1].trim().toLowerCase();
+    if (/^(?:low|medium|high|xhigh|max)$/.test(inner)) {
+      return inner;
+    }
+  }
+
+  const suffixMatch = /-(low|medium|high|xhigh|max)$/i.exec(trimmed);
+  if (suffixMatch) {
+    return suffixMatch[1].toLowerCase();
+  }
+
+  return null;
+}
+
+/**
  * Extracts a modelId and effort from a reviewer clause such as:
  * "Claude/Opus 5 · high at Lane 6"
  * "Claude/Opus 5 · high completion review of the cumulative diff"
@@ -1493,6 +1547,7 @@ export function parsePlanLanes(planText) {
     let fallback = null;
     let runtime = null;
     let reviewTier = null;
+    let unresolved = false;
 
     if (setupIndex !== -1) {
       const setupContent = lines[setupIndex].replace(/^Setup:\s*/, '').trim();
@@ -1531,7 +1586,8 @@ export function parsePlanLanes(planText) {
           if (!fbId) {
             warnings.push(`Lane ${laneId}: unknown fallback model label "${fbModelStr}"`);
           }
-          fallback = { modelId: fbId, effort: fbEffortStr || 'high' };
+          const fbLabelEffort = effortSuffixFromLabel(fbModelStr);
+          fallback = { modelId: fbId, effort: fbLabelEffort || fbEffortStr || 'high' };
         }
       }
 
@@ -1545,9 +1601,18 @@ export function parsePlanLanes(planText) {
       modelId = modelIdFromLabel(modelLabel);
       if (!modelId) {
         warnings.push(`Lane ${laneId}: unknown model label "${modelLabel}"`);
+        unresolved = true;
+      }
+      // An effort embedded in the label itself (a parenthetical note or
+      // an agy-style hyphenated suffix) wins over an effort stated
+      // separately on the Setup line.
+      const labelEffort = effortSuffixFromLabel(modelLabel);
+      if (labelEffort) {
+        effort = labelEffort;
       }
     } else {
       warnings.push(`Lane ${laneId}: missing Setup line`);
+      unresolved = true;
     }
 
     // Locate keyed setup block lines: Worktree, Depends on, Agents, Reviewers, Hygiene
@@ -1581,10 +1646,11 @@ export function parsePlanLanes(planText) {
     // Parse Reviewers line
     let reviewer = null;
     let completionReviewer = null;
+    let ctrlText = '';
     if (reviewersLine) {
       const ctrlMatch = /controller=([^;]+)/i.exec(reviewersLine);
       const indMatch = /independent=([^;]+)/i.exec(reviewersLine);
-      const ctrlText = ctrlMatch ? ctrlMatch[1].trim() : '';
+      ctrlText = ctrlMatch ? ctrlMatch[1].trim() : '';
       const indText = indMatch ? indMatch[1].trim() : '';
 
       if (ctrlText.toLowerCase().includes('completion review')) {
@@ -1597,11 +1663,39 @@ export function parsePlanLanes(planText) {
       }
     }
 
+    // The controller line's job is to name the coordinator model that
+    // reads the diff on landing, not this lane's own reviewer; but
+    // when it names no model at all (no Reviewers line, or an empty
+    // controller field) and the Setup line's own Review: field still
+    // says "controller", the plan's cues say this lane does get a
+    // controller-level review even though nobody wrote its reviewer
+    // down, so the reviewer is derived from DEFAULTS rather than left
+    // null (which would silently downgrade the review tier to "none"
+    // on the next render).
+    if (!reviewer && !completionReviewer && reviewTier === 'controller') {
+      const ctrlModel = ctrlText ? extractReviewerModel(ctrlText) : null;
+      if (!ctrlModel) {
+        reviewer = { ...DEFAULTS.reviewer };
+      }
+    }
+
     // Infer role
     const isReadOnly = worktree ? /read-only/i.test(worktree) : false;
     const isAttackTitle = /^attack this plan$/i.test(laneTitle);
     const isIntegrationTitle = /^integration$/i.test(laneTitle);
     const isSharedWorktree = worktree ? /shared,\s*single writer/i.test(worktree) : false;
+    // The researcher signal must be explicit: a title naming research,
+    // or a Reviewers line that mentions research (e.g. a note that
+    // this lane's work is a research spike). A review tier of "none"
+    // or a missing independent reviewer is not this signal on its own
+    // - a real writer lane can carry either (see the Documentation
+    // lane in the real plan fixture, whose Review: field is
+    // "controller" with independent=none; and nothing rules out a
+    // writer lane whose Setup line reads Review: none). Everything
+    // that is not critic or integration, and does not carry this
+    // explicit research signal, is a writer.
+    const isResearchTitle = /research/i.test(laneTitle);
+    const isResearchReviewers = reviewersLine ? /research/i.test(reviewersLine) : false;
 
     let role;
     if (isAttackTitle || isReadOnly) {
@@ -1612,6 +1706,8 @@ export function parsePlanLanes(planText) {
         completionReviewer = reviewer;
         reviewer = null;
       }
+    } else if (isResearchTitle || isResearchReviewers) {
+      role = ROLES.RESEARCHER;
     } else {
       role = ROLES.WRITER;
     }
@@ -1670,6 +1766,7 @@ export function parsePlanLanes(planText) {
       hygiene,
       ownedPaths,
       hasWorkOrder,
+      unresolved,
     });
   }
 
@@ -1706,13 +1803,17 @@ export function layoutFromParsedPlan(
     } else {
       l.fallback = null;
     }
+    // ownedPaths and reviewer are carried for every role, never only
+    // for writers: a role never loses parsed data it happened to
+    // carry (a researcher lane may own paths too, and a critic or
+    // integration lane's reviewer, if the file named one, is kept
+    // rather than silently dropped on round trip).
+    l.ownedPaths = Array.isArray(lane.ownedPaths) ? [...lane.ownedPaths] : [];
+    if (lane.reviewer) {
+      l.reviewer = { ...lane.reviewer };
+    }
     if (lane.role === ROLES.CRITIC) {
       l.readOnly = true;
-    } else if (lane.role === ROLES.WRITER) {
-      l.ownedPaths = Array.isArray(lane.ownedPaths) ? [...lane.ownedPaths] : [];
-      if (lane.reviewer) {
-        l.reviewer = { ...lane.reviewer };
-      }
     } else if (lane.role === ROLES.INTEGRATION) {
       if (lane.completionReviewer) {
         l.completionReviewer = { ...lane.completionReviewer };
@@ -1723,6 +1824,9 @@ export function layoutFromParsedPlan(
     }
     if (lane.agents && lane.agents !== 'none') {
       l.agents = lane.agents;
+    }
+    if (lane.unresolved) {
+      l.unresolved = true;
     }
     return l;
   });

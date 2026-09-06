@@ -2138,3 +2138,297 @@ test('parsePlanLanes and layoutFromParsedPlan output never contains an em dash o
   assertNoEmOrEnDash(JSON.stringify(layout), 'layoutFromParsedPlan JSON output');
 });
 
+// ---------------------------------------------------------------------
+// Completion review round 2 corrections: label aliases (ruling 3),
+// unresolved model lanes (ruling 4), role inference (ruling 22), and
+// ownedPaths fence scanning (ruling 27).
+// ---------------------------------------------------------------------
+
+test('parsePlanLanes resolves label aliases in order (catalog label, effort-suffixed label, bare id, agy-style id), with an effort embedded in the label winning over a conflicting Setup line effort', () => {
+  const planText = [
+    '# Alias Test',
+    '',
+    '## Lanes',
+    '',
+    'Runner: coordinator',
+    '',
+    '### Lane 0: Agy style bare id',
+    '',
+    'Setup: gemini-3.8-flash-high · Lane: Codex · Review: none',
+    'Worktree: /Users/anthony/.claude/worktrees/test/L0',
+    'Depends on: none',
+    '',
+    '### Lane 1: Effort suffixed label conflicting with the Setup line effort',
+    '',
+    'Setup: Gemini 3.8 Flash (High) · low · Lane: Antigravity · Review: none',
+    'Worktree: /Users/anthony/.claude/worktrees/test/L1',
+    'Depends on: none',
+    '',
+    '### Lane 2: Bare catalog id',
+    '',
+    'Setup: gemini-3.8-flash · high · Lane: Claude · Review: none',
+    'Worktree: /Users/anthony/.claude/worktrees/test/L2',
+    'Depends on: none',
+    '',
+    '### Lane 3: Plain catalog label',
+    '',
+    'Setup: Gemini 3.8 Flash · high · Lane: Claude · Review: none',
+    'Worktree: /Users/anthony/.claude/worktrees/test/L3',
+    'Depends on: none',
+    '',
+  ].join('\n');
+
+  const parsed = parsePlanLanes(planText);
+  assert.deepStrictEqual(parsed.warnings, []);
+  assert.strictEqual(parsed.lanes.length, 4);
+  assert.deepStrictEqual(
+    parsed.lanes.map((l) => [l.modelId, l.effort]),
+    [
+      ['gemini-3.8-flash', 'high'],
+      ['gemini-3.8-flash', 'high'],
+      ['gemini-3.8-flash', 'high'],
+      ['gemini-3.8-flash', 'high'],
+    ]
+  );
+});
+
+function extractLaneBlock(text, headerPrefix, nextHeaderPrefix) {
+  const start = text.indexOf(headerPrefix);
+  assert.ok(start !== -1, `${headerPrefix} not found`);
+  const afterStart = nextHeaderPrefix ? text.indexOf(nextHeaderPrefix, start) : -1;
+  return afterStart === -1 ? text.slice(start) : text.slice(start, afterStart);
+}
+
+test('an unresolved model lane keeps its place: layoutFromParsedPlan does not drop it, its setup block is preserved byte for byte on patch, and the integration lane\'s Depends on line is never shortened', () => {
+  const planText = [
+    '# Unresolved Model Test',
+    '',
+    '## Lanes',
+    '',
+    'Runner: coordinator',
+    '',
+    '### Lane 0: Good writer',
+    '',
+    'Setup: Sonnet 5 · high · Lane: Claude · Review: controller',
+    '  Claude: Sonnet 5 · high',
+    '  Codex: (not used for this lane)',
+    '  Antigravity: (not used for this lane)',
+    'Worktree: /Users/anthony/.claude/worktrees/test/L0',
+    'Depends on: none',
+    'Agents: none',
+    'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=Claude/Opus 5 · high',
+    'Hygiene: none',
+    '',
+    '### Lane 1: Mystery writer',
+    '',
+    'Setup: Super-Model-X · high · Lane: Claude · Review: controller',
+    '  Claude: Super-Model-X · high',
+    '  Codex: (not used for this lane)',
+    '  Antigravity: (not used for this lane)',
+    'Worktree: /Users/anthony/.claude/worktrees/test/L1',
+    'Depends on: none',
+    'Agents: none',
+    'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=none',
+    'Hygiene: none',
+    '',
+    '### Lane 2: Integration',
+    '',
+    'Setup: Fable 5.1 · high · Lane: Claude · Review: controller + independent',
+    '  Claude: Fable 5.1 · high',
+    '  Codex: (not used for this lane)',
+    '  Antigravity: (not used for this lane)',
+    'Worktree: shared, single writer',
+    'Depends on: L0, L1',
+    'Agents: none',
+    'Reviewers: controller=Claude/Opus 5 · high completion review of the cumulative diff; independent=none',
+    'Hygiene: none',
+    '',
+  ].join('\n');
+
+  const parsed = parsePlanLanes(planText);
+  assert.strictEqual(parsed.lanes.length, 3);
+  const mystery = parsed.lanes[1];
+  assert.strictEqual(mystery.id, 'L1');
+  assert.strictEqual(mystery.modelId, null);
+  assert.strictEqual(mystery.unresolved, true);
+  assert.ok(parsed.warnings.some((w) => w.includes('Super-Model-X')));
+
+  const layout = layoutFromParsedPlan(parsed, {
+    title: 'Unresolved Model Test',
+    planId: 'unresolved-test',
+    targetDocsDir: '/Users/anthony/Projects/docs',
+  });
+  // layoutFromParsedPlan keeps the unresolved lane rather than dropping it.
+  assert.deepStrictEqual(layout.lanes.map((l) => l.id), ['L0', 'L1', 'L2']);
+  const layoutMystery = layout.lanes.find((l) => l.id === 'L1');
+  assert.strictEqual(layoutMystery.unresolved, true);
+  assert.strictEqual(layoutMystery.modelId, null);
+
+  const { text, report } = renderLanesPatch(planText, layout);
+
+  // The unresolved lane is reported distinctly from "updated", and its
+  // setup block is byte for byte identical to the original.
+  assert.deepStrictEqual(report.unresolved, ['L1']);
+  assert.ok(!report.updated.includes('L1'));
+  const originalBlock = extractLaneBlock(planText, '### Lane 1: Mystery writer', '### Lane 2: Integration');
+  const patchedBlock = extractLaneBlock(text, '### Lane 1: Mystery writer', '### Lane 2: Integration');
+  assert.strictEqual(patchedBlock, originalBlock);
+
+  // The integration lane's Depends on line still names both other
+  // lanes, including the unresolved one: it is never shortened.
+  const integrationBlock = extractLaneBlock(text, '### Lane 2: Integration', null);
+  assert.ok(integrationBlock.includes('Depends on: L0, L1'), 'Depends on line was shortened');
+});
+
+test('parsePlanLanes infers researcher role only from an explicit signal: a research title, or a Reviewers line that mentions research; a plain writer lane with Review: none and no reviewer is still a writer', () => {
+  const planText = [
+    '# Researcher Role Test',
+    '',
+    '## Lanes',
+    '',
+    'Runner: coordinator',
+    '',
+    '### Lane 0: Research pool data',
+    '',
+    'Setup: Sonnet 5 · high · Lane: Claude · Review: none',
+    'Worktree: /Users/anthony/.claude/worktrees/test/L0',
+    'Depends on: none',
+    '',
+    '### Lane 1: A writer whose Reviewers line mentions research',
+    '',
+    'Setup: Sonnet 5 · high · Lane: Claude · Review: controller',
+    'Worktree: /Users/anthony/.claude/worktrees/test/L1',
+    'Depends on: none',
+    'Reviewers: controller=none; independent=none, this is a research spike',
+    '',
+    '### Lane 2: Writer with Review none and no reviewer at all',
+    '',
+    'Setup: Sonnet 5 · high · Lane: Claude · Review: none',
+    'Worktree: /Users/anthony/.claude/worktrees/test/L2',
+    'Depends on: none',
+    '',
+  ].join('\n');
+
+  const parsed = parsePlanLanes(planText);
+  assert.strictEqual(parsed.lanes.length, 3);
+  assert.strictEqual(parsed.lanes[0].role, 'researcher');
+  assert.strictEqual(parsed.lanes[1].role, 'researcher');
+  // No explicit research signal (title or Reviewers line) here, even
+  // though the Setup line reads Review: none and there is no
+  // reviewer: this is still a writer, not a researcher.
+  assert.strictEqual(parsed.lanes[2].role, 'writer');
+});
+
+test('a writer lane with no reviewer and owned paths round-trips through renderNewPlan, parsePlanLanes, and layoutFromParsedPlan with role writer and ownedPaths intact', () => {
+  const layout = {
+    schemaVersion: 1,
+    title: 'Writer No Reviewer Round Trip',
+    planId: 'writer-no-reviewer-test',
+    targetDocsDir: '/Users/anthony/Projects/docs',
+    mode: 'new',
+    existingPlanPath: null,
+    runner: 'coordinator',
+    coordinator: { modelId: 'fable-5-1' },
+    lanes: [
+      {
+        id: 'L0',
+        role: 'writer',
+        title: 'Quiet writer with no reviewer',
+        modelId: 'sonnet-5',
+        effort: 'high',
+        fallback: null,
+        ownedPaths: ['/Users/anthony/Projects/docs/file-a.js', '/Users/anthony/Projects/docs/file-b.js'],
+        dependsOn: [],
+      },
+      {
+        id: 'L1',
+        role: 'integration',
+        title: 'Integration',
+        modelId: 'fable-5-1',
+        effort: 'high',
+        fallback: null,
+        completionReviewer: { modelId: 'opus-5', effort: 'high' },
+        hygiene: 'gemini-3.8-flash-low',
+        dependsOn: ['L0'],
+      },
+    ],
+    overrides: [],
+  };
+
+  const planText = renderNewPlan(layout);
+  const parsed = parsePlanLanes(planText);
+  assert.strictEqual(parsed.lanes.length, 2);
+  assert.strictEqual(parsed.lanes[0].role, 'writer');
+  assert.strictEqual(parsed.lanes[0].reviewer, null);
+  assert.deepStrictEqual(parsed.lanes[0].ownedPaths, [
+    '/Users/anthony/Projects/docs/file-a.js',
+    '/Users/anthony/Projects/docs/file-b.js',
+  ]);
+
+  const reconstructed = layoutFromParsedPlan(parsed, {
+    title: 'Writer No Reviewer Round Trip',
+    planId: 'writer-no-reviewer-test',
+    targetDocsDir: '/Users/anthony/Projects/docs',
+  });
+  assert.strictEqual(reconstructed.lanes[0].role, 'writer');
+  assert.deepStrictEqual(reconstructed.lanes[0].ownedPaths, [
+    '/Users/anthony/Projects/docs/file-a.js',
+    '/Users/anthony/Projects/docs/file-b.js',
+  ]);
+});
+
+test('parsePlanLanes derives a writer\'s reviewer from DEFAULTS when the controller line names no model and the Review: field says controller', () => {
+  const planText = [
+    '# Derived Reviewer Test',
+    '',
+    '## Lanes',
+    '',
+    'Runner: coordinator',
+    '',
+    '### Lane 0: Ordinary writer with no Reviewers line at all',
+    '',
+    'Setup: Sonnet 5 · high · Lane: Claude · Review: controller',
+    'Worktree: /Users/anthony/.claude/worktrees/test/L0',
+    'Depends on: none',
+    '',
+  ].join('\n');
+
+  const parsed = parsePlanLanes(planText);
+  assert.strictEqual(parsed.lanes.length, 1);
+  assert.strictEqual(parsed.lanes[0].role, 'writer');
+  assert.deepStrictEqual(parsed.lanes[0].reviewer, { ...DEFAULTS.reviewer });
+});
+
+test('parsePlanLanes ownedPaths excludes comment lines and blank lines inside the allowlist fence', () => {
+  const planText = [
+    '# Owned Paths Test',
+    '',
+    '## Lanes',
+    '',
+    'Runner: coordinator',
+    '',
+    '### Lane 0: Writer with a commented allowlist',
+    '',
+    'Setup: Sonnet 5 · high · Lane: Claude · Review: controller',
+    'Worktree: /Users/anthony/.claude/worktrees/test/L0',
+    'Depends on: none',
+    '',
+    '```allowlist',
+    '# Lane 0 owns these paths.',
+    '',
+    '/Users/anthony/Projects/docs/file-a.js',
+    '# a comment about file-b',
+    '',
+    '/Users/anthony/Projects/docs/file-b.js',
+    '```',
+    '',
+  ].join('\n');
+
+  const parsed = parsePlanLanes(planText);
+  assert.strictEqual(parsed.lanes.length, 1);
+  assert.deepStrictEqual(parsed.lanes[0].ownedPaths, [
+    '/Users/anthony/Projects/docs/file-a.js',
+    '/Users/anthony/Projects/docs/file-b.js',
+  ]);
+});
+
