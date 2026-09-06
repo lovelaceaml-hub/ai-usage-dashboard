@@ -66,6 +66,8 @@
         <pre id="kickoff-preview" aria-labelledby="kickoff-preview-label"></pre>
       </div>
     </section>
+
+    <section id="run-view" aria-label="Run view"></section>
   </main>
 
   <div class="lp-live-region" role="status" aria-live="polite" id="warnings-live-region"></div>
@@ -90,6 +92,12 @@
       <div class="lp-field" id="existing-plan-field" hidden>
         <label for="existing-plan-select">Existing plan</label>
         <select id="existing-plan-select"></select>
+        <div class="lp-field__actions">
+          <button type="button" class="lp-btn" id="load-plan-to-board-btn">Load this plan into the board</button>
+        </div>
+        <div class="lp-warning" id="load-plan-warnings" role="alert" hidden>
+          <ul class="lp-report-list" id="load-plan-warnings-list"></ul>
+        </div>
         <div class="lp-warning" id="existing-plan-zero-lanes-warning" role="alert" hidden></div>
       </div>
 

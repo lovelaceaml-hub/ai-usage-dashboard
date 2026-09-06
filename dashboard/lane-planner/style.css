@@ -310,21 +310,37 @@ a { color: var(--accent); }
   font-family: var(--font-mono);
 }
 .lp-card__pool {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
   font-size: 0.7rem;
   font-family: var(--font-mono);
-  padding: 2px 8px;
-  border-radius: var(--radius-full);
+  padding: 3px 8px;
+  border-radius: var(--radius-md);
   background: var(--surface-2);
   color: var(--ink);
   width: fit-content;
+}
+.lp-card__pool-pct {
+  font-weight: 600;
+}
+.lp-card__pool-countdown {
+  font-size: 0.65rem;
+  opacity: 0.85;
 }
 .lp-card__pool[data-level="full"] { background: var(--danger-soft); color: var(--danger); }
 .lp-card__pool[data-level="unknown"] { background: var(--surface-2); color: var(--ink-muted); font-style: italic; }
 .lp-card__pool[data-level="high"] { background: var(--accent-soft); color: var(--on-accent-soft); }
 .lp-card__pool[data-level="ok"] { background: var(--teal-soft); color: var(--teal); }
+
+.lp-field__actions {
+  margin-top: var(--space-2);
+}
+
+#run-view {
+  margin-top: var(--space-5);
+}
 
 /* ---- board ---- */
 .lp-board {

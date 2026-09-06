@@ -26,6 +26,18 @@ function readAll() {
   };
 }
 
+const RUN_VIEW_PATH = path.join(ROOT, 'dashboard/lane-planner/run-view.js');
+let createdStubRunView = false;
+if (!fs.existsSync(RUN_VIEW_PATH)) {
+  fs.writeFileSync(RUN_VIEW_PATH, 'export function mountRunView() {}\n');
+  createdStubRunView = true;
+}
+process.on('exit', () => {
+  if (createdStubRunView && fs.existsSync(RUN_VIEW_PATH)) {
+    try { fs.unlinkSync(RUN_VIEW_PATH); } catch {}
+  }
+});
+
 test('the three lane-planner page files exist', () => {
   assert.ok(fs.existsSync(HTML_PATH), `missing ${HTML_PATH}`);
   assert.ok(fs.existsSync(APP_JS_PATH), `missing ${APP_JS_PATH}`);
@@ -766,4 +778,326 @@ test('isOutsideLayoutsMenuClick: a target already disconnected from the document
     false,
     'a disconnected target must never count as an outside click',
   );
+});
+
+// =========================================================================
+// Wave 2, Lane 2 behavior tests (Import, countdown, fallback swap, run view, mock)
+// =========================================================================
+
+test('formatResetCountdown: formats future dates correctly (>= 24h, < 24h, zero-padded)', async () => {
+  const app = await freshApp();
+  const base = new Date('2026-09-06T12:00:00Z');
+
+  // >= 24h: 2 days, 4 hours
+  const future2d4h = new Date(base.getTime() + (2 * 24 + 4) * 3600000);
+  assert.equal(app.formatResetCountdown(future2d4h.toISOString(), base), 'resets in 2d 04h');
+
+  // < 24h: 2 hours, 5 minutes (zero-padded minutes, not hours, no 0d prefix)
+  const future2h5m = new Date(base.getTime() + (2 * 3600 + 5 * 60) * 1000);
+  assert.equal(app.formatResetCountdown(future2h5m.toISOString(), base), 'resets in 2h 05m');
+
+  // < 1h: 0 hours, 45 minutes
+  const future45m = new Date(base.getTime() + 45 * 60000);
+  assert.equal(app.formatResetCountdown(future45m.toISOString(), base), 'resets in 0h 45m');
+
+  // Exactly 24h: 1 day, 0 hours
+  const future24h = new Date(base.getTime() + 24 * 3600000);
+  assert.equal(app.formatResetCountdown(future24h.toISOString(), base), 'resets in 1d 00h');
+});
+
+test('formatResetCountdown: returns unknown for null, undefined, past, or invalid inputs', async () => {
+  const app = await freshApp();
+  const base = new Date('2026-09-06T12:00:00Z');
+
+  assert.equal(app.formatResetCountdown(null, base), 'unknown');
+  assert.equal(app.formatResetCountdown(undefined, base), 'unknown');
+  assert.equal(app.formatResetCountdown('not-a-date', base), 'unknown');
+
+  // Past date
+  const past = new Date(base.getTime() - 60000);
+  assert.equal(app.formatResetCountdown(past.toISOString(), base), 'unknown');
+
+  // Exact same time (diffMs <= 0)
+  assert.equal(app.formatResetCountdown(base.toISOString(), base), 'unknown');
+});
+
+test('poolBadgeInfo: returns text, countdown, and level based on pool status', async () => {
+  const app = await freshApp();
+  const base = new Date();
+  const resetsAt = new Date(base.getTime() + 2 * 3600000 + 5 * 60000).toISOString();
+
+  app.state.status = {
+    providers: {
+      codex: {
+        windows: [{ key: 'primary', utilization: 100, resetsAt }],
+      },
+    },
+  };
+
+  const badge = app.poolBadgeInfo('gpt-5.6-luna');
+  assert.equal(badge.text, '100%');
+  assert.equal(badge.level, 'full');
+  assert.equal(badge.countdown, 'resets in 2h 05m');
+
+  // Unknown status returns countdown: 'unknown'
+  app.state.status = null;
+  const unknownBadge = app.poolBadgeInfo('gpt-5.6-luna');
+  assert.equal(unknownBadge.text, 'unknown');
+  assert.equal(unknownBadge.countdown, 'unknown');
+  assert.equal(unknownBadge.level, 'unknown');
+});
+
+test('updateCountdownBadges: updates card countdown elements in DOM without mutating slots', async () => {
+  const app = await freshApp();
+  const base = new Date();
+  const resetsAt = new Date(base.getTime() + 90 * 60000).toISOString();
+
+  app.state.status = {
+    providers: {
+      codex: {
+        windows: [{ key: 'spark', utilization: 15, resetsAt }],
+      },
+    },
+  };
+
+  let updatedText = '';
+  const countdownSpan = {
+    set textContent(val) { updatedText = val; },
+    get textContent() { return updatedText; },
+  };
+  const poolDiv = {
+    getAttribute(attr) { return attr === 'data-model-id' ? 'gpt-5.3-codex-spark' : null; },
+    querySelector(sel) { return sel === '.lp-card__pool-countdown' ? countdownSpan : null; },
+  };
+
+  const origQSA = globalThis.document.querySelectorAll;
+  globalThis.document.querySelectorAll = (sel) => {
+    if (sel === '.lp-card__pool[data-model-id]') return [poolDiv];
+    return [];
+  };
+
+  try {
+    const slotsBefore = JSON.stringify(app.state.slots);
+    app.updateCountdownBadges();
+    assert.equal(updatedText, 'resets in 1h 30m');
+    assert.equal(JSON.stringify(app.state.slots), slotsBefore, 'slots state must remain untouched');
+  } finally {
+    globalThis.document.querySelectorAll = origQSA;
+  }
+});
+
+test('swapSlotWithFallback: swaps model and effort, preserves other fields, records 0 overrides', async () => {
+  const app = await freshApp();
+  const slot = app.state.slots.writer[0];
+  assert.ok(slot, 'expected initial writer slot');
+
+  app.assignToSlot(slot.uid, 'gpt-5.6-luna');
+  slot.assigned.effort = 'medium';
+  slot.assigned.title = 'Special Lane Title';
+  slot.assigned.ownedPaths = 'src/test.js';
+  slot.assigned.agents = 'Note on agents';
+  slot.assigned.fallback = { modelId: 'gemini-3.8-flash', effort: 'high' };
+
+  assert.equal(app.state.overrides.length, 0);
+
+  const swapped = app.swapSlotWithFallback(slot.uid);
+  assert.equal(swapped, true);
+
+  // Model and effort swapped
+  assert.equal(slot.assigned.modelId, 'gemini-3.8-flash');
+  assert.equal(slot.assigned.effort, 'high');
+  assert.deepEqual(slot.assigned.fallback, { modelId: 'gpt-5.6-luna', effort: 'medium' });
+
+  // Other fields preserved
+  assert.equal(slot.assigned.title, 'Special Lane Title');
+  assert.equal(slot.assigned.ownedPaths, 'src/test.js');
+  assert.equal(slot.assigned.agents, 'Note on agents');
+
+  // No overrides recorded
+  assert.equal(app.state.overrides.length, 0, 'fallback swap must clear warnings organically without recording an override');
+});
+
+test('swapSlotWithFallback: returns false if slot has no fallback or does not exist', async () => {
+  const app = await freshApp();
+  const slot = app.state.slots.writer[0];
+  app.assignToSlot(slot.uid, 'gpt-5.6-luna');
+  slot.assigned.fallback = null;
+
+  assert.equal(app.swapSlotWithFallback(slot.uid), false);
+  assert.equal(app.swapSlotWithFallback('non-existent-slot-uid'), false);
+});
+
+test('isBoardNotEmpty: accurately detects filled slots and custom titles', async () => {
+  const app = await freshApp();
+
+  // Fresh board with unassigned slots has no filled slots and no custom titles
+  app.state.slots = {
+    critic: [{ uid: 'c1', role: 'critic', assigned: null, title: 'Attack this plan' }],
+    writer: [{ uid: 'w1', role: 'writer', assigned: null }],
+    researcher: [],
+  };
+  assert.equal(app.isBoardNotEmpty(), false);
+
+  // Adding an assigned slot makes it not empty
+  app.assignToSlot('w1', 'gpt-5.6-luna');
+  assert.equal(app.isBoardNotEmpty(), true);
+
+  // Clearing assignment but leaving a custom title makes it not empty
+  app.state.slots.writer[0].assigned = null;
+  app.state.slots.writer[0].title = 'Custom Title for Unknown Model';
+  assert.equal(app.isBoardNotEmpty(), true);
+});
+
+test('stubParsePlanLanes: parses valid plan markdown into lanes, runner, and title', async () => {
+  const app = await freshApp();
+  const markdown = `# Test Plan
+
+## Lanes
+
+Runner: fresh-chats
+
+### Lane 0: Attack this plan
+Setup: Opus 5 \u00b7 high (fallback: Sonnet 5 \u00b7 high) \u00b7 Lane: Claude \u00b7 Review: none
+Worktree: none (read-only)
+Depends on: none
+Agents: none
+Hygiene: sweep
+
+### Lane 1: My Writer
+Setup: Gemini 3.8 Flash (High) \u00b7 high (fallback: Sonnet 5 \u00b7 high) \u00b7 Lane: Antigravity \u00b7 Review: controller
+Worktree: /Users/anthony/Projects/ai-usage-dashboard
+Depends on: L0
+Agents: none
+Hygiene: sweep
+
+\`\`\`allowlist
+dashboard/lane-planner/app.js
+\`\`\`
+
+### Lane 2: Integration
+Setup: Fable 5.1 \u00b7 high \u00b7 Lane: Claude \u00b7 Review: controller + independent
+Worktree: shared, single writer
+Depends on: L0, L1
+Reviewers: independent=Claude/Opus 5 \u00b7 high
+Hygiene: sweep
+`;
+
+  const parsed = app.stubParsePlanLanes(markdown);
+  assert.equal(parsed.title, 'Test Plan');
+  assert.equal(parsed.runner, 'fresh-chats');
+  assert.equal(parsed.lanes.length, 3);
+
+  const critic = parsed.lanes[0];
+  assert.equal(critic.role, 'critic');
+  assert.equal(critic.modelId, 'opus-5');
+
+  const writer = parsed.lanes[1];
+  assert.equal(writer.role, 'writer');
+  assert.equal(writer.modelId, 'gemini-3.8-flash');
+  assert.deepEqual(writer.ownedPaths, ['dashboard/lane-planner/app.js']);
+
+  const integration = parsed.lanes[2];
+  assert.equal(integration.role, 'integration');
+  assert.equal(integration.modelId, 'fable-5-1');
+  assert.deepEqual(integration.completionReviewer, { modelId: 'opus-5', effort: 'high' });
+});
+
+test('stubParsePlanLanes: flags unknown models as warnings with modelId null', async () => {
+  const app = await freshApp();
+  const markdown = `## Lanes
+
+### Lane 1: Future Model Lane
+Setup: NonExistentModelX \u00b7 high \u00b7 Lane: Codex \u00b7 Review: none
+Worktree: none
+Depends on: none
+`;
+
+  const parsed = app.stubParsePlanLanes(markdown);
+  assert.equal(parsed.lanes.length, 1);
+  const lane = parsed.lanes[0];
+  assert.equal(lane.modelId, null);
+  assert.equal(lane.title, 'Future Model Lane');
+  assert.equal(parsed.warnings.length, 1);
+  assert.match(parsed.warnings[0], /Unknown model "NonExistentModelX"/);
+});
+
+test('loadPlanIntoBoard: loads parsed lanes into board and keeps title for unknown model', async () => {
+  const app = await freshApp();
+
+  const parsed = {
+    title: 'Loaded Plan',
+    runner: 'fresh-chats',
+    lanes: [
+      {
+        id: 'L0',
+        role: 'critic',
+        title: 'Attack this plan',
+        modelId: 'opus-5',
+        effort: 'high',
+      },
+      {
+        id: 'L1',
+        role: 'writer',
+        title: 'Unknown Model Writer Lane',
+        modelId: null,
+        effort: 'high',
+        ownedPaths: ['file.js'],
+      },
+      {
+        id: 'L2',
+        role: 'integration',
+        title: 'Integration',
+        modelId: 'fable-5-1',
+        completionReviewer: { modelId: 'opus-5', effort: 'high' },
+        hygiene: 'sweep',
+      },
+    ],
+  };
+
+  app.loadPlanIntoBoard(parsed);
+
+  assert.equal(app.state.title, 'Loaded Plan');
+  assert.equal(app.state.runner, 'fresh-chats');
+  assert.equal(app.state.coordinatorModelId, 'fable-5-1');
+  assert.deepEqual(app.state.integration.completionReviewer, { modelId: 'opus-5', effort: 'high' });
+
+  // Critic slot is filled
+  assert.equal(app.state.slots.critic.length, 1);
+  assert.equal(app.state.slots.critic[0].assigned.modelId, 'opus-5');
+
+  // Writer slot is created empty, but title is preserved so user can drag a model onto it
+  assert.equal(app.state.slots.writer.length, 1);
+  const emptySlot = app.state.slots.writer[0];
+  assert.equal(emptySlot.assigned, null);
+  assert.equal(emptySlot.title, 'Unknown Model Writer Lane');
+
+  // Assigning a model to the empty slot preserves the kept title
+  app.assignToSlot(emptySlot.uid, 'gpt-5.6-luna');
+  assert.equal(emptySlot.assigned.modelId, 'gpt-5.6-luna');
+  assert.equal(emptySlot.assigned.title, 'Unknown Model Writer Lane');
+});
+
+test('mockPlan: returns plan matching settled interface shape', async () => {
+  const app = await freshApp();
+  const plan = app.mockPlan('/Users/anthony/Projects/docs/PLAN-sample.md');
+  assert.equal(plan.path, '/Users/anthony/Projects/docs/PLAN-sample.md');
+  assert.ok(typeof plan.text === 'string' && plan.text.includes('# Lane Planner'));
+  assert.ok(typeof plan.sha256 === 'string' && plan.sha256.length > 0);
+});
+
+test('mockRun: returns run status object with lanes, logs, and board link', async () => {
+  const app = await freshApp();
+  const run = app.mockRun('/Users/anthony/Projects/docs/runs/2026-09-06-sample');
+  assert.equal(run.runTreePath, '/Users/anthony/Projects/docs/runs/2026-09-06-sample');
+  assert.ok(Array.isArray(run.lanes) && run.lanes.length >= 3);
+  assert.ok(Array.isArray(run.logs) && run.logs.length >= 1);
+  assert.equal(run.board, '/board/lane-planner.html');
+});
+
+test('mountRunView and fetchJson are callable and exportable', async () => {
+  const app = await freshApp();
+  assert.equal(typeof app.mountRunView, 'function');
+  assert.equal(typeof app.fetchJson, 'function');
+
+  assert.doesNotThrow(() => app.mountRunView(null));
 });

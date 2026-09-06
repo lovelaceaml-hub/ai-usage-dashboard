@@ -19,6 +19,24 @@ import { checkLayout, poolStateFor } from './rules.js';
 import * as generatorMod from './generator.js';
 import { promptDialog, confirmDialog, isDialogOpen } from './dialogs.js';
 
+let runViewMountFn = null;
+try {
+  const runViewMod = await import('./run-view.js');
+  if (typeof runViewMod.mountRunView === 'function') {
+    runViewMountFn = runViewMod.mountRunView;
+  }
+} catch {
+  // run-view.js is built in parallel in Lane 3; graceful fallback in isolation
+}
+
+export function mountRunView(container, options) {
+  const opts = options || { fetchJson };
+  if (typeof runViewMountFn === 'function') {
+    return runViewMountFn(container, opts);
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------
 // Small helpers
 // ---------------------------------------------------------------------
@@ -105,8 +123,9 @@ function focusKeyAncestorOf(key) {
   // Keep anyway's own button disappears the moment it is clicked
   // (renderWarningBadges swaps it for static "(kept)" text): the
   // coordinator's 2026-09-06 ruling sends focus straight to that
-  // warning's own slot box.
-  let m = /^keep:(.+):[^:]+$/.exec(key);
+  // warning's own slot box. The "Use fallback" swap button behaves the
+  // same way when swapping models resolves the warning.
+  let m = /^(?:keep|fallback-swap):(.+):[^:]+$/.exec(key);
   if (m) return `slot:${m[1]}`;
 
   // A slot's own nested field (title, effort, owned paths, remove
@@ -524,6 +543,113 @@ function mockWrite(apiLayout, confirm, sha256) {
   };
 }
 
+export function mockPlan(pathStr) {
+  const p = pathStr || '/Users/anthony/Projects/docs/PLAN-lane-planner.md';
+  const text = `# Lane Planner
+
+## Lanes
+
+Runner: coordinator
+
+### Lane 0: Attack this plan
+Setup: Opus 5 \u00b7 high (fallback: Sonnet 5 \u00b7 high) \u00b7 Lane: Claude \u00b7 Review: none
+Worktree: none (read-only)
+Depends on: none
+Agents: none
+Reviewers: controller=none; independent=none
+Hygiene: sweep
+
+### Lane 1: Rules and generator
+Setup: Gemini 3.8 Flash (High) \u00b7 high (fallback: Sonnet 5 \u00b7 high) \u00b7 Lane: Antigravity \u00b7 Review: controller
+Worktree: /Users/anthony/Projects/ai-usage-dashboard
+Depends on: L0
+Agents: none
+Reviewers: controller=Claude/Sonnet 5 \u00b7 high; independent=none
+Hygiene: sweep
+
+\`\`\`allowlist
+/Users/anthony/Projects/ai-usage-dashboard/dashboard/lane-planner/generator.js
+\`\`\`
+
+### Lane 2: The page
+Setup: Gemini 3.8 Flash (High) \u00b7 high (fallback: Sonnet 5 \u00b7 high) \u00b7 Lane: Antigravity \u00b7 Review: controller
+Worktree: /Users/anthony/Projects/ai-usage-dashboard
+Depends on: none
+Agents: none
+Reviewers: controller=Claude/Sonnet 5 \u00b7 high; independent=none
+Hygiene: sweep
+
+\`\`\`allowlist
+/Users/anthony/Projects/ai-usage-dashboard/dashboard/lane-planner/app.js
+\`\`\`
+
+### Lane 3: Integration
+Setup: Fable 5.1 \u00b7 high \u00b7 Lane: Claude \u00b7 Review: controller + independent
+Worktree: shared, single writer
+Depends on: L0, L1, L2
+Agents: none
+Reviewers: controller=Claude/Sonnet 5 \u00b7 high; independent=Claude/Opus 5 \u00b7 high
+Hygiene: sweep
+`;
+  return {
+    path: p,
+    text,
+    sha256: sha256Like(text),
+  };
+}
+
+export function mockRun(runTreePath) {
+  const p = runTreePath || '/Users/anthony/Projects/docs/runs/2026-09-06-lane-planner';
+  const idMatch = /\/runs\/([^/]+)$/.exec(p);
+  const planId = idMatch ? idMatch[1] : 'lane-planner';
+  return {
+    runTreePath: p,
+    planPath: `/Users/anthony/Projects/docs/PLAN-${planId}.md`,
+    lanes: [
+      {
+        id: 'L0',
+        title: 'Attack this plan',
+        state: 'landed',
+        model: 'opus-5',
+        runner: 'coordinator',
+        worktree: 'none (read-only)',
+        review: 'none',
+        dependsOn: [],
+        updated: '2026-09-06T05:10:00Z',
+      },
+      {
+        id: 'L1',
+        title: 'Rules and generator',
+        state: 'running',
+        model: 'gemini-3.8-flash',
+        runner: 'coordinator',
+        worktree: '/Users/anthony/Projects/ai-usage-dashboard',
+        review: 'controller',
+        dependsOn: ['L0'],
+        updated: '2026-09-06T05:12:00Z',
+      },
+      {
+        id: 'L2',
+        title: 'The page',
+        state: 'running',
+        model: 'gemini-3.8-flash',
+        runner: 'coordinator',
+        worktree: '/Users/anthony/Projects/ai-usage-dashboard',
+        review: 'controller',
+        dependsOn: [],
+        updated: '2026-09-06T05:12:00Z',
+      },
+    ],
+    logs: [
+      { file: '2026-09-06T05:00:00Z-L0-launch.md', stamp: '2026-09-06T05:00:00Z', laneId: 'L0', title: 'Launch L0' },
+      { file: '2026-09-06T05:10:00Z-L0-landed.md', stamp: '2026-09-06T05:10:00Z', laneId: 'L0', title: 'Landed L0 critique' },
+      { file: '2026-09-06T05:12:00Z-L1-launch.md', stamp: '2026-09-06T05:12:00Z', laneId: 'L1', title: 'Launch L1' },
+      { file: '2026-09-06T05:12:00Z-L2-launch.md', stamp: '2026-09-06T05:12:00Z', laneId: 'L2', title: 'Launch L2' },
+    ],
+    board: '/board/lane-planner.html',
+  };
+}
+
 const savedLayoutsMock = new Map(); // name -> { layout, savedAt }
 
 async function mockFetch(path, opts) {
@@ -539,6 +665,12 @@ async function mockFetch(path, opts) {
   }
   if (url.pathname === '/api/lane-planner/plans' && method === 'GET') {
     return { ok: true, status: 200, json: mockPlans(url.searchParams.get('dir') || '/Users/anthony/Projects/docs') };
+  }
+  if (url.pathname === '/api/lane-planner/plan' && method === 'GET') {
+    return { ok: true, status: 200, json: mockPlan(url.searchParams.get('path')) };
+  }
+  if (url.pathname === '/api/lane-planner/run' && method === 'GET') {
+    return { ok: true, status: 200, json: mockRun(url.searchParams.get('path')) };
   }
   if (url.pathname === '/api/lane-planner/preview' && method === 'POST') {
     return { ok: true, status: 200, json: mockPreview(body.layout) };
@@ -613,6 +745,12 @@ async function apiFetch(path, opts) {
   } catch {
     return { ok: false, status: 0, json: null, networkError: true };
   }
+}
+
+/** Fetches JSON through apiFetch (supporting ?mock=1) and provides .data alias for consumers. */
+export async function fetchJson(path, opts) {
+  const res = await apiFetch(path, opts);
+  return { ...res, data: res.json };
 }
 
 // ---------------------------------------------------------------------
@@ -1022,18 +1160,50 @@ function warningsForSlot(warnings, slotId) {
   return warnings.filter((w) => w.slotId === slotId);
 }
 
+export function swapSlotWithFallback(slotUid) {
+  const found = findSlot(slotUid);
+  if (!found || !found.slot || !found.slot.assigned || !found.slot.assigned.fallback) return false;
+  const assigned = found.slot.assigned;
+  const fallback = assigned.fallback;
+  if (!fallback.modelId) return false;
+
+  const prevModelId = assigned.modelId;
+  const prevEffort = assigned.effort;
+
+  assigned.modelId = fallback.modelId;
+  assigned.effort = fallback.effort || defaultEffortFor(modelById(fallback.modelId));
+  assigned.fallback = {
+    modelId: prevModelId,
+    effort: prevEffort,
+  };
+
+  announce(`Swapped to fallback ${modelById(assigned.modelId)?.label || assigned.modelId}`);
+  renderAll();
+  return true;
+}
+
 /** Renders the warnings rules.js produced for `warningSlotId` (the current,
  * possibly-renumbered lane id form) but tracks "kept" state and the Keep
  * anyway button against `overrideSlotUid` (the stable slot identity), so a
  * kept warning survives lane renumbering. */
 function renderWarningBadges(container, warnings, warningSlotId, overrideSlotUid) {
   const mine = warningsForSlot(warnings, warningSlotId);
+  const slotInfo = overrideSlotUid ? findSlot(overrideSlotUid) : null;
+  const slot = slotInfo ? slotInfo.slot : null;
   for (const w of mine) {
     const kept = isOverridden(overrideSlotUid, w.code);
     const badge = el('div', { class: `lp-warning${kept ? ' lp-warning--kept' : ''}`, role: 'note' }, [
       el('span', { text: w.message }),
     ]);
     if (!kept) {
+      if ((w.code === 'pool-full' || w.code === 'pool-unknown') && slot?.assigned?.fallback?.modelId) {
+        badge.appendChild(el('button', {
+          type: 'button',
+          'data-focus-key': `fallback-swap:${overrideSlotUid}:${w.code}`,
+          text: 'Use fallback',
+          onclick: () => swapSlotWithFallback(overrideSlotUid),
+        }));
+      }
       badge.appendChild(el('button', {
         type: 'button',
         'data-focus-key': `keep:${overrideSlotUid}:${w.code}`,
@@ -1129,21 +1299,51 @@ function translateWireOverridesToStable(layout, wireOverrides) {
 // Pool badge rendering
 // ---------------------------------------------------------------------
 
-function poolBadgeInfo(modelId) {
+export function formatResetCountdown(resetsAt, now = new Date()) {
+  if (!resetsAt) return 'unknown';
+  const d = new Date(resetsAt);
+  if (Number.isNaN(d.getTime())) return 'unknown';
+  const diffMs = d.getTime() - now.getTime();
+  if (diffMs <= 0) return 'unknown';
+  const diffMins = Math.floor(diffMs / 60000);
+  const hours = Math.floor(diffMins / 60);
+  const mins = diffMins % 60;
+  if (hours >= 24) {
+    const days = Math.floor(hours / 24);
+    const remHours = hours % 24;
+    return `resets in ${days}d ${String(remHours).padStart(2, '0')}h`;
+  }
+  return `resets in ${hours}h ${String(mins).padStart(2, '0')}m`;
+}
+
+export function poolBadgeInfo(modelId) {
   let state_ = { percent: null, resetsAt: null, unknown: true, reason: '' };
   try {
     state_ = poolStateFor(modelId, state.status);
   } catch {
     state_ = { percent: null, resetsAt: null, unknown: true, reason: 'rules module error' };
   }
+  const countdown = formatResetCountdown(state_.resetsAt);
   if (state_.unknown || state_.percent === null || state_.percent === undefined) {
-    return { text: 'unknown', level: 'unknown' };
+    return { text: 'unknown', countdown: 'unknown', level: 'unknown' };
   }
   const pct = Math.round(state_.percent);
   let level = 'ok';
   if (pct >= 100) level = 'full';
   else if (pct >= 80) level = 'high';
-  return { text: `${pct}%`, level };
+  return { text: `${pct}%`, countdown, level };
+}
+
+export function updateCountdownBadges() {
+  const elements = document.querySelectorAll('.lp-card__pool[data-model-id]');
+  for (const poolEl of elements) {
+    const modelId = poolEl.getAttribute('data-model-id');
+    const countdownEl = poolEl.querySelector('.lp-card__pool-countdown');
+    if (modelId && countdownEl) {
+      const badge = poolBadgeInfo(modelId);
+      countdownEl.textContent = badge.countdown;
+    }
+  }
 }
 
 // ---------------------------------------------------------------------
@@ -1218,7 +1418,7 @@ function assignToSlot(uid, modelId) {
     : defaultEffortFor(model);
   found.slot.assigned = {
     modelId,
-    title: prev?.title || '',
+    title: prev?.title || found.slot.title || '',
     effort,
     ownedPaths: prev?.ownedPaths || '',
     // A fallback model/effort and a free-text Agents note are independent
@@ -1253,7 +1453,7 @@ function renderTray() {
       draggable: 'true',
       'data-focus-key': `card:${model.id}`,
       'aria-selected': pressed ? 'true' : 'false',
-      'aria-label': `${model.label}, pool ${badge.text}${model.coordinatorOnly ? ', coordinator only' : ''}`,
+      'aria-label': `${model.label}, pool ${badge.text}${badge.countdown ? ', ' + badge.countdown : ''}${model.coordinatorOnly ? ', coordinator only' : ''}`,
       ondragstart: (ev) => {
         state.dragCardId = model.id;
         ev.dataTransfer.setData('text/plain', model.id);
@@ -1281,7 +1481,10 @@ function renderTray() {
     }, [
       el('div', { class: 'lp-card__label', text: model.label }),
       el('div', { class: 'lp-card__meta', text: `${model.runtime}${model.coordinatorOnly ? ', coordinator only' : ''}` }),
-      el('div', { class: 'lp-card__pool', 'data-level': badge.level, text: badge.text }),
+      el('div', { class: 'lp-card__pool', 'data-level': badge.level, 'data-model-id': model.id }, [
+        el('span', { class: 'lp-card__pool-pct', text: badge.text }),
+        el('span', { class: 'lp-card__pool-countdown', text: badge.countdown }),
+      ]),
     ]);
     tray.appendChild(card);
   }
@@ -1513,7 +1716,8 @@ function renderSlot(slot, role, warnings, laneId) {
   wireDropTarget(container, slot.uid);
 
   if (!slot.assigned) {
-    container.appendChild(el('span', { text: `Empty ${role} slot` }));
+    const label = slot.title ? `Empty ${role} slot (${slot.title})` : `Empty ${role} slot`;
+    container.appendChild(el('span', { text: label }));
     slotRegistry.set(slot.uid, container);
     return container;
   }
@@ -2042,6 +2246,304 @@ function applySavedLayout(layout) {
   renderAll();
 }
 
+function findModelByLabelOrId(raw) {
+  const norm = String(raw || '').toLowerCase().trim();
+  if (!norm) return null;
+  return MODELS.find((m) =>
+    m.id.toLowerCase() === norm ||
+    m.label.toLowerCase() === norm ||
+    m.label.toLowerCase().startsWith(norm) ||
+    norm.startsWith(m.label.toLowerCase())
+  ) || null;
+}
+
+function parseReviewerSpec(raw) {
+  const norm = String(raw || '').trim();
+  if (!norm || norm.toLowerCase() === 'none') return null;
+  const parts = norm.split('\u00b7').map((s) => s.trim());
+  let modelStr = parts[0];
+  if (modelStr.includes('/')) {
+    modelStr = modelStr.split('/')[1].trim();
+  }
+  const model = findModelByLabelOrId(modelStr);
+  const effort = parts.length > 1 ? parts[1].toLowerCase() : (model ? defaultEffortFor(model) : 'high');
+  return model ? { modelId: model.id, effort } : null;
+}
+
+export function stubParsePlanLanes(planText) {
+  const text = String(planText || '');
+  const lines = text.split('\n');
+  let inLanes = false;
+  let inFence = false;
+  let runner = 'coordinator';
+  const warnings = [];
+  const lanes = [];
+
+  let currentLane = null;
+  let currentAllowlist = false;
+
+  function finishLane() {
+    if (!currentLane) return;
+    lanes.push(currentLane);
+    currentLane = null;
+    currentAllowlist = false;
+  }
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    if (trimmed.startsWith('```')) {
+      if (!inFence && trimmed.startsWith('```allowlist')) {
+        currentAllowlist = true;
+      } else if (inFence) {
+        currentAllowlist = false;
+      }
+      inFence = !inFence;
+      continue;
+    }
+
+    if (!inFence && /^##\s+/.test(trimmed)) {
+      if (/^##\s+Lanes\b/i.test(trimmed)) {
+        inLanes = true;
+      } else if (inLanes) {
+        finishLane();
+        inLanes = false;
+        break;
+      }
+      continue;
+    }
+
+    if (!inLanes) continue;
+
+    if (currentAllowlist && inFence && currentLane) {
+      if (trimmed && !trimmed.startsWith('```')) {
+        currentLane.ownedPaths.push(trimmed);
+      }
+      continue;
+    }
+
+    if (!inFence) {
+      const runnerMatch = /^Runner:\s*([^\s(]+)/i.exec(trimmed);
+      if (runnerMatch) {
+        runner = runnerMatch[1].toLowerCase();
+        continue;
+      }
+
+      const laneMatch = /^###\s+Lane\s+(\d+):\s*(.*)$/i.exec(trimmed);
+      if (laneMatch) {
+        finishLane();
+        const num = parseInt(laneMatch[1], 10);
+        const title = laneMatch[2].trim();
+        currentLane = {
+          id: `L${num}`,
+          number: num,
+          title,
+          role: 'writer',
+          modelId: null,
+          effort: 'high',
+          fallback: null,
+          runtime: 'Codex',
+          reviewTier: 'controller',
+          worktree: '',
+          dependsOn: [],
+          agents: '',
+          reviewer: null,
+          completionReviewer: null,
+          hygiene: '',
+          ownedPaths: [],
+          hasWorkOrder: false,
+        };
+        continue;
+      }
+
+      if (!currentLane) continue;
+
+      const setupMatch = /^Setup:\s*(.+)$/i.exec(trimmed);
+      if (setupMatch) {
+        const setupStr = setupMatch[1];
+        const parts = setupStr.split('\u00b7').map((s) => s.trim());
+        if (parts.length >= 1) {
+          const fallbackMatch = /\(fallback:\s*([^)]+)\)/i.exec(setupStr);
+          const fallbackPart = fallbackMatch ? fallbackMatch[1].trim() : null;
+
+          let rawModel = parts[0].replace(/\(fallback:[^)]+\)/i, '').trim();
+          let rawEffort = parts.length > 1 ? parts[1].replace(/\(fallback:[^)]+\)/i, '').trim() : 'high';
+          if (parts.length >= 3 && !parts[1].toLowerCase().startsWith('lane:')) {
+            rawEffort = parts[1].replace(/\(fallback:[^)]+\)/i, '').trim();
+          }
+          const effortMatch = /\b(low|medium|high)\b/i.exec(rawEffort);
+          if (effortMatch) {
+            currentLane.effort = effortMatch[1].toLowerCase();
+          }
+
+          const cleanModelLabel = rawModel.replace(/\s+(low|medium|high)$/i, '').trim();
+          const matchedModel = findModelByLabelOrId(cleanModelLabel);
+          if (matchedModel) {
+            currentLane.modelId = matchedModel.id;
+          } else {
+            currentLane.modelId = null;
+            warnings.push(`Unknown model "${cleanModelLabel}" in lane ${currentLane.id}`);
+          }
+
+          if (fallbackPart) {
+            const fbParts = fallbackPart.split('\u00b7').map((s) => s.trim());
+            const fbModelLabel = fbParts[0].trim();
+            const fbEffort = fbParts.length > 1 ? fbParts[1].trim().toLowerCase() : 'high';
+            const matchedFb = findModelByLabelOrId(fbModelLabel);
+            if (matchedFb) {
+              currentLane.fallback = { modelId: matchedFb.id, effort: fbEffort };
+            } else {
+              warnings.push(`Unknown fallback model "${fbModelLabel}" in lane ${currentLane.id}`);
+            }
+          }
+
+          for (const p of parts) {
+            if (/^Lane:\s*(.+)$/i.test(p)) {
+              currentLane.runtime = p.replace(/^Lane:\s*/i, '').trim();
+            } else if (/^Review:\s*(.+)$/i.test(p)) {
+              currentLane.reviewTier = p.replace(/^Review:\s*/i, '').trim();
+            }
+          }
+        }
+        continue;
+      }
+
+      const worktreeMatch = /^Worktree:\s*(.+)$/i.exec(trimmed);
+      if (worktreeMatch) {
+        currentLane.worktree = worktreeMatch[1].trim();
+        continue;
+      }
+
+      const dependsMatch = /^Depends on:\s*(.+)$/i.exec(trimmed);
+      if (dependsMatch) {
+        const val = dependsMatch[1].trim();
+        if (val.toLowerCase() !== 'none') {
+          currentLane.dependsOn = val.split(',').map((s) => s.trim()).filter(Boolean);
+        }
+        continue;
+      }
+
+      const agentsMatch = /^Agents:\s*(.+)$/i.exec(trimmed);
+      if (agentsMatch) {
+        const val = agentsMatch[1].trim();
+        if (val.toLowerCase() !== 'none') {
+          currentLane.agents = val;
+        }
+        continue;
+      }
+
+      const reviewersMatch = /^Reviewers:\s*(.+)$/i.exec(trimmed);
+      if (reviewersMatch) {
+        const val = reviewersMatch[1].trim();
+        const indepMatch = /independent=([^;]+)/i.exec(val);
+        if (indepMatch && indepMatch[1].trim().toLowerCase() !== 'none') {
+          const m = parseReviewerSpec(indepMatch[1].trim());
+          if (m) {
+            currentLane.reviewer = m;
+            currentLane.completionReviewer = m;
+          }
+        }
+        continue;
+      }
+
+      const hygieneMatch = /^Hygiene:\s*(.+)$/i.exec(trimmed);
+      if (hygieneMatch) {
+        currentLane.hygiene = hygieneMatch[1].trim();
+        continue;
+      }
+    }
+  }
+
+  finishLane();
+
+  for (const lane of lanes) {
+    if (lane.role === 'critic' || lane.title.toLowerCase() === 'attack this plan' || /read-only/i.test(lane.worktree)) {
+      lane.role = 'critic';
+    } else if (lane.role === 'integration' || lane.title.toLowerCase() === 'integration' || (/shared,\s*single writer/i.test(lane.worktree) && lane.completionReviewer)) {
+      lane.role = 'integration';
+    } else if (lane.role === 'researcher' || /researcher/i.test(lane.title) || /research/i.test(lane.worktree)) {
+      lane.role = 'researcher';
+    } else {
+      lane.role = 'writer';
+    }
+  }
+
+  const titleMatch = /^#\s+(.+)$/m.exec(text);
+  const title = titleMatch ? titleMatch[1].trim() : '';
+
+  return { title, runner, lanes, warnings };
+}
+
+export function parsePlanLanes(planText) {
+  if (typeof generatorMod.parsePlanLanes === 'function') {
+    return generatorMod.parsePlanLanes(planText);
+  }
+  return stubParsePlanLanes(planText);
+}
+
+export function isBoardNotEmpty() {
+  const hasFilled = (state.slots.critic || []).some((s) => s.assigned) ||
+    (state.slots.writer || []).some((s) => s.assigned) ||
+    (state.slots.researcher || []).some((s) => s.assigned);
+  if (hasFilled) return true;
+  const hasCustomTitles = (state.slots.critic || []).some((s) => s.title && s.title !== 'Attack this plan') ||
+    (state.slots.writer || []).some((s) => !!s.title) ||
+    (state.slots.researcher || []).some((s) => !!s.title);
+  return hasCustomTitles;
+}
+
+export function loadPlanIntoBoard(parsed) {
+  state.slots = { critic: [], writer: [], researcher: [] };
+  if (parsed.runner) state.runner = parsed.runner;
+  if (parsed.title) {
+    state.title = parsed.title;
+    const titleInput = /** @type {HTMLInputElement} */ (document.getElementById('plan-title-input'));
+    if (titleInput) titleInput.value = state.title;
+    const heading = document.querySelector('.lp-header__title');
+    if (heading) heading.textContent = state.title || 'Lane Planner';
+  }
+
+  for (const lane of parsed.lanes || []) {
+    if (lane.role === 'integration') {
+      if (lane.completionReviewer) {
+        state.integration.completionReviewer = { ...lane.completionReviewer };
+      }
+      if (lane.hygiene) {
+        state.integration.hygiene = lane.hygiene;
+      }
+      if (lane.modelId && modelById(lane.modelId)) {
+        state.coordinatorModelId = lane.modelId;
+      }
+      continue;
+    }
+
+    if (!state.slots[lane.role]) continue;
+    const slot = makeSlot(lane.role);
+    if (!lane.modelId || !modelById(lane.modelId)) {
+      slot.title = lane.title || '';
+      slot.assigned = null;
+    } else {
+      slot.assigned = {
+        modelId: lane.modelId,
+        title: lane.title || '',
+        effort: lane.effort || defaultEffortFor(modelById(lane.modelId)),
+        ownedPaths: Array.isArray(lane.ownedPaths) ? lane.ownedPaths.join('\n') : (lane.ownedPaths || ''),
+        fallback: lane.fallback ? { modelId: lane.fallback.modelId, effort: lane.fallback.effort } : null,
+        agents: lane.agents || '',
+        reviewer: lane.role === 'writer'
+          ? (lane.reviewer ? { modelId: lane.reviewer.modelId, effort: lane.reviewer.effort } : { modelId: DEFAULTS.reviewer.modelId, effort: DEFAULTS.reviewer.effort })
+          : undefined,
+      };
+    }
+    state.slots[lane.role].push(slot);
+  }
+
+  state.overrides = [];
+  renderAll();
+  announce(`Plan loaded into board: ${(parsed.lanes || []).length} lanes.`);
+}
+
 async function toggleLayoutsMenu(forceOpen) {
   const panel = document.getElementById('layouts-menu-panel');
   const btn = document.getElementById('layouts-menu-btn');
@@ -2226,6 +2728,9 @@ function initWriteDialog() {
   const overwriteWarningText = document.getElementById('write-overwrite-warning-text');
   const overwriteAckCheckbox = /** @type {HTMLInputElement} */ (document.getElementById('write-overwrite-ack'));
   const zeroLanesWarning = document.getElementById('existing-plan-zero-lanes-warning');
+  const loadPlanToBoardBtn = document.getElementById('load-plan-to-board-btn');
+  const loadPlanWarnings = document.getElementById('load-plan-warnings');
+  const loadPlanWarningsList = document.getElementById('load-plan-warnings-list');
   const titleDiffersWarning = document.getElementById('write-title-differs-warning');
   const titleDiffersWarningText = document.getElementById('write-title-differs-warning-text');
   const titleDiffersAckCheckbox = /** @type {HTMLInputElement} */ (document.getElementById('write-title-differs-ack'));
@@ -2387,6 +2892,7 @@ function initWriteDialog() {
       state.existingPlanPath = null;
       state.existingPlanLanes = [];
       existingSelect.appendChild(el('option', { value: '', text: 'No plans in this folder', disabled: true, selected: true }));
+      loadPlanToBoardBtn?.setAttribute('disabled', '');
       updateZeroLanesWarning();
       refreshGateAndStatus();
       // Clearing existingPlanPath/Lanes changes what buildLayout() (update
@@ -2401,10 +2907,44 @@ function initWriteDialog() {
     });
     state.existingPlanPath = plans[0].path;
     state.existingPlanLanes = plans[0].lanes || [];
+    loadPlanToBoardBtn?.removeAttribute('disabled');
     updateZeroLanesWarning();
     refreshGateAndStatus();
     renderAll();
   }
+
+  loadPlanToBoardBtn?.addEventListener('click', async () => {
+    if (!state.existingPlanPath) return;
+    setStatus('Loading plan...');
+    if (loadPlanWarnings) loadPlanWarnings.setAttribute('hidden', '');
+    if (loadPlanWarningsList) loadPlanWarningsList.innerHTML = '';
+    const res = await apiFetch(`/api/lane-planner/plan?path=${encodeURIComponent(state.existingPlanPath)}`);
+    if (!res.ok || !res.json) {
+      setStatus(errorTextFrom(res, 'Could not load plan from /api/lane-planner/plan.'), 'error');
+      return;
+    }
+    const markdown = res.json.markdown || res.json.text || res.json.content || (typeof res.json === 'string' ? res.json : '');
+    const parsed = parsePlanLanes(markdown);
+    const laneCount = Array.isArray(parsed.lanes) ? parsed.lanes.length : 0;
+    if (isBoardNotEmpty()) {
+      const confirmed = await confirmDialog(`Replace current board with the ${laneCount} lanes from this plan?`, {
+        okText: 'Replace board',
+      });
+      if (!confirmed) {
+        setStatus('Import cancelled.');
+        return;
+      }
+    }
+    loadPlanIntoBoard(parsed);
+    if (parsed.warnings && parsed.warnings.length && loadPlanWarnings && loadPlanWarningsList) {
+      loadPlanWarningsList.innerHTML = '';
+      parsed.warnings.forEach((w) => {
+        loadPlanWarningsList.appendChild(el('li', { text: w }));
+      });
+      loadPlanWarnings.removeAttribute('hidden');
+    }
+    setStatus(`Loaded ${laneCount} lanes into the board.`, 'ok');
+  });
 
   openBtn?.addEventListener('click', async () => {
     state.targetDocsDir = targetSelect?.value || state.targetDocsDir;
@@ -2429,6 +2969,8 @@ function initWriteDialog() {
     if (resultBox) resultBox.setAttribute('hidden', '');
     const warningsBox = document.getElementById('write-result-warnings');
     if (warningsBox) warningsBox.setAttribute('hidden', '');
+    if (loadPlanWarnings) loadPlanWarnings.setAttribute('hidden', '');
+    if (loadPlanWarningsList) loadPlanWarningsList.innerHTML = '';
     if (overwriteWarning) overwriteWarning.setAttribute('hidden', '');
     if (overwriteWarningText) overwriteWarningText.textContent = '';
     if (overwriteAckCheckbox) overwriteAckCheckbox.checked = false;
@@ -2458,8 +3000,13 @@ function initWriteDialog() {
       // switch must refresh the board/preview behind the dialog, not just
       // this dialog's own fields.
       renderAll();
-      if (mode === 'update') await refreshPlans();
-      else updateZeroLanesWarning();
+      if (mode === 'update') {
+        if (state.existingPlanPath) loadPlanToBoardBtn?.removeAttribute('disabled');
+        else loadPlanToBoardBtn?.setAttribute('disabled', '');
+        await refreshPlans();
+      } else {
+        updateZeroLanesWarning();
+      }
     });
   });
 
@@ -2472,6 +3019,11 @@ function initWriteDialog() {
   existingSelect?.addEventListener('change', () => {
     state.existingPlanPath = existingSelect.value || null;
     state.existingPlanLanes = (planRecordFor(state.existingPlanPath) || {}).lanes || [];
+    if (state.existingPlanPath) {
+      loadPlanToBoardBtn?.removeAttribute('disabled');
+    } else {
+      loadPlanToBoardBtn?.setAttribute('disabled', '');
+    }
     resetDialogResults();
     refreshGateAndStatus();
     updateZeroLanesWarning();
@@ -2805,9 +3357,18 @@ async function boot() {
   initHeaderFields();
   initPlanIdentity();
   initWriteDialog();
+  const runViewContainer = document.getElementById('run-view');
+  if (runViewContainer) {
+    try {
+      mountRunView(runViewContainer, { fetchJson });
+    } catch {
+      // Graceful isolation
+    }
+  }
   renderAll();
   await pollStatus();
   setInterval(pollStatus, 60000);
+  setInterval(updateCountdownBadges, 60000);
 }
 
 boot();
