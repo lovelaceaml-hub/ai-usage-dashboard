@@ -1369,3 +1369,240 @@ test('routing: GET /lane-planner and /lane-planner/ both serve the page as text/
     await cleanup();
   }
 });
+
+// ---------------------------------------------------------------------------
+// GET /api/lane-planner/run route
+// ---------------------------------------------------------------------------
+
+test('run route: missing path query parameter returns 400', async () => {
+  const { call, cleanup } = await withServer();
+  try {
+    const res = await call('GET', '/api/lane-planner/run');
+    assert.strictEqual(res.status, 400);
+    assert.strictEqual(res.json.error, 'path is required');
+  } finally {
+    await cleanup();
+  }
+});
+
+test('run route: path outside allowed fence returns 400', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const outsideRoot = tmpFenceRoot('lane-planner-outside-');
+  const outsideRun = join(outsideRoot, 'runs', 'plan-1');
+  fs.mkdirSync(outsideRun, { recursive: true });
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] } });
+  try {
+    const res = await call('GET', `/api/lane-planner/run?path=${encodeURIComponent(outsideRun)}`);
+    assert.strictEqual(res.status, 400);
+    assert.strictEqual(res.json.error, 'path is outside the allowed fence');
+  } finally {
+    await cleanup();
+    rmSync(outsideRoot, { recursive: true, force: true });
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+test('run route: path not ending in a runs/<id> folder returns 400', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const notRunDir = join(fenceRoot, 'docs', 'not-a-run');
+  fs.mkdirSync(notRunDir, { recursive: true });
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] } });
+  try {
+    const res = await call('GET', `/api/lane-planner/run?path=${encodeURIComponent(notRunDir)}`);
+    assert.strictEqual(res.status, 400);
+    assert.strictEqual(res.json.error, 'path must end in a runs/<id> folder');
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+test('run route: read guard blocks cross-site request with 403', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const runDir = join(fenceRoot, 'runs', 'test-run');
+  fs.mkdirSync(join(runDir, 'lanes'), { recursive: true });
+  const { rawCall, cleanup } = await withServer({ fence: { roots: [fenceRoot] } });
+  try {
+    const res = await rawCall('GET', `/api/lane-planner/run?path=${encodeURIComponent(runDir)}`, {
+      headers: { 'Sec-Fetch-Site': 'cross-site' },
+    });
+    assert.strictEqual(res.status, 403);
+    assert.ok(res.json && res.json.error);
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+test('run route: missing lanes/ folder returns 404 JSON', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const runDir = join(fenceRoot, 'runs', 'empty-run');
+  fs.mkdirSync(runDir, { recursive: true });
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] } });
+  try {
+    const res = await call('GET', `/api/lane-planner/run?path=${encodeURIComponent(runDir)}`);
+    assert.strictEqual(res.status, 404);
+    assert.deepStrictEqual(res.json, { error: 'run tree has no lanes directory' });
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+test('run route: valid run tree parses lanes, logs, board, and derived planPath', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const runDir = join(fenceRoot, 'runs', '2026-09-06-sample-run');
+  const lanesDir = join(runDir, 'lanes');
+  const logsDir = join(runDir, 'logs');
+  fs.mkdirSync(lanesDir, { recursive: true });
+  fs.mkdirSync(logsDir, { recursive: true });
+
+  fs.writeFileSync(
+    join(runDir, 'INDEX.md'),
+    '# Run Index\n\nLane board: https://claude.ai/code/artifact/sample-board-id\n',
+    'utf8'
+  );
+
+  fs.writeFileSync(
+    join(lanesDir, 'L1.md'),
+    [
+      '---',
+      'lane: L1',
+      'title: "Writer lane"',
+      'state: running',
+      'model: gemini-3.8-flash',
+      'runner: coordinator',
+      'worktree: /some/worktree/L1',
+      'review: pending',
+      'depends_on: none',
+      'updated: 2026-09-06T05:00:00Z',
+      '---',
+      '',
+      '# Body of L1',
+    ].join('\n'),
+    'utf8'
+  );
+
+  fs.writeFileSync(
+    join(lanesDir, 'L2.md'),
+    [
+      '---',
+      'lane: L2',
+      'title: "Reviewer lane"',
+      'state: landed',
+      'model: sonnet-5',
+      'runner: coordinator',
+      'worktree: none',
+      'review: passed',
+      'depends_on: L1',
+      'updated: 2026-09-06T05:10:00Z',
+      '---',
+      '',
+      '# Body of L2',
+    ].join('\n'),
+    'utf8'
+  );
+
+  fs.writeFileSync(
+    join(logsDir, '2026-09-06T05-00Z-L1-launch.md'),
+    '# Launch log\n',
+    'utf8'
+  );
+  fs.writeFileSync(
+    join(logsDir, '2026-09-06T05-10Z-coordinator-review-round-1.md'),
+    '# Review log\n',
+    'utf8'
+  );
+
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] } });
+  try {
+    const res = await call('GET', `/api/lane-planner/run?path=${encodeURIComponent(runDir)}`);
+    assert.strictEqual(res.status, 200);
+    assert.ok(res.json, 'response has JSON body');
+    assert.strictEqual(res.json.board, 'https://claude.ai/code/artifact/sample-board-id');
+    assert.ok(res.json.planPath.endsWith('PLAN-2026-09-06-sample-run.md'));
+    assert.strictEqual(res.json.lanes.length, 2);
+
+    const l1 = res.json.lanes[0];
+    assert.strictEqual(l1.id, 'L1');
+    assert.strictEqual(l1.title, 'Writer lane');
+    assert.strictEqual(l1.state, 'running');
+    assert.strictEqual(l1.model, 'gemini-3.8-flash');
+    assert.strictEqual(l1.runner, 'coordinator');
+    assert.strictEqual(l1.worktree, '/some/worktree/L1');
+    assert.strictEqual(l1.review, 'pending');
+    assert.strictEqual(l1.dependsOn, 'none');
+    assert.strictEqual(l1.updated, '2026-09-06T05:00:00Z');
+    assert.strictEqual(l1.warning, undefined);
+
+    const l2 = res.json.lanes[1];
+    assert.strictEqual(l2.id, 'L2');
+    assert.strictEqual(l2.state, 'landed');
+
+    assert.strictEqual(res.json.logs.length, 2);
+    assert.strictEqual(res.json.logs[0].file, '2026-09-06T05-00Z-L1-launch.md');
+    assert.strictEqual(res.json.logs[0].stamp, '2026-09-06T05-00Z');
+    assert.strictEqual(res.json.logs[0].laneId, 'L1');
+    assert.strictEqual(res.json.logs[0].title, 'launch');
+
+    assert.strictEqual(res.json.logs[1].file, '2026-09-06T05-10Z-coordinator-review-round-1.md');
+    assert.strictEqual(res.json.logs[1].stamp, '2026-09-06T05-10Z');
+    assert.strictEqual(res.json.logs[1].laneId, 'coordinator');
+    assert.strictEqual(res.json.logs[1].title, 'review-round-1');
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+test('run route: lane file with malformed front matter yields state unknown plus warning field', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const runDir = join(fenceRoot, 'runs', 'malformed-run');
+  const lanesDir = join(runDir, 'lanes');
+  fs.mkdirSync(lanesDir, { recursive: true });
+
+  fs.writeFileSync(
+    join(lanesDir, 'L1.md'),
+    '---\ntitle: Broken front matter\nstate: running\n',
+    'utf8'
+  );
+
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] } });
+  try {
+    const res = await call('GET', `/api/lane-planner/run?path=${encodeURIComponent(runDir)}`);
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.json.lanes.length, 1);
+    const lane = res.json.lanes[0];
+    assert.strictEqual(lane.id, 'L1');
+    assert.strictEqual(lane.state, 'unknown');
+    assert.strictEqual(lane.warning, 'malformed front matter');
+    assert.strictEqual(res.json.board, null);
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+test('run route: parses plan path from INDEX.md when specified', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const runDir = join(fenceRoot, 'runs', 'custom-plan-run');
+  const lanesDir = join(runDir, 'lanes');
+  fs.mkdirSync(lanesDir, { recursive: true });
+  const customPlan = join(fenceRoot, 'custom-folder', 'PLAN-custom.md');
+
+  fs.writeFileSync(
+    join(runDir, 'INDEX.md'),
+    `# Run\n\nPlan: ${customPlan}\n`,
+    'utf8'
+  );
+
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] } });
+  try {
+    const res = await call('GET', `/api/lane-planner/run?path=${encodeURIComponent(runDir)}`);
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.json.planPath, customPlan);
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});

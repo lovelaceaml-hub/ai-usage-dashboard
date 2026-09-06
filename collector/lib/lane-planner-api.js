@@ -1023,6 +1023,238 @@ async function handlePlan(res, url, deps) {
   sendJson(res, 200, { path: check.resolved, text, sha256: sha256(text) });
 }
 
+export const KNOWN_STATES = ['planned', 'running', 'landed', 'reviewed', 'merged', 'deployed', 'blocked'];
+
+/**
+ * Strips one outer pair of double quotes (or single quotes).
+ * @param {string} s
+ * @returns {string}
+ */
+export function stripQuotes(s) {
+  if (!s || typeof s !== 'string') return '';
+  const trimmed = s.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+/**
+ * Parses front matter from lane file content using the same rules as lane-board.mjs.
+ * @param {string} content
+ * @returns {{ attrs: Record<string, string>, body: string, malformed: boolean }}
+ */
+export function parseLaneFrontMatter(content) {
+  const lines = content.split(/\r?\n/);
+  if ((lines[0] || '').trim() !== '---') {
+    return { attrs: {}, body: content, malformed: false };
+  }
+  let end = -1;
+  for (let i = 1; i < lines.length; i++) {
+    if (lines[i].trim() === '---') {
+      end = i;
+      break;
+    }
+  }
+  if (end === -1) {
+    return { attrs: {}, body: content, malformed: true };
+  }
+  const attrs = {};
+  for (const line of lines.slice(1, end)) {
+    const m = line.match(/^([A-Za-z0-9_]+):\s*(.*)$/);
+    if (m) {
+      attrs[m[1]] = stripQuotes(m[2].trim());
+    }
+  }
+  const body = lines.slice(end + 1).join('\n');
+  return { attrs, body, malformed: false };
+}
+
+/**
+ * Parses a log filename into { file, stamp, laneId, title }.
+ * @param {string} fileName
+ * @returns {{ file: string, stamp: string|null, laneId: string|null, title: string }}
+ */
+export function parseLogFileName(fileName) {
+  const base = fileName.replace(/\.md$/, '');
+  const stampMatch = /^(\d{4}(?:-\d{2}-\d{2}|\d{4})(?:T[0-9:-]+Z?)?)-(.*)$/.exec(base);
+  if (!stampMatch) {
+    return { file: fileName, stamp: null, laneId: null, title: base };
+  }
+  const stamp = stampMatch[1];
+  const remainder = stampMatch[2];
+  const laneMatch = /^([A-Za-z0-9_]+)-(.*)$/.exec(remainder);
+  if (laneMatch) {
+    return {
+      file: fileName,
+      stamp,
+      laneId: laneMatch[1],
+      title: laneMatch[2],
+    };
+  }
+  if (/^L[0-9]+$/i.test(remainder)) {
+    return {
+      file: fileName,
+      stamp,
+      laneId: remainder,
+      title: remainder,
+    };
+  }
+  return {
+    file: fileName,
+    stamp,
+    laneId: null,
+    title: remainder,
+  };
+}
+
+/**
+ * Handles GET /api/lane-planner/run?path=<runTreePath>
+ * @param {import('node:http').ServerResponse} res
+ * @param {URL} url
+ * @param {ReturnType<typeof resolveDeps>} deps
+ */
+async function handleRun(res, url, deps) {
+  const p = url.searchParams.get('path');
+  if (!p) {
+    sendJson(res, 400, { error: 'path is required' });
+    return;
+  }
+  const check = resolveFenced(p, deps.fence);
+  if (!check.ok) {
+    sendJson(res, 400, { error: 'path is outside the allowed fence' });
+    return;
+  }
+  const resolved = check.resolved;
+  const parentDir = path.dirname(resolved);
+  if (path.basename(parentDir) !== 'runs') {
+    sendJson(res, 400, { error: 'path must end in a runs/<id> folder' });
+    return;
+  }
+  const id = path.basename(resolved);
+  if (!id || id === '.' || id === '..' || id === 'runs') {
+    sendJson(res, 400, { error: 'path must end in a runs/<id> folder' });
+    return;
+  }
+
+  const lanesDir = path.join(resolved, 'lanes');
+  if (!isExistingDir(lanesDir)) {
+    sendJson(res, 404, { error: 'run tree has no lanes directory' });
+    return;
+  }
+
+  const indexPath = path.join(resolved, 'INDEX.md');
+  let board = null;
+  let planPath = null;
+  if (fs.existsSync(indexPath)) {
+    try {
+      const indexContent = fs.readFileSync(indexPath, 'utf8');
+      const boardMatch = /^Lane board:\s*(.*)$/m.exec(indexContent);
+      if (boardMatch && boardMatch[1].trim()) {
+        board = boardMatch[1].trim();
+      }
+      const planMatch = /^(?:Plan|Plan path|Plan file):\s*(.*)$/im.exec(indexContent);
+      if (planMatch && planMatch[1].trim()) {
+        planPath = planMatch[1].trim();
+      } else {
+        const readFirstMatch = /^Read first:\s*([^\s,]+)/im.exec(indexContent);
+        if (readFirstMatch && readFirstMatch[1].trim()) {
+          planPath = readFirstMatch[1].trim();
+        }
+      }
+    } catch {
+      // best effort
+    }
+  }
+
+  if (planPath) {
+    const linkMatch = /\[.*?\]\((.*?)\)/.exec(planPath);
+    if (linkMatch) planPath = linkMatch[1];
+    planPath = stripQuotes(planPath);
+  } else {
+    const docsDir = path.dirname(parentDir);
+    const planId = path.basename(resolved);
+    planPath = path.join(docsDir, `PLAN-${planId}.md`);
+  }
+
+  let entries = [];
+  try {
+    entries = fs.readdirSync(lanesDir, { withFileTypes: true });
+  } catch {
+    entries = [];
+  }
+  const laneFiles = entries.filter((e) => e.isFile() && e.name.endsWith('.md'));
+  laneFiles.sort((a, b) => {
+    const numA = parseInt((a.name.match(/\d+/) || [Infinity])[0], 10);
+    const numB = parseInt((b.name.match(/\d+/) || [Infinity])[0], 10);
+    if (!Number.isNaN(numA) && !Number.isNaN(numB) && numA !== numB) {
+      return numA - numB;
+    }
+    return a.name.localeCompare(b.name);
+  });
+
+  const lanes = [];
+  for (const entry of laneFiles) {
+    const laneFilePath = path.join(lanesDir, entry.name);
+    let fileText = '';
+    try {
+      fileText = fs.readFileSync(laneFilePath, 'utf8');
+    } catch {
+      continue;
+    }
+    const parsed = parseLaneFrontMatter(fileText);
+    const fallbackId = entry.name.replace(/\.md$/, '');
+    const laneId = parsed.attrs.id || parsed.attrs.lane || fallbackId;
+    let state = parsed.attrs.state || 'unknown';
+    if (parsed.malformed) {
+      state = 'unknown';
+    } else if (!KNOWN_STATES.includes(state)) {
+      state = 'unknown';
+    }
+    const laneObj = {
+      id: laneId,
+      title: parsed.attrs.title || '',
+      state,
+      model: parsed.attrs.model || null,
+      runner: parsed.attrs.runner || null,
+      worktree: parsed.attrs.worktree || null,
+      review: parsed.attrs.review || null,
+      dependsOn: parsed.attrs.dependsOn || parsed.attrs.depends_on || null,
+      updated: parsed.attrs.updated || null,
+    };
+    if (parsed.malformed) {
+      laneObj.warning = 'malformed front matter';
+    }
+    lanes.push(laneObj);
+  }
+
+  const logsDir = path.join(resolved, 'logs');
+  let logs = [];
+  if (isExistingDir(logsDir)) {
+    let logEntries = [];
+    try {
+      logEntries = fs.readdirSync(logsDir, { withFileTypes: true });
+    } catch {
+      logEntries = [];
+    }
+    const logFiles = logEntries.filter((e) => e.isFile() && !e.name.startsWith('.'));
+    logFiles.sort((a, b) => a.name.localeCompare(b.name));
+    logs = logFiles.map((e) => parseLogFileName(e.name));
+  }
+
+  sendJson(res, 200, {
+    runTreePath: resolved,
+    planPath,
+    lanes,
+    logs,
+    board,
+  });
+}
+
 /**
  * @param {import('node:http').ServerResponse} res
  * @param {ReturnType<typeof resolveDeps>} deps
@@ -1468,6 +1700,12 @@ export function handleLanePlannerRequest(req, res, rawDeps) {
   if (pathname === '/api/lane-planner/plan' && method === 'GET') {
     if (!enforceReadGuard(req, res, deps)) return true;
     handlePlan(res, url, deps).catch(fail);
+    return true;
+  }
+
+  if (pathname === '/api/lane-planner/run' && method === 'GET') {
+    if (!enforceReadGuard(req, res, deps)) return true;
+    handleRun(res, url, deps).catch(fail);
     return true;
   }
 

@@ -1,5 +1,15 @@
 # Handoff: read this first (updated 2026-09-05, Lane Planner page added)
 
+> **Newest first (2026-09-06, Wave 2 Lane 3): the Lane Planner gained a read-only run route and run view module.**
+> The collector exposes `GET /api/lane-planner/run?path=<runTreePath>`, protected by the read guard (Host check and cross-site request blocking)
+> and path fencing (must resolve inside allowed roots and end in a `runs/<id>` folder). It parses lane front matter with the exact rules from
+> `lane-board.mjs`, parses event log file names into `{ file, stamp, laneId, title }`, extracts the published lane board link from `INDEX.md`,
+> and derives or reads the plan path. Missing `lanes/` returns 404 JSON, and malformed front matter marks the lane state as `unknown` with a warning.
+> The accompanying frontend module `dashboard/lane-planner/run-view.js` exports `mountRunView(container, { fetchJson })`, which renders a run picker
+> defaulting to `<targetDocsDir>/runs/<planId>`, a Refresh button with a 60-second auto-refresh while visible, a lane strip with state cards
+> (planned, running, landed, reviewed, merged, deployed, blocked), the last ten log event titles (newest first), and the board link.
+> All formatting helpers run in plain Node without a DOM, and the layout stacks cleanly at 375 px width.
+
 > **Newest first (2026-09-06): the Lane Planner's write endpoint now writes one work
 > order per lane on every save, and a landing-review finding hardened the path it writes
 > to.** When the shared generator module exposes a `renderWorkOrder` export,

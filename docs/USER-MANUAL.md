@@ -418,6 +418,8 @@ local `data/` folder everything else in this app keeps its state in. It never le
 machine. From the page you can reload a saved layout, delete one, or start from the
 built-in "Last run shape" preset, which mirrors the 2026-09-04 parallel run.
 
+**Run view:** beneath the plan preview, the Run view shows live progress for an active or completed run tree. Type or keep the default run tree path (like `/Users/anthony/Projects/docs/runs/2026-09-06-lane-planner-wave2`) and click Refresh to inspect it. The view renders one card per lane with its current state color (planned, running, landed, reviewed, merged, deployed, or blocked), assigned model, review tier, and last updated time, alongside the published lane board link and the last ten log event titles. It checks automatically every 60 seconds while visible and never writes to disk.
+
 ## Where the data lives
 
 Everything this tool collects stays on your own Mac, in this project's `data/` folder —
