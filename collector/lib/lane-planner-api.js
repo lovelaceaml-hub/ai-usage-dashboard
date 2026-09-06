@@ -44,6 +44,13 @@ const MAX_BODY_BYTES = 512 * 1024;
 const SCRIPT_TIMEOUT_MS = 60000;
 const PLAN_ID_RE = /^[a-z0-9][a-z0-9-]{2,79}$/;
 const LAYOUT_NAME_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+// Every lane id used to name a work order or a lane-record file: exactly
+// "L" followed by one or more digits, so it can never contain a path
+// separator, a ".." segment, or any other character a filesystem cares
+// about. Enforced on every lane in layout.lanes for both preview and
+// write, so a malicious id is rejected before any path is ever built
+// from it, not merely caught by the fence check below.
+const LANE_ID_RE = /^L[0-9]+$/;
 const GENERATOR_SPECIFIER = '../../dashboard/lane-planner/generator.js';
 
 const DEFAULT_DENY = ['OptimuMedicine', 'NEW OPTIMUMEDICINE', 'Finances', 'Family budget'];
@@ -554,6 +561,26 @@ function writeFileAtomic(targetPath, content) {
 }
 
 /**
+ * Defense in depth for a target file built by joining a directory with a
+ * caller- or generator-supplied name segment (a lane id, a seed file name):
+ * true only when the resolved target still sits inside the resolved
+ * directory. `path.join` silently collapses a ".." segment (e.g.
+ * `path.join('/a/b', '../c')` is `/a/c`, not an error), so this check is
+ * what actually catches an escape that already made it past the caller's
+ * own validation (or a future caller that has none). Not a replacement for
+ * validating the name up front, since a name with no ".." but an
+ * unexpected shape (e.g. containing its own path separator) is still worth
+ * rejecting before it is used at all; this is the last-line check right
+ * before the write.
+ * @param {string} targetFile
+ * @param {string} dir
+ * @returns {boolean}
+ */
+function isInsideDir(targetFile, dir) {
+  return path.resolve(targetFile).startsWith(path.resolve(dir) + path.sep);
+}
+
+/**
  * A minimal line-based unified diff (LCS based). Falls back to a coarse
  * whole-file replace hunk when the line-count product is too large for the
  * O(n*m) table, since this diff is for a human preview, not a correctness
@@ -686,6 +713,14 @@ function validateLayout(layout) {
   }
   if (layout.mode === 'update' && (typeof layout.existingPlanPath !== 'string' || layout.existingPlanPath.length === 0)) {
     return 'layout.existingPlanPath is required in update mode';
+  }
+  if (Array.isArray(layout.lanes)) {
+    for (const lane of layout.lanes) {
+      const id = lane && typeof lane === 'object' ? lane.id : lane;
+      if (typeof id !== 'string' || !LANE_ID_RE.test(id)) {
+        return 'lane ids must match ^L[0-9]+$';
+      }
+    }
   }
   return null;
 }
@@ -1275,6 +1310,12 @@ async function handleWrite(req, res, deps) {
   );
 
   const written = [targetPath];
+  // Declared here (before either loop below needs it) so both the lane-seed
+  // loop and the orders loop can add their own lines to the same array that
+  // ends up in the response, alongside whatever the record tree script
+  // itself printed to stderr.
+  const scriptWarnings = extractWarnings(scriptResult.stderr);
+  const ordersSkipped = [];
 
   // Seed the front matter of every lane file the script just created (never
   // one that already existed before this write). The script's own body
@@ -1282,6 +1323,10 @@ async function handleWrite(req, res, deps) {
   for (const seed of seeds) {
     if (preExistingLaneFiles.has(seed.fileName)) continue;
     const laneFilePath = path.join(lanesDir, seed.fileName);
+    if (!isInsideDir(laneFilePath, lanesDir)) {
+      scriptWarnings.push(`lane seed skipped: path escapes the run tree (${seed.fileName})`);
+      continue;
+    }
     if (!fs.existsSync(laneFilePath)) continue; // the script did not create this one
     let fileText;
     try {
@@ -1312,13 +1357,66 @@ async function handleWrite(req, res, deps) {
     }
   }
 
+  // One work order per lane, compiled from the lane block plus the
+  // execution envelope, so the kickoff chat never assembles orders by hand.
+  // Guarded with typeof so a generator built before Lane 2 lands (or any
+  // future generator that drops the export) still writes the plan with no
+  // orders and no error: renderWorkOrder is a bonus on top of the plan
+  // write, never a precondition for it.
+  //
+  // Orders follow the same rule as lane-file seeding above: written only
+  // when the file does not already exist, never overwritten, so a hand
+  // edited order is never clobbered by a later save. An existing order's
+  // path is reported separately in `ordersSkipped` rather than silently
+  // dropped. Orders are attempted only after the record tree script exits
+  // 0: a non-zero exit means the run tree itself may be incomplete or
+  // wrong, so writing orders into it would be writing into a possibly
+  // broken tree; that skip is called out as its own scriptWarnings line
+  // rather than left to look like nothing happened. The file name is the
+  // lane's own id string, `${lane.id}.md`, never a position-derived
+  // number, so a non-numeric lane id can never collide with another lane's
+  // file. Each order's write is best effort: a throw here (render or
+  // write) is swallowed and never fails the overall write, since the plan
+  // file and run tree have already landed by this point. layout.lanes was
+  // already checked by validateLayout above: every present lane has a
+  // string id matching LANE_ID_RE, so `${lane.id}.md` can never itself
+  // contain a path separator or a ".." segment; the isInsideDir check just
+  // below is defense in depth against a future validateLayout regression
+  // or an id that reaches here some other way, not the primary guard.
+  if (scriptResult.exitCode !== 0) {
+    scriptWarnings.push('orders skipped: record tree script exited non-zero');
+  } else if (typeof generator.renderWorkOrder === 'function' && Array.isArray(layout.lanes)) {
+    const ordersDir = path.join(runTreePath, 'orders');
+    for (const lane of layout.lanes) {
+      if (!lane || typeof lane.id !== 'string' || lane.id.length === 0) continue; // empty slot
+      const orderPath = path.join(ordersDir, `${lane.id}.md`);
+      if (!isInsideDir(orderPath, ordersDir)) {
+        scriptWarnings.push(`order write skipped: path escapes the run tree (${lane.id})`);
+        continue;
+      }
+      if (fs.existsSync(orderPath)) {
+        ordersSkipped.push(orderPath);
+        continue;
+      }
+      try {
+        const orderText = generator.renderWorkOrder(layout, lane, targetPath, runTreePath);
+        if (typeof orderText !== 'string') continue;
+        writeFileAtomic(orderPath, orderText);
+        written.push(orderPath);
+      } catch {
+        // best effort: the plan file and run tree already landed
+      }
+    }
+  }
+
   sendJson(res, 200, {
     planPath: targetPath,
     runTreePath,
     scriptExitCode: scriptResult.exitCode,
     scriptOutput: scriptResult.output,
-    scriptWarnings: extractWarnings(scriptResult.stderr),
+    scriptWarnings,
     written,
+    ordersSkipped,
   });
 }
 

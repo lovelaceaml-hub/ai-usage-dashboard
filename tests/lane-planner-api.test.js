@@ -90,9 +90,15 @@ async function withServer(lanePlanner = {}) {
   return { call, rawCall, cleanup, port };
 }
 
-/** A fake generator matching Lane 1's settled shape, with deterministic output. */
-function makeFakeGenerator({ planText, laneSeeds } = {}) {
-  return {
+/**
+ * A fake generator matching Lane 1's settled shape, with deterministic
+ * output. `renderWorkOrder` is only attached to the returned object when a
+ * factory function is supplied: omitting it entirely (the default) is what
+ * makes this double as the "older generator, no renderWorkOrder export"
+ * case the write route must still handle without error.
+ */
+function makeFakeGenerator({ planText, laneSeeds, renderWorkOrder } = {}) {
+  const generator = {
     renderNewPlan(layout) {
       return planText != null ? planText : `# ${layout.title}\n\nplan for ${layout.planId}\n`;
     },
@@ -103,6 +109,10 @@ function makeFakeGenerator({ planText, laneSeeds } = {}) {
       return laneSeeds || [];
     },
   };
+  if (typeof renderWorkOrder === 'function') {
+    generator.renderWorkOrder = renderWorkOrder;
+  }
+  return generator;
 }
 
 /**
@@ -919,6 +929,277 @@ test('write: seeds front matter only for lane files the real script just created
 
     const l0Text = fs.readFileSync(l0Path, 'utf8');
     assert.strictEqual(l0Text, '---\nlane: L0\ntitle: pre-existing\nstate: planned\n---\n\n# L0: pre-existing\n\nORIGINAL BODY\n', 'pre-existing lane file is untouched');
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Work orders at write time (orders/<lane id>.md)
+// ---------------------------------------------------------------------------
+
+test('write: a work order is written per lane when the generator exposes renderWorkOrder, atomically, and listed in written', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const seenCalls = [];
+  const renderWorkOrder = (layout, lane, planPath, runTreePath) => {
+    seenCalls.push({ laneId: lane.id, planPath, runTreePath });
+    return `# Work order: ${layout.title}, ${lane.id}\n\nRead first: ${planPath}\nRun tree: ${runTreePath}\n`;
+  };
+  const loadGenerator = async () => makeFakeGenerator({ planText: '# Orders Plan\n\nbody\n', renderWorkOrder });
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] }, loadGenerator, spawn: makeFakeSpawn() });
+  try {
+    const layout = {
+      schemaVersion: 1,
+      mode: 'new',
+      title: 'Orders Plan',
+      planId: 'orders-plan',
+      targetDocsDir: fenceRoot,
+      lanes: [
+        { id: 'L0', role: 'critic', title: 'Attack this plan' },
+        { id: 'L1', role: 'writer', title: 'Do the work' },
+      ],
+    };
+    const write = await call('POST', '/api/lane-planner/write', {
+      headers: MUT_HEADERS,
+      body: JSON.stringify({ layout, confirm: true }),
+    });
+    assert.strictEqual(write.status, 200, JSON.stringify(write.json));
+
+    const runTreePath = write.json.runTreePath;
+    const ordersDir = join(runTreePath, 'orders');
+    const l0OrderPath = join(ordersDir, 'L0.md');
+    const l1OrderPath = join(ordersDir, 'L1.md');
+
+    assert.ok(fs.existsSync(l0OrderPath), 'orders/L0.md was written');
+    assert.ok(fs.existsSync(l1OrderPath), 'orders/L1.md was written');
+    assert.ok(write.json.written.includes(l0OrderPath), 'orders/L0.md is listed in written');
+    assert.ok(write.json.written.includes(l1OrderPath), 'orders/L1.md is listed in written');
+    assert.deepStrictEqual(write.json.ordersSkipped, [], 'nothing was skipped on a first write');
+    assert.strictEqual(fs.readdirSync(ordersDir).length, 2);
+
+    // Every order lives inside the fenced run tree, not merely somewhere on disk.
+    assert.ok(l0OrderPath.startsWith(runTreePath + '/'));
+    assert.ok(l1OrderPath.startsWith(runTreePath + '/'));
+
+    const l0Text = fs.readFileSync(l0OrderPath, 'utf8');
+    assert.strictEqual(l0Text, `# Work order: Orders Plan, L0\n\nRead first: ${write.json.planPath}\nRun tree: ${runTreePath}\n`);
+    const l1Text = fs.readFileSync(l1OrderPath, 'utf8');
+    assert.strictEqual(l1Text, `# Work order: Orders Plan, L1\n\nRead first: ${write.json.planPath}\nRun tree: ${runTreePath}\n`);
+
+    // renderWorkOrder was called with the plan file path and the run tree
+    // path, once per lane, using the lane's own id string as the file name.
+    assert.deepStrictEqual(
+      seenCalls.map((c) => c.laneId).sort(),
+      ['L0', 'L1']
+    );
+    for (const c of seenCalls) {
+      assert.strictEqual(c.planPath, write.json.planPath);
+      assert.strictEqual(c.runTreePath, runTreePath);
+    }
+
+    // No leftover .tmp file from the atomic write.
+    const leftoverTmp = fs.readdirSync(ordersDir).filter((f) => f.includes('.tmp'));
+    assert.deepStrictEqual(leftoverTmp, []);
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+test('write: an existing order file is left byte for byte on a later write and reported in ordersSkipped, never overwritten', async () => {
+  const fenceRoot = tmpFenceRoot();
+  let callCount = 0;
+  const renderWorkOrder = (layout, lane) => {
+    callCount += 1;
+    return `order for ${lane.id}, revision ${callCount}\n`;
+  };
+  const loadGenerator = async () => makeFakeGenerator({ planText: '# Skip Plan\n\nbody\n', renderWorkOrder });
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] }, loadGenerator, spawn: makeFakeSpawn() });
+  try {
+    const layout = {
+      schemaVersion: 1,
+      mode: 'new',
+      title: 'Skip Plan',
+      planId: 'skip-plan',
+      targetDocsDir: fenceRoot,
+      lanes: [{ id: 'L0', role: 'writer', title: 'Solo lane' }],
+    };
+    const write1 = await call('POST', '/api/lane-planner/write', {
+      headers: MUT_HEADERS,
+      body: JSON.stringify({ layout, confirm: true }),
+    });
+    assert.strictEqual(write1.status, 200, JSON.stringify(write1.json));
+    const orderPath = join(write1.json.runTreePath, 'orders', 'L0.md');
+    assert.strictEqual(fs.readFileSync(orderPath, 'utf8'), 'order for L0, revision 1\n');
+    assert.ok(write1.json.written.includes(orderPath), 'the new order is listed in written');
+    assert.deepStrictEqual(write1.json.ordersSkipped, []);
+
+    const currentPlanText = fs.readFileSync(write1.json.planPath, 'utf8');
+    const write2 = await call('POST', '/api/lane-planner/write', {
+      headers: MUT_HEADERS,
+      body: JSON.stringify({ layout, confirm: true, sha256: sha256(currentPlanText) }),
+    });
+    assert.strictEqual(write2.status, 200, JSON.stringify(write2.json));
+    assert.strictEqual(
+      fs.readFileSync(orderPath, 'utf8'),
+      'order for L0, revision 1\n',
+      'the pre-existing order is left byte for byte, never overwritten by the second write'
+    );
+    assert.ok(!write2.json.written.includes(orderPath), 'an unchanged order is not re-listed in written');
+    assert.deepStrictEqual(write2.json.ordersSkipped, [orderPath], 'the untouched order is reported in ordersSkipped');
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+test('write: a generator without renderWorkOrder still writes the plan, with no orders directory and no error', async () => {
+  const fenceRoot = tmpFenceRoot();
+  // makeFakeGenerator with no renderWorkOrder factory omits the export
+  // entirely, matching an older generator module built before Lane 2 adds
+  // it (or one that never adds it).
+  const loadGenerator = async () => makeFakeGenerator({ planText: '# No Orders Plan\n\nbody\n' });
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] }, loadGenerator, spawn: makeFakeSpawn() });
+  try {
+    const layout = {
+      schemaVersion: 1,
+      mode: 'new',
+      title: 'No Orders Plan',
+      planId: 'no-orders-plan',
+      targetDocsDir: fenceRoot,
+      lanes: [{ id: 'L0', role: 'writer', title: 'Solo lane' }],
+    };
+    const write = await call('POST', '/api/lane-planner/write', {
+      headers: MUT_HEADERS,
+      body: JSON.stringify({ layout, confirm: true }),
+    });
+    assert.strictEqual(write.status, 200, JSON.stringify(write.json));
+    assert.ok(fs.existsSync(write.json.planPath), 'the plan file was still written');
+    const ordersDir = join(write.json.runTreePath, 'orders');
+    assert.ok(!fs.existsSync(ordersDir), 'no orders directory was created when renderWorkOrder is absent');
+    assert.ok(
+      !write.json.written.some((p) => p.includes(`${join('orders', 'L0.md')}`)),
+      'no order path is listed in written'
+    );
+    assert.deepStrictEqual(write.json.ordersSkipped, []);
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+test('write: orders are skipped entirely, with a scriptWarnings line, when the record tree script exits non-zero', async () => {
+  const fenceRoot = tmpFenceRoot();
+  let renderCalled = false;
+  const renderWorkOrder = () => {
+    renderCalled = true;
+    return 'should never be written\n';
+  };
+  const loadGenerator = async () => makeFakeGenerator({ planText: '# Failing Script Plan\n\nbody\n', renderWorkOrder });
+  const fakeSpawn = makeFakeSpawn({ exitCode: 1, stderr: 'record tree script blew up\n' });
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] }, loadGenerator, spawn: fakeSpawn });
+  try {
+    const layout = {
+      schemaVersion: 1,
+      mode: 'new',
+      title: 'Failing Script Plan',
+      planId: 'failing-script-plan',
+      targetDocsDir: fenceRoot,
+      lanes: [{ id: 'L0', role: 'writer', title: 'Solo lane' }],
+    };
+    const write = await call('POST', '/api/lane-planner/write', {
+      headers: MUT_HEADERS,
+      body: JSON.stringify({ layout, confirm: true }),
+    });
+    assert.strictEqual(write.status, 200, JSON.stringify(write.json));
+    assert.strictEqual(write.json.scriptExitCode, 1);
+    assert.ok(fs.existsSync(write.json.planPath), 'the plan file itself is still written even though the script failed');
+
+    const ordersDir = join(write.json.runTreePath, 'orders');
+    assert.ok(!fs.existsSync(ordersDir), 'no orders directory was created when the script exits non-zero');
+    assert.strictEqual(renderCalled, false, 'renderWorkOrder is never even called when the script exits non-zero');
+    assert.ok(
+      write.json.scriptWarnings.some((w) => /orders skipped/.test(w) && /non-zero/.test(w)),
+      'a scriptWarnings line explains the orders were skipped'
+    );
+    assert.deepStrictEqual(write.json.ordersSkipped, []);
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Lane id validation (orders/<lane id>.md path-traversal hardening)
+// ---------------------------------------------------------------------------
+
+test('validation: a lane id that is not ^L[0-9]+$ is rejected with 400 for both write and preview, before the script ever runs and with nothing written', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const fakeSpawn = makeFakeSpawn();
+  const loadGenerator = async () => makeFakeGenerator({ planText: '# Should Never Render\n' });
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] }, loadGenerator, spawn: fakeSpawn });
+  try {
+    const badLaneIdCases = [
+      [{ id: '../../escape', role: 'writer', title: 'x' }],
+      [{ id: 'L1/x', role: 'writer', title: 'x' }],
+      [{ id: null, role: 'writer', title: 'x' }],
+      [{ role: 'writer', title: 'x' }], // id entirely absent
+      [{ id: 'not-a-lane-id', role: 'writer', title: 'x' }],
+    ];
+    let n = 0;
+    for (const lanes of badLaneIdCases) {
+      n += 1;
+      const layout = {
+        schemaVersion: 1, mode: 'new', title: 'Bad Lane Id', planId: `bad-lane-id-${n}`, targetDocsDir: fenceRoot, lanes,
+      };
+
+      const writeRes = await call('POST', '/api/lane-planner/write', {
+        headers: MUT_HEADERS,
+        body: JSON.stringify({ layout, confirm: true }),
+      });
+      assert.strictEqual(writeRes.status, 400, `write rejects lanes ${JSON.stringify(lanes)}`);
+      assert.deepStrictEqual(writeRes.json, { error: 'lane ids must match ^L[0-9]+$' });
+
+      const previewRes = await call('POST', '/api/lane-planner/preview', {
+        headers: MUT_HEADERS,
+        body: JSON.stringify({ layout }),
+      });
+      assert.strictEqual(previewRes.status, 400, `preview rejects lanes ${JSON.stringify(lanes)}`);
+      assert.deepStrictEqual(previewRes.json, { error: 'lane ids must match ^L[0-9]+$' });
+    }
+
+    assert.strictEqual(fakeSpawn.calls.length, 0, 'the record tree script was never spawned for an invalid lane id');
+    assert.ok(!fs.existsSync(join(fenceRoot, 'runs')), 'no run tree directory was ever created under the fence root');
+    assert.ok(!fs.existsSync(join(fenceRoot, 'PLAN-bad-lane-id-1.md')), 'no plan file was ever written for an invalid lane id');
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+test('validation: a valid lane id (^L[0-9]+$) still writes normally', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const renderWorkOrder = (layout, lane) => `order for ${lane.id}\n`;
+  const loadGenerator = async () => makeFakeGenerator({ planText: '# Valid Lane Id Plan\n\nbody\n', renderWorkOrder });
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] }, loadGenerator, spawn: makeFakeSpawn() });
+  try {
+    const layout = {
+      schemaVersion: 1,
+      mode: 'new',
+      title: 'Valid Lane Id Plan',
+      planId: 'valid-lane-id-plan',
+      targetDocsDir: fenceRoot,
+      lanes: [{ id: 'L3', role: 'writer', title: 'Solo lane' }],
+    };
+    const write = await call('POST', '/api/lane-planner/write', {
+      headers: MUT_HEADERS,
+      body: JSON.stringify({ layout, confirm: true }),
+    });
+    assert.strictEqual(write.status, 200, JSON.stringify(write.json));
+    const orderPath = join(write.json.runTreePath, 'orders', 'L3.md');
+    assert.strictEqual(fs.readFileSync(orderPath, 'utf8'), 'order for L3\n');
+    assert.ok(write.json.written.includes(orderPath));
   } finally {
     await cleanup();
     rmSync(fenceRoot, { recursive: true, force: true });

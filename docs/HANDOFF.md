@@ -1,5 +1,24 @@
 # Handoff: read this first (updated 2026-09-05, Lane Planner page added)
 
+> **Newest first (2026-09-06): the Lane Planner's write endpoint now writes one work
+> order per lane on every save, and a landing-review finding hardened the path it writes
+> to.** When the shared generator module exposes a `renderWorkOrder` export,
+> `handleWrite` in `collector/lib/lane-planner-api.js` calls it for every lane in the
+> layout and writes the result to `orders/<lane id>.md` inside that plan's run tree (for
+> example `orders/L3.md`), atomically, only when that file does not already exist: an
+> order left over from an earlier save is never overwritten, and its path is reported
+> separately in the write response's new `ordersSkipped` array instead of `written`.
+> Orders are attempted only after the record tree script exits 0; a non-zero exit skips
+> them entirely and says so as its own `scriptWarnings` line. `layout.lanes[].id` must
+> match `^L[0-9]+$` (validated on both preview and write, before the script ever runs)
+> so a lane id can never carry a path separator or a `..` segment; a fresh reviewer
+> reproduced a path-traversal write using a crafted id before this landed, and every
+> order and lane-seed path is now also checked against its own directory right before
+> the write as a second, independent layer. A generator built without the
+> `renderWorkOrder` export (the case in this worktree, since the export lands
+> separately) still writes the plan exactly as before, with no orders folder and no
+> error.
+
 > **Newest first (2026-09-05): a Lane Planner page was added to this dashboard.** It lets
 > Anthony lay out a parallel work plan by dragging model cards onto writer, reviewer,
 > critic, and researcher slots, set counts with plus and minus steppers, pick an effort per
