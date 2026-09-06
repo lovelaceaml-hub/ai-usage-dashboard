@@ -1312,7 +1312,10 @@ test('mountRunView and fetchJson are callable and exportable', async () => {
   assert.equal(typeof app.mountRunView, 'function');
   assert.equal(typeof app.fetchJson, 'function');
 
-  assert.doesNotThrow(() => app.mountRunView(null));
+  // The real run-view module refuses a missing container with a clear
+  // error (fail fast rather than mounting nowhere); the page only ever
+  // calls it with the #run-view section.
+  assert.throws(() => app.mountRunView(null), /container element is required/);
 });
 
 test('computeDefaultRunTreePath: <targetDocsDir>/runs/<planId> when both are present, else null', async () => {
