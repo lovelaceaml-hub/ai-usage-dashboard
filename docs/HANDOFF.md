@@ -15,9 +15,11 @@
 > to.** When the shared generator module exposes a `renderWorkOrder` export,
 > `handleWrite` in `collector/lib/lane-planner-api.js` calls it for every lane in the
 > layout and writes the result to `orders/<lane id>.md` inside that plan's run tree (for
-> example `orders/L3.md`), atomically, only when that file does not already exist: an
-> order left over from an earlier save is never overwritten, and its path is reported
-> separately in the write response's new `ordersSkipped` array instead of `written`.
+> example `orders/L3.md`), atomically, refreshing the file on every save as long as its
+> first line is still the generator's `ORDER_MARKER`, and leaving it completely untouched
+> (reported in the write response's `ordersSkipped` array instead of `written`) the moment
+> Anthony hand-edits an order and deletes that marker line, since that deletion is what
+> tells the write endpoint to stop touching the file.
 > Orders are attempted only after the record tree script exits 0; a non-zero exit skips
 > them entirely and says so as its own `scriptWarnings` line. `layout.lanes[].id` must
 > match `^L[0-9]+$` (validated on both preview and write, before the script ever runs)

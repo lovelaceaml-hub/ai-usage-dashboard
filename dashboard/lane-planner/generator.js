@@ -18,26 +18,75 @@ import { ROLES, findModel, DEFAULTS } from './catalog.js';
 
 const DOT = '·';
 
+const AI_USAGE_DASHBOARD_ROOT = '/Users/anthony/Projects/ai-usage-dashboard';
+
 /**
- * The "Hard rules" and "Required completion output" sections of a
- * per-lane work order, copied verbatim from the reference order at
+ * The one generalization the reference order's "Hard rules" and
+ * "Required completion output" sections still need after being copied
+ * verbatim from the reference order at
  * /Users/anthony/Projects/docs/runs/2026-09-06-lane-planner-followups/orders/L1.md,
- * per the coordinator's 2026-09-06 ruling, so renderWorkOrder and the
- * coordinator's own compile-lane-orders.mjs script always assert
- * against the exact same literal text. The one generalization allowed
- * is replacing that order's own lane-specific "You run as a Sonnet 5
- * high helper (the declared spill writer)" phrasing with the runtime
- * neutral "You run as the lane's declared writer" wherever it occurs;
- * this section does not itself carry that phrase (it lives in that
- * order's opening line instead), so the replacement is a no-op here
- * today and is kept only so a future reference order carrying the
- * phrase inside these two sections still gets it generalized.
+ * per the coordinator's 2026-09-06 ruling: that order's own
+ * lane-specific "You run as a Sonnet 5 high helper (the declared spill
+ * writer)" phrasing becomes the runtime neutral "You run as the lane's
+ * declared writer" wherever it occurs. Neither section actually
+ * carries that phrase today (it lives in the order's opening line
+ * instead, built separately in renderWorkOrder), so this is a no-op on
+ * the text below; it is kept only so a future reference order carrying
+ * the phrase inside these two sections still gets it generalized.
  */
-export const WORK_ORDER_PREAMBLE = `## Hard rules
+function generalizeWriterPhrase(text) {
+  return text
+    .split('You run as a Sonnet 5 ' + DOT + ' high helper (the declared spill writer)')
+    .join("You run as the lane's declared writer");
+}
+
+/**
+ * Derives a layout's project root from `targetDocsDir`: the parent
+ * directory when `targetDocsDir` ends in `/docs` (the common case,
+ * `<project root>/docs`), else `targetDocsDir` itself. Used only to
+ * decide whether `workOrderPreambleFor`'s Hard rule 2 keeps the
+ * ai-usage-dashboard collector's own data folder and port clause.
+ */
+function projectRootFor(layout) {
+  const targetDocsDir = (layout && layout.targetDocsDir) || '';
+  return targetDocsDir.endsWith('/docs') ? targetDocsDir.slice(0, -'/docs'.length) : targetDocsDir;
+}
+
+/**
+ * Renders one work order's "Hard rules" and "Required completion
+ * output" sections as a function of `layout`, `runTreePath`, and the
+ * rendering lane's own `laneId`, rather than this project's own
+ * hardcoded runs folder, data folder, and port, so a plan for any
+ * project gets a preamble naming its own paths:
+ *
+ * - Hard rule 2 always forbids the destructive git and deploy
+ *   commands. It also keeps the ai-usage-dashboard collector's own
+ *   "never touch data/ or port 8990" clause, naming the project root
+ *   explicitly, only when `layout`'s own project root (see
+ *   `projectRootFor`) is this project
+ *   (/Users/anthony/Projects/ai-usage-dashboard); for any other
+ *   project's plan that clause does not apply and is left out
+ *   entirely.
+ * - Hard rule 3 always names the real `runTreePath` this order was
+ *   rendered for, and the rendering lane's own record file
+ *   (`lanes/<laneId>.md`) as the one exception a writer may still
+ *   touch under it.
+ * - Every other line (rules 1, 4 through 7, and the Required
+ *   completion output section) is fixed text, identical for every
+ *   project.
+ */
+function workOrderPreambleFor(layout, runTreePath, laneId) {
+  const projectRoot = projectRootFor(layout);
+  const ruleTwo =
+    projectRoot === AI_USAGE_DASHBOARD_ROOT
+      ? `Never run git commit, push, merge, checkout, stash, reset, worktree, or any deploy or restart command. Never touch ${projectRoot}/data/ or the live collector on port 8990 except GET requests.`
+      : 'Never run git commit, push, merge, checkout, stash, reset, worktree, or any deploy or restart command.';
+
+  return generalizeWriterPhrase(`## Hard rules
 
 1. Create or edit only the files in your allowlist block. Everything else is protected.
-2. Never run git commit, push, merge, checkout, stash, reset, worktree, or any deploy or restart command. Never touch data/ or the live collector on port 8990 except GET requests.
-3. Do not edit anything under /Users/anthony/Projects/docs/runs/.
+2. ${ruleTwo}
+3. Do not edit anything under ${runTreePath} except your own lanes/${laneId}.md record file.
 4. Never write the em dash (U+2014) or en dash (U+2013) into any file; the middle dot (U+00B7) is allowed and required in setup lines.
 5. Behavior tests, not source-text regexes, for what you change (decision 4).
 6. A genuine ambiguity that would change the result: build everything else, then put one question under "QUESTION FOR ANTHONY" at the end. Do not stop for anything the Settled interfaces answer.
@@ -45,9 +94,25 @@ export const WORK_ORDER_PREAMBLE = `## Hard rules
 
 ## Required completion output
 
-End with \`## COMPLETION\`: files changed (absolute paths); exact verification commands and full output; anything not run and why; limitations or deviations; the question section only if rule 6 applied.`.split(
-  'You run as a Sonnet 5 ' + DOT + ' high helper (the declared spill writer)'
-).join("You run as the lane's declared writer");
+End with \`## COMPLETION\`: files changed (absolute paths); exact verification commands and full output; anything not run and why; limitations or deviations; the question section only if rule 6 applied.`);
+}
+
+/**
+ * A fixed reference rendering of `workOrderPreambleFor`, kept exported
+ * so the coordinator's own compile-lane-orders.mjs script can still
+ * assert against one concrete literal text: the ai-usage-dashboard
+ * project's own rendering (Hard rule 2 keeps its data folder and port
+ * clause, with the project root spelled out), with Hard rule 3's
+ * `runTreePath` and lane id left as the literal `<runTreePath>`/`<id>`
+ * placeholders, since those two genuinely differ for every plan and
+ * every lane, even for other plans on this same project, and so cannot
+ * be baked into one constant the way the project root can.
+ */
+export const WORK_ORDER_PREAMBLE = workOrderPreambleFor(
+  { targetDocsDir: `${AI_USAGE_DASHBOARD_ROOT}/docs` },
+  '<runTreePath>',
+  '<id>'
+);
 
 /**
  * True when a lane is ready to render: it carries a real `id` and a
@@ -231,34 +296,98 @@ function setupBlockLines(lane, layout) {
   return lines;
 }
 
-// Matches the parenthetical fallback note a hand written Setup line
-// carries: " (fallback: ...)" through the closing parenthesis,
-// whatever text sits inside it (a plain "<model> · <effort>" pair, or
-// a longer hand written reason like "none, codex primary is at 100
-// percent until Thu 2026-09-10 3:50 PM"). Anchored with a lookahead so
-// it only matches the parenthetical that immediately ends the Setup
-// line's own model-effort segment, right before the " · Lane:"
-// separator, never some other unrelated "(fallback: ...)" text a hand
-// written line might otherwise happen to contain later on.
-const SETUP_FALLBACK_SEGMENT_RE = new RegExp(`\\s\\(fallback:[^)]*\\)(?=\\s${DOT}\\sLane:)`);
+// The literal text that opens a fallback parenthetical, on either the
+// Setup line or a runtime row: a leading space, then "(fallback:".
+const FALLBACK_START_MARKER = ' (fallback:';
 
-// The same fallback note, matched on a runtime row instead: anchored
-// to the end of the line with `$`, since a runtime row's own fallback
-// segment, when it has one, is always the last piece of text on it.
-const RUNTIME_FALLBACK_SEGMENT_RE = /\s\(fallback:[^)]*\)$/;
-
-/** Returns the Setup line's fallback segment, or '' when it has none. */
-function extractFallbackSegmentFromSetupLine(line) {
-  if (typeof line !== 'string') return '';
-  const match = SETUP_FALLBACK_SEGMENT_RE.exec(line);
-  return match ? match[0] : '';
+/**
+ * Scans `line` for a fallback parenthetical starting at `startIdx`
+ * (the index of the leading space in `FALLBACK_START_MARKER`),
+ * counting nested parentheses so a hand written note like
+ * "(fallback: none (pool full) until Thu)" is captured whole rather
+ * than stopping at its first inner close paren. Returns the exact
+ * substring from that leading space through the matching close
+ * parenthesis, or '' when the parentheses never balance before the
+ * line ends.
+ */
+function scanFallbackSegment(line, startIdx) {
+  const openParenIdx = startIdx + 1;
+  let depth = 0;
+  let i = openParenIdx;
+  for (; i < line.length; i++) {
+    if (line[i] === '(') {
+      depth++;
+    } else if (line[i] === ')') {
+      depth--;
+      if (depth === 0) break;
+    }
+  }
+  if (depth !== 0) return '';
+  return line.slice(startIdx, i + 1);
 }
 
-/** Returns a runtime row's fallback segment, or '' when it has none. */
+/**
+ * Returns the Setup line's fallback segment, or '' when it has none.
+ * Anchored so it only matches the parenthetical that immediately ends
+ * the Setup line's own model-effort segment, right before the
+ * " · Lane:" separator, never some other unrelated "(fallback: ...)"
+ * text a hand written line might otherwise happen to contain later on.
+ * Balances nested parentheses (`scanFallbackSegment`) rather than
+ * stopping at the note's own first close paren.
+ */
+function extractFallbackSegmentFromSetupLine(line) {
+  if (typeof line !== 'string') return '';
+  const startIdx = line.indexOf(FALLBACK_START_MARKER);
+  if (startIdx === -1) return '';
+  const segment = scanFallbackSegment(line, startIdx);
+  if (!segment) return '';
+  const laneMarker = ` ${DOT} Lane:`;
+  return line.slice(startIdx + segment.length).startsWith(laneMarker) ? segment : '';
+}
+
+/**
+ * Returns a runtime row's fallback segment, or '' when it has none.
+ * Anchored to the end of the line, since a runtime row's own fallback
+ * segment, when it has one, is always the last piece of text on it.
+ * Balances nested parentheses the same way
+ * `extractFallbackSegmentFromSetupLine` does.
+ */
 function extractFallbackSegmentFromRuntimeRow(line) {
   if (typeof line !== 'string') return '';
-  const match = RUNTIME_FALLBACK_SEGMENT_RE.exec(line);
-  return match ? match[0] : '';
+  const startIdx = line.indexOf(FALLBACK_START_MARKER);
+  if (startIdx === -1) return '';
+  const segment = scanFallbackSegment(line, startIdx);
+  if (!segment) return '';
+  return startIdx + segment.length === line.length ? segment : '';
+}
+
+/**
+ * Extracts the runtime name from an existing Setup line's own
+ * "· Lane: <Claude|Codex|Antigravity>" field, or null when the line
+ * does not carry a recognizable one. Used only to detect a genuine
+ * runtime switch in `mergeSetupBlock`'s no-fallback branch.
+ */
+function extractRuntimeLabelFromSetupLine(line) {
+  if (typeof line !== 'string') return null;
+  const match = /Lane:\s*(Claude|Codex|Antigravity)/.exec(line);
+  return match ? match[1] : null;
+}
+
+/**
+ * Extracts the model label an existing Setup line names as its primary
+ * model: everything between "Setup: " and the first " · " separator
+ * (the one before the effort field), which never itself contains
+ * " · " for any real model label. Returns '' when the line does not
+ * start with "Setup: " or carries no " · " separator at all. Used only
+ * to decide, on a genuine runtime switch, whether a preserved fallback
+ * segment was recorded against a model that is now stale.
+ */
+function extractPrimaryLabelFromSetupLine(line) {
+  if (typeof line !== 'string' || !line.startsWith('Setup: ')) return '';
+  const rest = line.slice('Setup: '.length);
+  const separator = ` ${DOT} `;
+  const sepIdx = rest.indexOf(separator);
+  return sepIdx === -1 ? '' : rest.slice(0, sepIdx);
 }
 
 /**
@@ -336,7 +465,11 @@ function parseExistingSetupRows(existingLines) {
  * picking runtime rows by array position, which lost or duplicated
  * rows whenever a file's rows were reordered or one was missing, then
  * fixed once more the same day so the fallback-present branch also
- * keeps a block's extra indented lines instead of dropping them):
+ * keeps a block's extra indented lines instead of dropping them, then
+ * fixed again the same day so a genuine runtime switch in the
+ * no-fallback branch resets the runtime it left behind and drops a
+ * preserved fallback that no longer names a model that makes sense to
+ * keep):
  *
  * - When the layout lane carries a `fallback`, the Setup line and all
  *   three runtime rows render fully from `setupBlockLines`, in the
@@ -359,6 +492,20 @@ function parseExistingSetupRows(existingLines) {
  *   runtime's fresh "model · effort" line, or the fixed "(not used
  *   for this lane)" placeholder for either other runtime), so nothing
  *   is ever lost, duplicated, or shifted out of place.
+ *   - When the file's own `Lane:` value names a different runtime than
+ *     the layout's newly generated one (a genuine runtime switch, not
+ *     just an effort or model bump within the same runtime), the
+ *     runtime the lane is leaving behind is reset to the canonical
+ *     "(not used for this lane)" placeholder instead of keeping
+ *     whatever real row it had, since that runtime is no longer used
+ *     for this lane at all. And the Setup line's own preserved
+ *     fallback segment is dropped entirely (the Setup line renders
+ *     with no fallback) whenever that segment's own primary model (the
+ *     model the old Setup line was written against) is not the lane's
+ *     freshly generated model, since a fallback recorded for a model
+ *     that is no longer this lane's primary is stale and must not be
+ *     carried forward, especially not into a form that could read as
+ *     a fallback identical to the new primary.
  * - Either way, any indented line the existing block carries that
  *   names none of the three runtimes (an "extra") is kept, verbatim,
  *   and always relocates to directly after the three runtime rows,
@@ -404,13 +551,30 @@ function mergeSetupBlock(existingLines, lane, layout) {
   }
 
   const { runtimeRows, keyedLines, extras } = parseExistingSetupRows(existingLines);
-  const ownRuntimeLabel = runtimeLabelFor(findModel(lane.modelId));
+  const model = findModel(lane.modelId);
+  const newLabel = model ? model.label : String(lane.modelId);
+  const ownRuntimeLabel = runtimeLabelFor(model);
 
-  const setupSegment = extractFallbackSegmentFromSetupLine(existingLines[0]);
+  const existingRuntimeLabel = extractRuntimeLabelFromSetupLine(existingLines[0]);
+  const runtimeSwitched = existingRuntimeLabel !== null && existingRuntimeLabel !== ownRuntimeLabel;
+
+  let setupSegment = extractFallbackSegmentFromSetupLine(existingLines[0]);
+  if (runtimeSwitched && setupSegment) {
+    const oldPrimaryLabel = extractPrimaryLabelFromSetupLine(existingLines[0]);
+    if (oldPrimaryLabel && oldPrimaryLabel !== newLabel) {
+      setupSegment = '';
+    }
+  }
   const setupLine = graftFallbackSegment(generated[0], setupSegment, true);
 
   const generatedRuntimeByLabel = { Claude: generated[1], Codex: generated[2], Antigravity: generated[3] };
   const runtimeLines = RUNTIME_ORDER.map((runtime) => {
+    if (runtimeSwitched && runtime === existingRuntimeLabel) {
+      // The runtime this lane is leaving behind: reset to the
+      // canonical placeholder rather than keeping whatever real row
+      // the file had, since that runtime is no longer used here.
+      return generatedRuntimeByLabel[runtime];
+    }
     const existingRow = runtimeRows[runtime];
     if (existingRow === undefined) {
       return generatedRuntimeByLabel[runtime];
@@ -512,6 +676,37 @@ function nowUtc() {
   const iso = new Date().toISOString();
   return `${iso.slice(0, 16)}Z`;
 }
+
+// ---------------------------------------------------------------------
+// Shared Lanes-section scanning primitives. Used by renderLanesPatch
+// and by findExistingLaneBlockText so both agree, byte for byte, on
+// where the Lanes section starts and ends, which "### Lane N:" headers
+// inside it are real, and which are fenced examples or text that lives
+// in a later section entirely.
+// ---------------------------------------------------------------------
+
+/**
+ * Marks each line of `lines` as inside a fenced code block: a line
+ * starting with three backticks toggles fence state; the delimiter
+ * line itself, and every line between a pair of them, is "fenced" and
+ * must be ignored for header detection, section boundaries, and
+ * setup-block scanning.
+ */
+function computeFencedLines(lines) {
+  const fenced = new Array(lines.length).fill(false);
+  let inFence = false;
+  for (let i = 0; i < lines.length; i++) {
+    if (/^```/.test(lines[i])) {
+      inFence = !inFence;
+      fenced[i] = true;
+      continue;
+    }
+    fenced[i] = inFence;
+  }
+  return fenced;
+}
+
+const LANE_HEADER_RE = /^### Lane (\S+): (.*)$/;
 
 // ---------------------------------------------------------------------
 // Exported generator functions.
@@ -647,18 +842,7 @@ export function renderLanesPatch(existingPlanText, layout) {
   // delimiter line itself, and every line between a pair of them, is
   // "fenced" and ignored for header detection, section boundaries, and
   // the setup-block scan below.
-  const fenced = new Array(lines.length).fill(false);
-  {
-    let inFence = false;
-    for (let i = 0; i < lines.length; i++) {
-      if (/^```/.test(lines[i])) {
-        inFence = !inFence;
-        fenced[i] = true;
-        continue;
-      }
-      fenced[i] = inFence;
-    }
-  }
+  const fenced = computeFencedLines(lines);
 
   const isTopHeading = (i) => !fenced[i] && /^## /.test(lines[i]);
   const nextTopHeadingAfter = (start) => {
@@ -674,7 +858,7 @@ export function renderLanesPatch(existingPlanText, layout) {
     layoutLaneByNumber.set(laneNumber(lane.id), lane);
   }
 
-  const headerRegex = /^### Lane (\S+): (.*)$/;
+  const headerRegex = LANE_HEADER_RE;
   const report = { updated: [], appended: [], flaggedMissing: [], titleDiffers: [] };
   const editRanges = [];
 
@@ -850,6 +1034,59 @@ export function renderLanesPatch(existingPlanText, layout) {
 }
 
 /**
+ * Locates lane number `number`'s full block inside `planText`'s
+ * `## Lanes` section, from its `### Lane <number>:` header through the
+ * line before the next lane header or the next top level `## `
+ * heading, whichever comes first, using the same fenced-code-block-
+ * aware scanner and Lanes-region boundary logic `renderLanesPatch`
+ * uses (`computeFencedLines`, `LANE_HEADER_RE`, the next-top-heading
+ * search), so a fenced example header or a lane block documented after
+ * the Lanes section is never mistaken for the real block here either.
+ * Trailing blank lines at the end of the block are trimmed. Returns
+ * null when `planText` has no `## Lanes` heading, or no
+ * `### Lane <number>:` header inside it, so the caller falls back to
+ * the generated block.
+ */
+function findExistingLaneBlockText(planText, number) {
+  if (typeof planText !== 'string') return null;
+  const hasTrailingNewline = planText.endsWith('\n');
+  const rawLines = planText.split('\n');
+  const lines = hasTrailingNewline ? rawLines.slice(0, -1) : rawLines.slice();
+  const fenced = computeFencedLines(lines);
+
+  const isTopHeading = (i) => !fenced[i] && /^## /.test(lines[i]);
+  const nextTopHeadingAfter = (start) => {
+    for (let i = start; i < lines.length; i++) {
+      if (isTopHeading(i)) return i;
+    }
+    return lines.length;
+  };
+
+  const lanesHeadingIndex = lines.findIndex((line, i) => !fenced[i] && /^## Lanes\s*$/.test(line));
+  if (lanesHeadingIndex === -1) return null;
+
+  const regionStart = lanesHeadingIndex + 1;
+  const regionEnd = nextTopHeadingAfter(regionStart);
+
+  const headers = [];
+  for (let i = regionStart; i < regionEnd; i++) {
+    if (fenced[i]) continue;
+    const match = LANE_HEADER_RE.exec(lines[i]);
+    if (match) headers.push({ index: i, number: match[1] });
+  }
+
+  const h = headers.findIndex((header) => header.number === number);
+  if (h === -1) return null;
+
+  const boundary = h + 1 < headers.length ? headers[h + 1].index : regionEnd;
+  const blockLines = lines.slice(headers[h].index, boundary);
+  while (blockLines.length > 0 && blockLines[blockLines.length - 1].trim() === '') {
+    blockLines.pop();
+  }
+  return blockLines.join('\n');
+}
+
+/**
  * Renders the front matter text block for each `lanes/L<N>.md` file
  * the record tree holds, in the exact field set the reference run's
  * own lane files carry (see
@@ -923,26 +1160,56 @@ export function renderKickoff(layout, planPath, runTreePath) {
 }
 
 /**
- * Renders one lane's standalone work order Markdown: a preamble
- * naming where the lane runs, then the reference order's own "Hard
- * rules" and "Required completion output" sections verbatim
- * (`WORK_ORDER_PREAMBLE`), followed by the lane block exactly as
- * `renderNewPlan` would emit it for this lane (its `### Lane N:`
- * header, its full setup block, and its allowlist block when it owns
- * paths), and finally an execution envelope naming absolute paths.
- * Deterministic: it never reads the clock or any other ambient state,
- * so the same `layout`, `lane`, `planPath`, and `runTreePath` always
- * render the same text, which is what lets the server (Lane 3) write
- * `<runTreePath>/orders/L<N>.md` for every lane on every write without
- * the kickoff chat compiling that text by hand.
+ * The first line of every rendered work order, verbatim, so the server
+ * (Lane 3) can tell a generated order file apart from anything else
+ * that might live at the same path: a marker line stating outright
+ * that the file is generated, that it is safe to edit freely, and that
+ * the presence of this exact line is precisely what lets the next
+ * write refresh the file. Exported so the server never has to
+ * duplicate the literal marker text.
+ */
+export const ORDER_MARKER =
+  '<!-- generated by lane planner; edit freely, the marker line is what allows the next write to refresh this file -->';
+
+/**
+ * Renders one lane's standalone work order Markdown: the `ORDER_MARKER`
+ * line, a preamble naming where the lane runs, then the reference
+ * order's own "Hard rules" and "Required completion output" sections
+ * rendered for this layout and run tree (`workOrderPreambleFor`),
+ * followed by the lane block, and finally an execution envelope naming
+ * absolute paths.
+ *
+ * The lane block is normally exactly what `renderNewPlan` would emit
+ * for this lane (its `### Lane N:` header, its full setup block, and
+ * its allowlist block when it owns paths) - the empty work-order stub
+ * included. But when `options.existingPlanText` is given (the current
+ * plan file's text, in update mode) and that text has a matching
+ * `### Lane <N>:` block - found with the exact same Lanes-section
+ * scanner and block-boundary logic `renderLanesPatch` uses
+ * (`findExistingLaneBlockText`) - the lane block instead reproduces
+ * that file's own block verbatim, header through the end of its work
+ * order prose, up to the next lane header or section heading: whatever
+ * hand written work order the plan file already carries for this lane
+ * survives into its own standalone order rather than being replaced by
+ * the stub. `options.existingPlanText` absent, not a string, or
+ * carrying no matching block for this lane all fall back to the
+ * generated block exactly as before.
+ *
+ * Deterministic: for fixed inputs (including a fixed
+ * `options.existingPlanText`) it never reads the clock or any other
+ * ambient state, so the same call always renders the same text, which
+ * is what lets the server (Lane 3) write `<runTreePath>/orders/L<N>.md`
+ * for every lane on every write without the kickoff chat compiling
+ * that text by hand.
  *
  * Returns '' when `lane` itself is not usable (see `isUsableLane`):
  * there is nothing meaningful to render for a lane with no real id or
  * model.
  */
-export function renderWorkOrder(layout, lane, planPath, runTreePath) {
+export function renderWorkOrder(layout, lane, planPath, runTreePath, options) {
   if (!isUsableLane(lane)) return '';
   const normalizedLayout = withUsableLanesOnly(layout);
+  const opts = options || {};
 
   const number = laneNumber(lane.id);
   const worktreePath = worktreePathFor(normalizedLayout, lane);
@@ -950,7 +1217,14 @@ export function renderWorkOrder(layout, lane, planPath, runTreePath) {
   const title = normalizedLayout.title || '';
   const laneTitle = lane.title || '';
 
+  const existingBlockText =
+    typeof opts.existingPlanText === 'string' ? findExistingLaneBlockText(opts.existingPlanText, number) : null;
+  const laneBlockLines =
+    existingBlockText !== null ? existingBlockText.split('\n') : newLaneBlockLines(lane, normalizedLayout);
+
   const parts = [];
+  parts.push(ORDER_MARKER);
+  parts.push('');
   parts.push(`# Work order: ${title}, Lane ${number}: ${laneTitle}`);
   parts.push('');
   parts.push(
@@ -966,11 +1240,11 @@ export function renderWorkOrder(layout, lane, planPath, runTreePath) {
     `- The full plan is at ${planPath} (read only for you unless this lane's allowlist below says otherwise).`
   );
   parts.push('');
-  parts.push(WORK_ORDER_PREAMBLE);
+  parts.push(workOrderPreambleFor(normalizedLayout, runTreePath, lane.id));
   parts.push('');
   parts.push('## Lane block');
   parts.push('');
-  for (const line of newLaneBlockLines(lane, normalizedLayout)) parts.push(line);
+  for (const line of laneBlockLines) parts.push(line);
   parts.push('');
   parts.push('#### Execution envelope');
   parts.push(`- Project / unit: ${title}: Lane ${number}: ${laneTitle}`);
