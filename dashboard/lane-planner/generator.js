@@ -74,13 +74,25 @@ function projectRootFor(layout) {
  * - Every other line (rules 1, 4 through 7, and the Required
  *   completion output section) is fixed text, identical for every
  *   project.
+ * - Hard rule 2 also depends on `laneRole`: every lane except the
+ *   integration lane is forbidden the destructive git and deploy
+ *   commands, but the integration lane is the one lane whose actual
+ *   job is running them, so its own rule 2 says so instead of
+ *   forbidding its own work (finding 2, 2026-09-06 completion review).
+ *   `laneRole` is optional and defaults to the ordinary forbidding
+ *   text, which keeps `WORK_ORDER_PREAMBLE` below byte identical to
+ *   what it has always rendered.
  */
-function workOrderPreambleFor(layout, runTreePath, laneId) {
+function workOrderPreambleFor(layout, runTreePath, laneId, laneRole) {
   const projectRoot = projectRootFor(layout);
-  const ruleTwo =
+  const collectorClause =
     projectRoot === AI_USAGE_DASHBOARD_ROOT
-      ? `Never run git commit, push, merge, checkout, stash, reset, worktree, or any deploy or restart command. Never touch ${projectRoot}/data/ or the live collector on port 8990 except GET requests.`
-      : 'Never run git commit, push, merge, checkout, stash, reset, worktree, or any deploy or restart command.';
+      ? ` Never touch ${projectRoot}/data/ or the live collector on port 8990 except GET requests.`
+      : '';
+  const ruleTwo =
+    laneRole === ROLES.INTEGRATION
+      ? `You are the one lane allowed to run git commit, push, merge, checkout, stash, reset, worktree, and deploy or restart commands: that is this lane's job, and every other lane is forbidden them.${collectorClause}`
+      : `Never run git commit, push, merge, checkout, stash, reset, worktree, or any deploy or restart command.${collectorClause}`;
 
   return generalizeWriterPhrase(`## Hard rules
 
@@ -196,6 +208,59 @@ function worktreePathFor(layout, lane) {
   if (lane.role === ROLES.INTEGRATION) return 'shared, single writer';
   const planId = layout && layout.planId ? layout.planId : 'plan';
   return `/Users/anthony/.claude/worktrees/${planId}/${lane.id}`;
+}
+
+/**
+ * The word a read-only lane's work order uses for the one file it is
+ * allowed to write: "critique" for a critic lane, "research notes" for
+ * anything else read-only (a researcher lane today).
+ */
+function readOnlyOutputWordFor(lane) {
+  return lane.role === ROLES.CRITIC ? 'critique' : 'research notes';
+}
+
+/**
+ * The work order's opening sentence, naming what kind of lane this is
+ * (finding 2, 2026-09-06 completion review: a critic or other
+ * read-only lane was told "You are the implementation writer" with an
+ * empty allowlist, which does not describe its job). A read-only lane
+ * is told it is the reviewer or researcher for the lane; the
+ * integration lane is told it is the single writer allowed to merge,
+ * commit, and deploy; every other lane keeps the original sentence,
+ * unchanged.
+ */
+function workOrderIntroFor(lane, number) {
+  if (lane.readOnly) {
+    const roleWord = lane.role === ROLES.CRITIC ? 'critic' : 'researcher';
+    return `You are the ${roleWord} for Lane ${number}. You run as the lane's declared ${roleWord}. Read this whole order before you begin.`;
+  }
+  if (lane.role === ROLES.INTEGRATION) {
+    return `You are the integration writer for Lane ${number}. You run as the lane's declared writer, the single writer in the project root and the one lane allowed to merge, commit, and deploy. Read this whole order before editing.`;
+  }
+  return `You are the implementation writer for Lane ${number}. You run as the lane's declared writer. Read this whole order before editing.`;
+}
+
+/**
+ * The work order's "Where you are" location bullet (finding 2,
+ * 2026-09-06 completion review: a read-only lane's location line told
+ * it to `cd none (read-only) &&`, and the integration lane's told it
+ * to `cd shared, single writer &&`, neither a real shell command). A
+ * read-only lane is told it checks out no worktree and writes only its
+ * own record file into the run tree; the integration lane is told its
+ * real location is the project root, named explicitly, and that it is
+ * the one lane allowed to merge, commit, and deploy; every other lane
+ * keeps the original worktree sentence, byte identical to before.
+ */
+function whereYouAreLocationLineFor(layout, lane, worktreePath, runTreePath, number) {
+  if (lane.readOnly) {
+    const outputWord = readOnlyOutputWordFor(lane);
+    return `- Working location: none. This is a read-only lane: you read the plan and the repositories in place, and write only your own ${runTreePath}/lanes/L${number}.md ${outputWord} file into the run tree. You check out no worktree and run no write commands.`;
+  }
+  if (lane.role === ROLES.INTEGRATION) {
+    const projectRoot = projectRootFor(layout) || worktreePath;
+    return `- Working location: ${projectRoot}, the project root itself. You are the single writer there for this lane: use absolute paths for every read, write, and edit, and prefix every command with \`cd ${projectRoot} &&\`. You are the one lane allowed to merge, commit, and deploy.`;
+  }
+  return `- Working location: ${worktreePath}. Your shell does not start there: use absolute paths for every read, write, and edit, and prefix every command with \`cd ${worktreePath} &&\`.`;
 }
 
 /**
@@ -1251,20 +1316,16 @@ export function renderWorkOrder(layout, lane, planPath, runTreePath, options) {
   parts.push('');
   parts.push(`# Work order: ${title}, Lane ${number}: ${laneTitle}`);
   parts.push('');
-  parts.push(
-    `You are the implementation writer for Lane ${number}. You run as the lane's declared writer. Read this whole order before editing.`
-  );
+  parts.push(workOrderIntroFor(lane, number));
   parts.push('');
   parts.push('## Where you are');
   parts.push('');
-  parts.push(
-    `- Working location: ${worktreePath}. Your shell does not start there: use absolute paths for every read, write, and edit, and prefix every command with \`cd ${worktreePath} &&\`.`
-  );
+  parts.push(whereYouAreLocationLineFor(normalizedLayout, lane, worktreePath, runTreePath, number));
   parts.push(
     `- The full plan is at ${planPath} (read only for you unless this lane's allowlist below says otherwise).`
   );
   parts.push('');
-  parts.push(workOrderPreambleFor(normalizedLayout, runTreePath, lane.id));
+  parts.push(workOrderPreambleFor(normalizedLayout, runTreePath, lane.id, lane.role));
   parts.push('');
   parts.push('## Lane block');
   parts.push('');

@@ -2992,6 +2992,21 @@ function initWriteDialog() {
     else statusLine.removeAttribute('data-tone');
   }
 
+  /** Disables the Confirm button, every place this dialog does that (finding
+   * 3, 2026-09-06 completion review). A disabled element cannot hold focus,
+   * so if Confirm currently has it, the browser drops focus to <body>,
+   * stranding a keyboard or screen reader user with no sense of where they
+   * landed. Moving focus to the dialog's own Close button first keeps focus
+   * inside the dialog and on a real, always present, always enabled
+   * control. */
+  function disableConfirmButton() {
+    if (!confirmBtn) return;
+    if (document.activeElement === confirmBtn) {
+      closeBtn?.focus();
+    }
+    confirmBtn.setAttribute('disabled', '');
+  }
+
   /** Confirm is disabled whenever the latest preview reported an existing
    * file (exists: true, in either write mode) until the "I understand this
    * replaces the existing file" checkbox is checked. This is the only gate
@@ -3011,13 +3026,13 @@ function initWriteDialog() {
     const overwriteAckRequired = state.writeDialog.previewExists
       || (state.writeDialog.importWarnings && state.writeDialog.importWarnings.length > 0);
     if (firstUntitledLaneLabel()) {
-      confirmBtn.setAttribute('disabled', '');
+      disableConfirmButton();
     } else if (state.mode === 'update' && !state.existingPlanPath) {
-      confirmBtn.setAttribute('disabled', '');
+      disableConfirmButton();
     } else if (overwriteAckRequired && !state.writeDialog.overwriteAcked) {
-      confirmBtn.setAttribute('disabled', '');
+      disableConfirmButton();
     } else if (state.writeDialog.titleDiffersPending && !state.writeDialog.titleDiffersAcked) {
-      confirmBtn.setAttribute('disabled', '');
+      disableConfirmButton();
     } else {
       confirmBtn.removeAttribute('disabled');
     }
@@ -3033,7 +3048,7 @@ function initWriteDialog() {
     const untitled = firstUntitledLaneLabel();
     if (untitled) {
       previewBtn?.setAttribute('disabled', '');
-      confirmBtn?.setAttribute('disabled', '');
+      disableConfirmButton();
       setStatus(`Add a lane title to the untitled ${untitled} before previewing.`, 'error');
       return true;
     }
@@ -3043,7 +3058,7 @@ function initWriteDialog() {
     // like the title gate above.
     if (state.mode === 'update' && !state.existingPlanPath) {
       previewBtn?.setAttribute('disabled', '');
-      confirmBtn?.setAttribute('disabled', '');
+      disableConfirmButton();
       setStatus('Choose an existing plan before previewing.', 'error');
       return true;
     }
@@ -3123,7 +3138,7 @@ function initWriteDialog() {
       // gate's disabling, not its own status text (refreshGateAndStatus
       // would overwrite the message just set).
       previewBtn?.setAttribute('disabled', '');
-      confirmBtn?.setAttribute('disabled', '');
+      disableConfirmButton();
       renderAll();
       return;
     }
@@ -3237,7 +3252,7 @@ function initWriteDialog() {
     if (titleDiffersWarningText) titleDiffersWarningText.textContent = '';
     if (titleDiffersAckCheckbox) titleDiffersAckCheckbox.checked = false;
     if (targetPathsLine) { targetPathsLine.textContent = ''; targetPathsLine.setAttribute('hidden', ''); }
-    confirmBtn?.setAttribute('disabled', '');
+    disableConfirmButton();
     state.writeDialog.previewSha256 = null;
     state.writeDialog.previewText = '';
     state.writeDialog.previewExists = false;
@@ -3495,7 +3510,7 @@ function initWriteDialog() {
     // shown unconditionally).
     const result = writeStatusFor(data);
     setStatus(result.text, result.tone);
-    confirmBtn.setAttribute('disabled', '');
+    disableConfirmButton();
   });
 }
 

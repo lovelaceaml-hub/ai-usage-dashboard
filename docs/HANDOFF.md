@@ -1,4 +1,11 @@
-# Handoff: read this first (updated 2026-09-05, Lane Planner page added)
+# Handoff: read this first (updated 2026-09-07, Lane Planner page added)
+
+> **Newest first (2026-09-06, follow-up wave, retraction): all five of the 2026-09-05
+> "Known open items" below (F1 to F5: saved layouts drop empty slots on reload, keyboard
+> focus drops to body after Keep anyway or slot remove, update mode replaces hand-written
+> fallback and Agents lines with placeholders, the slot remove button and hygiene input
+> under 32 px on the phone, owned paths typed for an existing lane in update mode ignored
+> without a hint) shipped in the follow-up wave; none of them is still open.**
 
 > **Newest first (2026-09-06, Wave 2 Lane 3, corrected): the Lane Planner gained a
 > read-only run route and run view module, mounted beneath the plan preview by the page

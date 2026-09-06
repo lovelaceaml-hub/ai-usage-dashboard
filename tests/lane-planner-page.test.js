@@ -187,9 +187,12 @@ test('an untitled writer or researcher slot is flagged inline and gates the writ
   assert.match(js, /Lane title is required\./, 'expected an inline error message on the lane title field');
   assert.match(js, /aria-invalid/, 'expected the lane title input to carry aria-invalid when empty');
   assert.match(js, /aria-describedby/, 'expected the lane title input to reference its inline error via aria-describedby');
-  // The gate must disable both dialog actions, not just Preview.
+  // The gate must disable both dialog actions, not just Preview. Confirm
+  // goes through disableConfirmButton() (finding 3, 2026-09-06 completion
+  // review), not a direct setAttribute call, so it keeps moving focus off
+  // Confirm before disabling it wherever the gate fires.
   assert.match(js, /previewBtn\?\.setAttribute\('disabled'/, 'expected the title gate to disable the Preview button');
-  assert.match(js, /confirmBtn\?\.setAttribute\('disabled'/, 'expected the title gate to disable the Confirm button');
+  assert.match(js, /function updateWriteGating\(\) \{[\s\S]*?disableConfirmButton\(\);/, 'expected updateWriteGating to disable Confirm through disableConfirmButton()');
 });
 
 test('style.css defines --on-accent in both dark theme blocks, not only on bare :root', () => {
@@ -1444,4 +1447,151 @@ test('writeStatusFor: a non-empty scriptWarnings alone (no ordersSkipped) is sti
   const app = await freshApp();
   const result = app.writeStatusFor({ scriptExitCode: 0, scriptWarnings: ['INDEX.md was not updated'], ordersSkipped: [] });
   assert.deepEqual(result, { text: 'Written, with warnings. Review them below.', tone: 'error' });
+});
+
+// ---------------------------------------------------------------------
+// Finding 3 (2026-09-06 completion review): the write journey must not
+// drop keyboard focus to <body> when the write completes and disables
+// Confirm, and its status line must be announced to a screen reader.
+// ---------------------------------------------------------------------
+
+test('index.html gives #write-status-line role="status" so its updates are announced (polite live region)', () => {
+  const { html } = readAll();
+  const match = html.match(/<[^>]*id="write-status-line"[^>]*>/);
+  assert.ok(match, 'expected an element with id="write-status-line" in index.html');
+  assert.match(match[0], /role="status"/, 'expected #write-status-line to carry role="status"');
+});
+
+/** A fake DOM element good enough to drive the write dialog's confirmBtn
+ * click handler end to end: attribute storage, event listener storage a
+ * test can await directly (real click() events are fire-and-forget, and
+ * the handler is async), and a focus()/blur() pair that updates the shared
+ * fake document's activeElement, exactly like a real element leaving focus
+ * when it is disabled. */
+function makeFakeElement(id, doc) {
+  const attrs = new Map();
+  const listeners = new Map();
+  const elObj = {
+    id,
+    value: '',
+    checked: false,
+    textContent: '',
+    innerHTML: '',
+    hidden: false,
+    style: {},
+    dataset: {},
+    classList: { add() {}, remove() {}, contains() { return false; }, toggle() {} },
+    children: [],
+    setAttribute(name, val) { attrs.set(name, String(val)); },
+    getAttribute(name) { return attrs.has(name) ? attrs.get(name) : null; },
+    removeAttribute(name) { attrs.delete(name); },
+    hasAttribute(name) { return attrs.has(name); },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) { listeners.get(type)?.delete(fn); },
+    appendChild(child) { elObj.children.push(child); return child; },
+    removeChild(child) { elObj.children = elObj.children.filter((c) => c !== child); },
+    remove() {},
+    focus() { doc.activeElement = elObj; },
+    blur() { if (doc.activeElement === elObj) doc.activeElement = doc.body; },
+    closest() { return null; },
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+    async dispatch(type, ev) {
+      const fns = listeners.get(type) || new Set();
+      for (const fn of fns) await fn(ev || { target: elObj });
+    },
+  };
+  return elObj;
+}
+
+/** Installs a DOM rich enough for the write dialog's Confirm flow: real
+ * fake elements (see makeFakeElement) for the ids initWriteDialog reads,
+ * null (matching installMinimalDom) for everything else, so every other
+ * subsystem boot() touches (renderAll, the run-view mount, the Layouts
+ * menu) takes its existing "container missing, no-op" path instead of
+ * doing real rendering work this test does not need. Also installs a
+ * fetch stub since this is the one test file in this suite that drives
+ * the write journey past a real (stubbed) network response. */
+function installWriteFlowDom() {
+  const registry = new Map();
+  const WRITE_DIALOG_IDS = new Set([
+    'write-dialog', 'open-write-dialog-btn', 'close-write-dialog-btn', 'write-preview-btn',
+    'write-confirm-btn', 'target-dir-select', 'existing-plan-field', 'existing-plan-select',
+    'write-status-line', 'write-preview-pre', 'write-report', 'write-result',
+    'write-result-plan-path', 'copy-plan-path-btn', 'write-overwrite-warning',
+    'write-overwrite-warning-text', 'write-overwrite-ack', 'existing-plan-zero-lanes-warning',
+    'load-plan-to-board-btn', 'load-plan-warnings', 'load-plan-warnings-list',
+    'write-title-differs-warning', 'write-title-differs-warning-text', 'write-title-differs-ack',
+    'write-target-paths-line',
+  ]);
+  const doc = {
+    activeElement: null,
+    documentElement: { setAttribute() {}, removeAttribute() {} },
+    getElementById(id) {
+      if (!WRITE_DIALOG_IDS.has(id)) return null;
+      if (!registry.has(id)) registry.set(id, makeFakeElement(id, doc));
+      return registry.get(id);
+    },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    createElement: () => makeFakeElement('created', doc),
+    createTextNode: () => ({}),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  doc.body = makeFakeElement('body', doc);
+  doc.activeElement = doc.body;
+  globalThis.document = doc;
+  globalThis.window = { location: { search: '', origin: 'http://127.0.0.1' } };
+  globalThis.localStorage = {
+    _data: new Map(),
+    getItem(k) { return this._data.has(k) ? this._data.get(k) : null; },
+    setItem(k, v) { this._data.set(k, String(v)); },
+    removeItem(k) { this._data.delete(k); },
+  };
+  globalThis.setInterval = () => 0;
+  globalThis.clearInterval = () => {};
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('/api/lane-planner/write')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          written: ['/a/PLAN.md'],
+          scriptExitCode: 0,
+          scriptOutput: '',
+          scriptWarnings: [],
+          ordersSkipped: [],
+          planPath: '/a/PLAN.md',
+        }),
+      };
+    }
+    throw new Error('network disabled in this test');
+  };
+  return doc;
+}
+
+test('after a write completes in the test DOM, focus never drops to <body> and the status line stays announceable', async () => {
+  const doc = installWriteFlowDom();
+  const app = await import(`${pathToFileURL(APP_JS_PATH).href}?t=${Date.now()}-${Math.random()}`);
+  app.loadPreset(PRESETS[0]);
+
+  const confirmBtn = doc.getElementById('write-confirm-btn');
+  const statusLine = doc.getElementById('write-status-line');
+  statusLine.setAttribute('role', 'status');
+
+  // Simulate the real sequence: the user clicks Confirm, which focuses it.
+  confirmBtn.focus();
+  assert.equal(doc.activeElement, confirmBtn, 'expected focus() on the fake element to be reflected on document.activeElement');
+
+  await confirmBtn.dispatch('click');
+
+  assert.notEqual(doc.activeElement, doc.body, 'focus must not have dropped to <body> when Confirm was disabled after the write');
+  assert.ok(doc.activeElement, 'document.activeElement must not be null/undefined after the write completes');
+  assert.equal(statusLine.getAttribute('role'), 'status', 'expected the status line to keep role="status"');
+  assert.equal(statusLine.textContent, 'Written.', 'expected the status line to announce the write outcome');
+  assert.ok(confirmBtn.hasAttribute('disabled'), 'expected Confirm to end up disabled once the write completes');
 });

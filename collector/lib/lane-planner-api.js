@@ -989,6 +989,12 @@ async function handlePlans(res, url, deps) {
     sendJson(res, 400, { error: `cannot read dir: ${String((err && err.message) || err)}` });
     return;
   }
+  // Lane headers are counted with Lane 1's own fence-aware, "## Lanes"
+  // section scoped scanner (generator.js's parsePlanLanes) rather than a
+  // bare regex over the whole file, so a "### Lane 9:" line inside a fenced
+  // example or an appendix after the Lanes section never gets counted as a
+  // real lane (finding 5, 2026-09-06 completion review).
+  const generator = await deps.loadGenerator();
   const plans = [];
   for (const entry of entries) {
     if (!entry.isFile() || !/^PLAN-.*\.md$/.test(entry.name)) continue;
@@ -1001,15 +1007,37 @@ async function handlePlans(res, url, deps) {
     }
     const titleMatch = /^#\s+(.+)$/m.exec(text);
     const title = titleMatch ? titleMatch[1].trim() : entry.name;
-    const lanes = [];
-    const laneRe = /^###\s+Lane\s+([A-Za-z0-9]+):\s*(.+)$/gm;
-    let m;
-    while ((m = laneRe.exec(text))) {
-      lanes.push({ id: `L${m[1]}`, title: m[2].trim() });
-    }
-    plans.push({ path: fullPath, title, lanes });
+    plans.push({ path: fullPath, title, lanes: lanesFromPlanText(text, generator) });
   }
   sendJson(res, 200, { plans });
+}
+
+/**
+ * Counts a plan file's real lanes: only "### Lane N: Title" headers that
+ * parsePlanLanes itself would recognize (unfenced, inside the "## Lanes"
+ * section), never a header that merely appears somewhere in the file's
+ * text - a fenced example order or a worked-example header in an appendix
+ * included. Delegates to the generator module's own `parsePlanLanes` (the
+ * same fence-aware, section-scoped scanner renderLanesPatch and
+ * renderWorkOrder already rely on) whenever it is available; a generator
+ * that failed to load, or one whose `parsePlanLanes` export is missing or
+ * throws on this particular file, degrades to an empty lane list rather
+ * than falling back to the old bare-regex scan this replaces, since a
+ * silent undercount is safer for a listing endpoint than resurrecting the
+ * exact false-positive this fix removes.
+ * @param {string} text
+ * @param {{ parsePlanLanes?: (text: string) => { lanes: Array<{ id: string, title: string }> } } | null} generator
+ * @returns {Array<{ id: string, title: string }>}
+ */
+function lanesFromPlanText(text, generator) {
+  if (!generator || typeof generator.parsePlanLanes !== 'function') return [];
+  try {
+    const parsed = generator.parsePlanLanes(text);
+    const lanes = parsed && Array.isArray(parsed.lanes) ? parsed.lanes : [];
+    return lanes.map((lane) => ({ id: lane.id, title: lane.title || '' }));
+  } catch {
+    return [];
+  }
 }
 
 /**

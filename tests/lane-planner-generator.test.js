@@ -1446,6 +1446,95 @@ test('renderWorkOrder renders the preamble, the lane block exactly as renderNewP
   assert.ok(text.includes(`- Record file: ${runTreePath}/lanes/L1.md`));
 });
 
+// ---------------------------------------------------------------------
+// Finding 2 (2026-09-06 completion review): a critic, researcher, or
+// integration lane's work order must not tell it to `cd` into a
+// non-path ("none (read-only)", "shared, single writer"), must not
+// call a read-only lane "the implementation writer" with an empty
+// allowlist, and must not give the integration lane a Hard rule 2 that
+// forbids its own job.
+// ---------------------------------------------------------------------
+
+test('renderWorkOrder for a read-only critic lane names a real location, its critique file, and never emits a bogus cd target', () => {
+  const layout = sampleLayout();
+  const lane = layout.lanes.find((l) => l.id === 'L0');
+  const planPath = '/Users/anthony/Projects/docs/PLAN-2026-09-05-lane-planner-test.md';
+  const runTreePath = '/Users/anthony/Projects/docs/runs/2026-09-05-lane-planner-test';
+
+  const text = renderWorkOrder(layout, lane, planPath, runTreePath);
+
+  assert.ok(text.includes('You are the critic for Lane 0. You run as the lane\'s declared critic.'));
+  assert.ok(
+    text.includes(
+      `- Working location: none. This is a read-only lane: you read the plan and the repositories in place, and write only your own ${runTreePath}/lanes/L0.md critique file into the run tree. You check out no worktree and run no write commands.`
+    )
+  );
+  assert.ok(!text.includes('cd none'));
+  assert.ok(!text.includes('implementation writer'));
+});
+
+test('renderWorkOrder for a read-only researcher lane names its research notes file, not a critique', () => {
+  const layout = sampleLayout();
+  const lane = layout.lanes.find((l) => l.id === 'L2');
+  const runTreePath = '/Users/anthony/Projects/docs/runs/2026-09-05-lane-planner-test';
+
+  const text = renderWorkOrder(layout, lane, '/a/PLAN.md', runTreePath);
+
+  assert.ok(text.includes('You are the researcher for Lane 2. You run as the lane\'s declared researcher.'));
+  assert.ok(
+    text.includes(
+      `write only your own ${runTreePath}/lanes/L2.md research notes file into the run tree`
+    )
+  );
+  assert.ok(!text.includes('cd none'));
+});
+
+test('renderWorkOrder for the integration lane names the real project root as its location, never a bogus cd target, and Hard rule 2 grants it the git and deploy commands instead of forbidding them', () => {
+  const layout = sampleLayout();
+  const lane = layout.lanes.find((l) => l.id === 'L9');
+  const runTreePath = '/Users/anthony/Projects/docs/runs/2026-09-05-lane-planner-test';
+
+  const text = renderWorkOrder(layout, lane, '/a/PLAN.md', runTreePath);
+
+  assert.ok(
+    text.includes(
+      "You are the integration writer for Lane 9. You run as the lane's declared writer, the single writer in the project root and the one lane allowed to merge, commit, and deploy."
+    )
+  );
+  assert.ok(
+    text.includes(
+      "- Working location: /Users/anthony/Projects, the project root itself. You are the single writer there for this lane: use absolute paths for every read, write, and edit, and prefix every command with `cd /Users/anthony/Projects &&`. You are the one lane allowed to merge, commit, and deploy."
+    )
+  );
+  assert.ok(!text.includes('cd shared, single writer'));
+  assert.ok(
+    text.includes(
+      "2. You are the one lane allowed to run git commit, push, merge, checkout, stash, reset, worktree, and deploy or restart commands: that is this lane's job, and every other lane is forbidden them."
+    )
+  );
+  assert.ok(!text.includes('2. Never run git commit'));
+});
+
+test('renderWorkOrder for an ordinary writer lane keeps the exact worktree-based location sentence and forbidding Hard rule 2, byte identical to before finding 2', () => {
+  const layout = sampleLayout();
+  const lane = layout.lanes.find((l) => l.id === 'L1');
+  const runTreePath = '/Users/anthony/Projects/docs/runs/2026-09-05-lane-planner-test';
+
+  const text = renderWorkOrder(layout, lane, '/a/PLAN.md', runTreePath);
+
+  assert.ok(
+    text.includes(
+      "You are the implementation writer for Lane 1. You run as the lane's declared writer. Read this whole order before editing."
+    )
+  );
+  assert.ok(
+    text.includes(
+      '- Working location: /Users/anthony/.claude/worktrees/2026-09-05-lane-planner-test/L1. Your shell does not start there: use absolute paths for every read, write, and edit, and prefix every command with `cd /Users/anthony/.claude/worktrees/2026-09-05-lane-planner-test/L1 &&`.'
+    )
+  );
+  assert.ok(text.includes('2. Never run git commit, push, merge, checkout, stash, reset, worktree, or any deploy or restart command.'));
+});
+
 test('renderWorkOrder is deterministic: the same inputs render the same text on repeated calls', () => {
   const layout = sampleLayout();
   const lane = layout.lanes.find((l) => l.id === 'L1');

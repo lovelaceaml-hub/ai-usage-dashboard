@@ -2249,3 +2249,89 @@ test('run route: a regular run tree with no symlinks still parses fully with no 
     rmSync(fenceRoot, { recursive: true, force: true });
   }
 });
+
+// ---------------------------------------------------------------------------
+// GET /api/lane-planner/plans: lane counting must be fence-aware and scoped
+// to the "## Lanes" section (finding 5, 2026-09-06 completion review).
+// ---------------------------------------------------------------------------
+
+test('plans: a fenced example header and an appendix header both named "### Lane 9:" are never counted as real lanes', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const docsDir = join(fenceRoot, 'docs');
+  fs.mkdirSync(docsDir, { recursive: true });
+  const planText = [
+    '# Fake Lane Test',
+    '',
+    '## Lanes',
+    '',
+    'Runner: coordinator',
+    '',
+    '### Lane 1: Real writer lane',
+    '',
+    'Setup: Sonnet 5 ' + '·' + ' high ' + '·' + ' Lane: Claude ' + '·' + ' Review: controller',
+    '  Claude: Sonnet 5 ' + '·' + ' high',
+    '  Codex: (not used for this lane)',
+    '  Antigravity: (not used for this lane)',
+    'Worktree: /tmp/fake-lane-test/L1',
+    'Depends on: none',
+    'Agents: none',
+    'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=none',
+    'Hygiene: none',
+    '',
+    'Work order:',
+    '',
+    '1. Do the real work.',
+    '',
+    '```text',
+    'Example order header a hand written note quotes for illustration:',
+    '### Lane 9: Fenced fake lane, must not count',
+    '```',
+    '',
+    '## Appendix',
+    '',
+    'A worked example kept for reference, past the Lanes section entirely:',
+    '',
+    '### Lane 9: Appendix fake lane, must not count',
+    '',
+    'This header lives outside "## Lanes" and must not be counted either.',
+    '',
+  ].join('\n');
+  fs.writeFileSync(join(docsDir, 'PLAN-fake-lane-test.md'), planText, 'utf8');
+
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] } });
+  try {
+    const res = await call('GET', `/api/lane-planner/plans?dir=${encodeURIComponent(docsDir)}`);
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.json.plans.length, 1);
+    const plan = res.json.plans[0];
+    assert.strictEqual(plan.title, 'Fake Lane Test');
+    assert.strictEqual(plan.lanes.length, 1, 'expected exactly the one real lane, neither fake "Lane 9" counted');
+    assert.strictEqual(plan.lanes[0].id, 'L1');
+    assert.ok(!plan.lanes.some((l) => l.id === 'L9'), 'the fenced and appendix "### Lane 9:" headers must not appear as a counted lane');
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+test('plans: a generator with no parsePlanLanes export degrades to zero lanes instead of resurrecting the old bare-regex overcount', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const docsDir = join(fenceRoot, 'docs');
+  fs.mkdirSync(docsDir, { recursive: true });
+  fs.writeFileSync(
+    join(docsDir, 'PLAN-no-parser.md'),
+    '# No Parser Plan\n\n## Lanes\n\nRunner: coordinator\n\n### Lane 1: Real lane\n',
+    'utf8'
+  );
+  const loadGenerator = async () => makeFakeGenerator({ planText: 'unused' });
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] }, loadGenerator });
+  try {
+    const res = await call('GET', `/api/lane-planner/plans?dir=${encodeURIComponent(docsDir)}`);
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.json.plans.length, 1);
+    assert.deepStrictEqual(res.json.plans[0].lanes, []);
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
