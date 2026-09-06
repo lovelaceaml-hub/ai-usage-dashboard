@@ -1830,6 +1830,35 @@ export function ownedPathsDisabledFor(mode, existingPlanLanes, slotTitle) {
   });
 }
 
+/** Pure decision behind the status line shown after a write completes,
+ * given the write API's response body. A non-zero (or missing)
+ * scriptExitCode means the plan file itself was written successfully but
+ * the record tree script failed after it, which is not "Written." success
+ * and outranks everything else. Otherwise a non-empty scriptWarnings or a
+ * non-empty ordersSkipped both count as "with warnings": an order left
+ * untouched (its marker line was removed to protect a hand edit) is
+ * exactly the kind of thing this status branch exists to surface, the same
+ * as a warning from the record tree script. Kept dependency free (no DOM,
+ * no module state) so it is directly unit testable as a pure function of
+ * its one input. */
+export function writeStatusFor(data) {
+  const scriptExitCode = data && data.scriptExitCode;
+  const scriptFailed = scriptExitCode !== 0;
+  if (scriptFailed) {
+    const exitLabel = typeof scriptExitCode === 'number' ? scriptExitCode : 'unknown';
+    return {
+      text: `The plan file was written, but the record tree script failed (exit ${exitLabel}). Review the script output below.`,
+      tone: 'error',
+    };
+  }
+  const warnings = (data && data.scriptWarnings) || [];
+  const ordersSkipped = (data && data.ordersSkipped) || [];
+  if (warnings.length || ordersSkipped.length) {
+    return { text: 'Written, with warnings. Review them below.', tone: 'error' };
+  }
+  return { text: 'Written.', tone: 'ok' };
+}
+
 function renderSlot(slot, role, warnings, laneId) {
   const isSelected = state.selectedSlotUid === slot.uid;
   const container = el('div', {
@@ -3411,6 +3440,23 @@ function initWriteDialog() {
           warningsBox.setAttribute('hidden', '');
         }
       }
+      // ordersSkipped names every order file left byte for byte because its
+      // first line was not the marker (a hand edit removed it, protecting
+      // hand-written prose). It is its own labeled list, separate from
+      // scriptWarnings, since it is not a warning about the script: it is a
+      // report of which orders were deliberately not touched.
+      const ordersSkippedBox = document.getElementById('write-result-orders-skipped');
+      const ordersSkippedList = document.getElementById('write-result-orders-skipped-list');
+      if (ordersSkippedBox && ordersSkippedList) {
+        ordersSkippedList.innerHTML = '';
+        const ordersSkipped = data.ordersSkipped || [];
+        if (ordersSkipped.length) {
+          ordersSkipped.forEach((p) => ordersSkippedList.appendChild(el('li', { text: p })));
+          ordersSkippedBox.removeAttribute('hidden');
+        } else {
+          ordersSkippedBox.setAttribute('hidden', '');
+        }
+      }
       // A file:// link is blocked by the browser from an http page, so the
       // path is shown as selectable text with a Copy path button instead
       // (same pattern as the kickoff prompt's copy button) rather than as
@@ -3419,21 +3465,14 @@ function initWriteDialog() {
         planPathText.textContent = data.planPath;
       }
     }
-    // A non-zero (or missing) scriptExitCode means the plan file itself was
-    // written successfully but the record tree script failed after it - that
-    // is not "Written." success, and it must outrank the scriptWarnings
-    // message below. The script's own output stays visible either way (see
-    // resultBox / scriptPre above, which are shown unconditionally).
-    const scriptExitCode = data.scriptExitCode;
-    const scriptFailed = scriptExitCode !== 0;
-    if (scriptFailed) {
-      const exitLabel = typeof scriptExitCode === 'number' ? scriptExitCode : 'unknown';
-      setStatus(`The plan file was written, but the record tree script failed (exit ${exitLabel}). Review the script output below.`, 'error');
-    } else if ((data.scriptWarnings || []).length) {
-      setStatus('Written, with warnings. Review them below.', 'error');
-    } else {
-      setStatus('Written.', 'ok');
-    }
+    // The status line's precedence (script failure outranks warnings and
+    // ordersSkipped, either of which outranks plain success) lives in
+    // writeStatusFor, a pure function of `data` kept outside this handler
+    // so it is directly unit testable. The script's own output stays
+    // visible either way (see resultBox / scriptPre above, which are
+    // shown unconditionally).
+    const result = writeStatusFor(data);
+    setStatus(result.text, result.tone);
     confirmBtn.setAttribute('disabled', '');
   });
 }

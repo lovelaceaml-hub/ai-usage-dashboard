@@ -1346,3 +1346,76 @@ test('boot wires mountRunView with fetchJson and a computeDefaultRunTreePath-der
     'expected boot() to derive defaultRunTreePath from computeDefaultRunTreePath(state.targetDocsDir, state.planId)',
   );
 });
+// --- 2026-09-06 completion review round 2 corrections --------------------
+
+test('the mobile @media (max-width: 640px) block keeps the Layouts panel inside the viewport (left 0, no min-width)', () => {
+  const { css } = readAll();
+  const mediaMatch = css.match(/@media \(max-width: 640px\) \{([\s\S]*?)\n\}/);
+  assert.ok(mediaMatch, 'expected an @media (max-width: 640px) block in style.css');
+  const mediaBody = mediaMatch[1];
+  const panelMatch = mediaBody.match(/\.lp-layouts-menu__panel\s*\{([\s\S]*?)\}/);
+  assert.ok(panelMatch, 'expected a .lp-layouts-menu__panel rule inside the mobile media block');
+  const panelBody = panelMatch[1];
+  assert.match(panelBody, /left:\s*0/, 'expected left: 0 so the panel anchors to the viewport, not off it');
+  assert.match(panelBody, /right:\s*auto/, 'expected right: auto to cancel the base rule\'s right: 0');
+  assert.match(panelBody, /min-width:\s*0/, 'expected min-width: 0 to cancel the base rule\'s 220px min-width');
+  assert.match(panelBody, /max-width:\s*calc\(100vw/, 'expected a max-width capped to the viewport width');
+});
+
+test('the write result box has its own labeled ordersSkipped list, separate from the warnings list', () => {
+  const { html } = readAll();
+  assert.match(
+    html,
+    /Orders left untouched \(marker line removed\)/,
+    'expected the exact label for the ordersSkipped list'
+  );
+  assert.match(html, /id="write-result-orders-skipped"/, 'expected a container element for the ordersSkipped box');
+  assert.match(html, /id="write-result-orders-skipped-list"/, 'expected a list element for the ordersSkipped entries');
+});
+
+test('the confirmBtn write handler renders ordersSkipped into its own list element', () => {
+  const { js } = readAll();
+  assert.match(
+    js,
+    /write-result-orders-skipped-list/,
+    'expected the write handler to reference the ordersSkipped list element by id'
+  );
+  assert.match(
+    js,
+    /data\.ordersSkipped/,
+    'expected the write handler to read ordersSkipped off the write response'
+  );
+});
+
+test('writeStatusFor: plain success when there is no script failure, no warnings, and nothing skipped', async () => {
+  const app = await freshApp();
+  assert.deepEqual(app.writeStatusFor({ scriptExitCode: 0, scriptWarnings: [], ordersSkipped: [] }), {
+    text: 'Written.',
+    tone: 'ok',
+  });
+  // Same outcome with the fields entirely absent, not just empty arrays.
+  assert.deepEqual(app.writeStatusFor({ scriptExitCode: 0 }), { text: 'Written.', tone: 'ok' });
+});
+
+test('writeStatusFor: a script failure outranks warnings and ordersSkipped, and names the exit code', async () => {
+  const app = await freshApp();
+  const result = app.writeStatusFor({ scriptExitCode: 1, scriptWarnings: ['a warning'], ordersSkipped: ['orders/L0.md'] });
+  assert.equal(result.tone, 'error');
+  assert.match(result.text, /record tree script failed \(exit 1\)/);
+  // A missing scriptExitCode counts as failure too (undefined !== 0).
+  const missing = app.writeStatusFor({});
+  assert.equal(missing.tone, 'error');
+  assert.match(missing.text, /exit unknown/);
+});
+
+test('writeStatusFor: a non-empty ordersSkipped alone (no scriptWarnings) is surfaced as "Written, with warnings."', async () => {
+  const app = await freshApp();
+  const result = app.writeStatusFor({ scriptExitCode: 0, scriptWarnings: [], ordersSkipped: ['orders/L0.md'] });
+  assert.deepEqual(result, { text: 'Written, with warnings. Review them below.', tone: 'error' });
+});
+
+test('writeStatusFor: a non-empty scriptWarnings alone (no ordersSkipped) is still surfaced as "Written, with warnings."', async () => {
+  const app = await freshApp();
+  const result = app.writeStatusFor({ scriptExitCode: 0, scriptWarnings: ['INDEX.md was not updated'], ordersSkipped: [] });
+  assert.deepEqual(result, { text: 'Written, with warnings. Review them below.', tone: 'error' });
+});

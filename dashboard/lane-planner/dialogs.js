@@ -196,7 +196,7 @@ export function promptDialog({ title, label, pattern, help, initialValue } = {})
       method: 'dialog',
       onsubmit: (ev) => {
         ev.preventDefault();
-        const value = input.value;
+        const value = input.value.trim();
         if (pattern && !new RegExp(`^(?:${pattern})$`).test(value)) {
           errorEl.textContent = help || 'That value is not valid.';
           errorEl.removeAttribute('hidden');
