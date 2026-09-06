@@ -19,6 +19,33 @@ import { checkLayout, poolStateFor } from './rules.js';
 import * as generatorMod from './generator.js';
 import { promptDialog, confirmDialog, isDialogOpen } from './dialogs.js';
 
+let runViewMountFn = null;
+try {
+  const runViewMod = await import('./run-view.js');
+  if (typeof runViewMod.mountRunView === 'function') {
+    runViewMountFn = runViewMod.mountRunView;
+  }
+} catch {
+  // run-view.js is built in parallel in Lane 3; graceful fallback in isolation
+}
+
+export function mountRunView(container, options) {
+  const opts = options || { fetchJson };
+  if (typeof runViewMountFn === 'function') {
+    return runViewMountFn(container, opts);
+  }
+  return null;
+}
+
+/** Coordinator ruling (2026-09-06 plan critique, run view mount contract):
+ * mountRunView's defaultRunTreePath is `<targetDocsDir>/runs/<planId>` when
+ * the page has both, else null. Pure so boot()'s wiring is unit testable
+ * without a real DOM. */
+export function computeDefaultRunTreePath(targetDocsDir, planId) {
+  if (!targetDocsDir || !planId) return null;
+  return `${targetDocsDir}/runs/${planId}`;
+}
+
 // ---------------------------------------------------------------------
 // Small helpers
 // ---------------------------------------------------------------------
@@ -105,8 +132,9 @@ function focusKeyAncestorOf(key) {
   // Keep anyway's own button disappears the moment it is clicked
   // (renderWarningBadges swaps it for static "(kept)" text): the
   // coordinator's 2026-09-06 ruling sends focus straight to that
-  // warning's own slot box.
-  let m = /^keep:(.+):[^:]+$/.exec(key);
+  // warning's own slot box. The "Use fallback" swap button behaves the
+  // same way when swapping models resolves the warning.
+  let m = /^(?:keep|fallback-swap):(.+):[^:]+$/.exec(key);
   if (m) return `slot:${m[1]}`;
 
   // A slot's own nested field (title, effort, owned paths, remove
@@ -524,6 +552,113 @@ function mockWrite(apiLayout, confirm, sha256) {
   };
 }
 
+export function mockPlan(pathStr) {
+  const p = pathStr || '/Users/anthony/Projects/docs/PLAN-lane-planner.md';
+  const text = `# Lane Planner
+
+## Lanes
+
+Runner: coordinator
+
+### Lane 0: Attack this plan
+Setup: Opus 5 \u00b7 high (fallback: Sonnet 5 \u00b7 high) \u00b7 Lane: Claude \u00b7 Review: none
+Worktree: none (read-only)
+Depends on: none
+Agents: none
+Reviewers: controller=none; independent=none
+Hygiene: sweep
+
+### Lane 1: Rules and generator
+Setup: Gemini 3.8 Flash (High) \u00b7 high (fallback: Sonnet 5 \u00b7 high) \u00b7 Lane: Antigravity \u00b7 Review: controller
+Worktree: /Users/anthony/Projects/ai-usage-dashboard
+Depends on: L0
+Agents: none
+Reviewers: controller=Claude/Sonnet 5 \u00b7 high; independent=none
+Hygiene: sweep
+
+\`\`\`allowlist
+/Users/anthony/Projects/ai-usage-dashboard/dashboard/lane-planner/generator.js
+\`\`\`
+
+### Lane 2: The page
+Setup: Gemini 3.8 Flash (High) \u00b7 high (fallback: Sonnet 5 \u00b7 high) \u00b7 Lane: Antigravity \u00b7 Review: controller
+Worktree: /Users/anthony/Projects/ai-usage-dashboard
+Depends on: none
+Agents: none
+Reviewers: controller=Claude/Sonnet 5 \u00b7 high; independent=none
+Hygiene: sweep
+
+\`\`\`allowlist
+/Users/anthony/Projects/ai-usage-dashboard/dashboard/lane-planner/app.js
+\`\`\`
+
+### Lane 3: Integration
+Setup: Fable 5.1 \u00b7 high \u00b7 Lane: Claude \u00b7 Review: controller + independent
+Worktree: shared, single writer
+Depends on: L0, L1, L2
+Agents: none
+Reviewers: controller=Claude/Sonnet 5 \u00b7 high; independent=Claude/Opus 5 \u00b7 high
+Hygiene: sweep
+`;
+  return {
+    path: p,
+    text,
+    sha256: sha256Like(text),
+  };
+}
+
+export function mockRun(runTreePath) {
+  const p = runTreePath || '/Users/anthony/Projects/docs/runs/2026-09-06-lane-planner';
+  const idMatch = /\/runs\/([^/]+)$/.exec(p);
+  const planId = idMatch ? idMatch[1] : 'lane-planner';
+  return {
+    runTreePath: p,
+    planPath: `/Users/anthony/Projects/docs/PLAN-${planId}.md`,
+    lanes: [
+      {
+        id: 'L0',
+        title: 'Attack this plan',
+        state: 'landed',
+        model: 'opus-5',
+        runner: 'coordinator',
+        worktree: 'none (read-only)',
+        review: 'none',
+        dependsOn: [],
+        updated: '2026-09-06T05:10:00Z',
+      },
+      {
+        id: 'L1',
+        title: 'Rules and generator',
+        state: 'running',
+        model: 'gemini-3.8-flash',
+        runner: 'coordinator',
+        worktree: '/Users/anthony/Projects/ai-usage-dashboard',
+        review: 'controller',
+        dependsOn: ['L0'],
+        updated: '2026-09-06T05:12:00Z',
+      },
+      {
+        id: 'L2',
+        title: 'The page',
+        state: 'running',
+        model: 'gemini-3.8-flash',
+        runner: 'coordinator',
+        worktree: '/Users/anthony/Projects/ai-usage-dashboard',
+        review: 'controller',
+        dependsOn: [],
+        updated: '2026-09-06T05:12:00Z',
+      },
+    ],
+    logs: [
+      { file: '2026-09-06T05:00:00Z-L0-launch.md', stamp: '2026-09-06T05:00:00Z', laneId: 'L0', title: 'Launch L0' },
+      { file: '2026-09-06T05:10:00Z-L0-landed.md', stamp: '2026-09-06T05:10:00Z', laneId: 'L0', title: 'Landed L0 critique' },
+      { file: '2026-09-06T05:12:00Z-L1-launch.md', stamp: '2026-09-06T05:12:00Z', laneId: 'L1', title: 'Launch L1' },
+      { file: '2026-09-06T05:12:00Z-L2-launch.md', stamp: '2026-09-06T05:12:00Z', laneId: 'L2', title: 'Launch L2' },
+    ],
+    board: '/board/lane-planner.html',
+  };
+}
+
 const savedLayoutsMock = new Map(); // name -> { layout, savedAt }
 
 async function mockFetch(path, opts) {
@@ -539,6 +674,12 @@ async function mockFetch(path, opts) {
   }
   if (url.pathname === '/api/lane-planner/plans' && method === 'GET') {
     return { ok: true, status: 200, json: mockPlans(url.searchParams.get('dir') || '/Users/anthony/Projects/docs') };
+  }
+  if (url.pathname === '/api/lane-planner/plan' && method === 'GET') {
+    return { ok: true, status: 200, json: mockPlan(url.searchParams.get('path')) };
+  }
+  if (url.pathname === '/api/lane-planner/run' && method === 'GET') {
+    return { ok: true, status: 200, json: mockRun(url.searchParams.get('path')) };
   }
   if (url.pathname === '/api/lane-planner/preview' && method === 'POST') {
     return { ok: true, status: 200, json: mockPreview(body.layout) };
@@ -615,6 +756,12 @@ async function apiFetch(path, opts) {
   }
 }
 
+/** Fetches JSON through apiFetch (supporting ?mock=1) and provides .data alias for consumers. */
+export async function fetchJson(path, opts) {
+  const res = await apiFetch(path, opts);
+  return { ...res, data: res.json };
+}
+
 // ---------------------------------------------------------------------
 // State
 // ---------------------------------------------------------------------
@@ -681,6 +828,13 @@ const state = {
     // lanes will be rewritten" checkbox has been checked for that preview.
     titleDiffersPending: false,
     titleDiffersAcked: false,
+    // Coordinator ruling (2026-09-06 plan critique, unresolved imports):
+    // parse warnings from the most recent "Load this plan into the board"
+    // (see initWriteDialog's loadPlanToBoardBtn handler and
+    // loadPlanIntoBoard). Non-empty means the overwrite acknowledgement
+    // checkbox is required before Confirm, same as an existing-file
+    // overwrite (see updateConfirmAvailability and showPreview).
+    importWarnings: [],
   },
 };
 
@@ -708,6 +862,29 @@ function attachOptionalFields(lane, slot) {
   const agents = String(slot.assigned.agents || '').trim();
   if (agents) lane.agents = agents;
   return lane;
+}
+
+/** Coordinator ruling (2026-09-06 plan critique, unresolved imports): in
+ * update mode only, a slot imported from a plan whose model the catalog
+ * did not recognize (see loadPlanIntoBoard) still gets a lane entry - with
+ * a null modelId and `unresolved: true` - so the server preserves that
+ * lane's block in the file instead of the write silently deleting it
+ * (generator.js is adding that preservation on its own side). New-plan
+ * mode never calls this: there is no existing file whose block would
+ * otherwise be lost. Returns null for a slot that is neither assigned nor
+ * unresolved (an ordinary blank slot), which the caller skips. */
+function unresolvedLaneFor(role, slot, idFor) {
+  if (slot.assigned || !slot.unresolved) return null;
+  const title = slot.title || '';
+  return {
+    id: idFor(title),
+    role,
+    title,
+    modelId: null,
+    unresolved: true,
+    dependsOn: [],
+    _slotUid: slot.uid,
+  };
 }
 
 /** New-plan mode's lane-id assignment: purely positional (critics, then
@@ -838,7 +1015,11 @@ function buildLanesForUpdateMode() {
 
   const lanes = [];
   for (const slot of state.slots.critic) {
-    if (!slot.assigned) continue;
+    if (!slot.assigned) {
+      const unresolvedLane = unresolvedLaneFor('critic', slot, idFor);
+      if (unresolvedLane) lanes.push(unresolvedLane);
+      continue;
+    }
     const title = slot.assigned.title || 'Attack this plan';
     lanes.push(attachOptionalFields({
       id: idFor(title),
@@ -852,7 +1033,11 @@ function buildLanesForUpdateMode() {
     }, slot));
   }
   for (const slot of state.slots.writer) {
-    if (!slot.assigned) continue;
+    if (!slot.assigned) {
+      const unresolvedLane = unresolvedLaneFor('writer', slot, idFor);
+      if (unresolvedLane) lanes.push(unresolvedLane);
+      continue;
+    }
     const title = slot.assigned.title || '';
     lanes.push(attachOptionalFields({
       id: idFor(title),
@@ -867,7 +1052,11 @@ function buildLanesForUpdateMode() {
     }, slot));
   }
   for (const slot of state.slots.researcher) {
-    if (!slot.assigned) continue;
+    if (!slot.assigned) {
+      const unresolvedLane = unresolvedLaneFor('researcher', slot, idFor);
+      if (unresolvedLane) lanes.push(unresolvedLane);
+      continue;
+    }
     const title = slot.assigned.title || '';
     lanes.push(attachOptionalFields({
       id: idFor(title),
@@ -1022,18 +1211,53 @@ function warningsForSlot(warnings, slotId) {
   return warnings.filter((w) => w.slotId === slotId);
 }
 
+/** Coordinator ruling (2026-09-06 plan critique): a fallback swap is a
+ * replace, not a round trip - the slot takes the fallback's model and
+ * effort, and the fallback field itself clears (not swapped back to the
+ * model just replaced). A fresh warning on the swapped-in model therefore
+ * renders as an ordinary warning with only Keep anyway (see
+ * renderWarningBadges, whose "Use fallback" button only appears when the
+ * slot still carries a fallback), and nothing here touches
+ * state.overrides - the swap resolves the warning organically rather than
+ * recording it as kept. */
+export function swapSlotWithFallback(slotUid) {
+  const found = findSlot(slotUid);
+  if (!found || !found.slot || !found.slot.assigned || !found.slot.assigned.fallback) return false;
+  const assigned = found.slot.assigned;
+  const fallback = assigned.fallback;
+  if (!fallback.modelId) return false;
+
+  assigned.modelId = fallback.modelId;
+  assigned.effort = fallback.effort || defaultEffortFor(modelById(fallback.modelId));
+  assigned.fallback = null;
+
+  announce(`Swapped to fallback ${modelById(assigned.modelId)?.label || assigned.modelId}`);
+  renderAll();
+  return true;
+}
+
 /** Renders the warnings rules.js produced for `warningSlotId` (the current,
  * possibly-renumbered lane id form) but tracks "kept" state and the Keep
  * anyway button against `overrideSlotUid` (the stable slot identity), so a
  * kept warning survives lane renumbering. */
 function renderWarningBadges(container, warnings, warningSlotId, overrideSlotUid) {
   const mine = warningsForSlot(warnings, warningSlotId);
+  const slotInfo = overrideSlotUid ? findSlot(overrideSlotUid) : null;
+  const slot = slotInfo ? slotInfo.slot : null;
   for (const w of mine) {
     const kept = isOverridden(overrideSlotUid, w.code);
     const badge = el('div', { class: `lp-warning${kept ? ' lp-warning--kept' : ''}`, role: 'note' }, [
       el('span', { text: w.message }),
     ]);
     if (!kept) {
+      if ((w.code === 'pool-full' || w.code === 'pool-unknown') && slot?.assigned?.fallback?.modelId) {
+        badge.appendChild(el('button', {
+          type: 'button',
+          'data-focus-key': `fallback-swap:${overrideSlotUid}:${w.code}`,
+          text: 'Use fallback',
+          onclick: () => swapSlotWithFallback(overrideSlotUid),
+        }));
+      }
       badge.appendChild(el('button', {
         type: 'button',
         'data-focus-key': `keep:${overrideSlotUid}:${w.code}`,
@@ -1129,21 +1353,104 @@ function translateWireOverridesToStable(layout, wireOverrides) {
 // Pool badge rendering
 // ---------------------------------------------------------------------
 
-function poolBadgeInfo(modelId) {
-  let state_ = { percent: null, resetsAt: null, unknown: true, reason: '' };
+/** Coordinator ruling (2026-09-06 plan critique, countdown): this is the
+ * client-side fallback only, used when the server sent neither
+ * resetsFriendly nor resetsCountdown (see poolBadgeInfo, and rules.js's
+ * poolStateFor which carries those two straight off the status.json
+ * window). A past, missing, or invalid resetsAt renders nothing extra -
+ * '', never a placeholder string - since there is nothing true left to
+ * say about a reset that has already happened or was never known. */
+export function formatResetCountdown(resetsAt, now = new Date()) {
+  if (!resetsAt) return '';
+  const d = new Date(resetsAt);
+  if (Number.isNaN(d.getTime())) return '';
+  const diffMs = d.getTime() - now.getTime();
+  if (diffMs <= 0) return '';
+  const diffMins = Math.floor(diffMs / 60000);
+  const hours = Math.floor(diffMins / 60);
+  const mins = diffMins % 60;
+  if (hours >= 24) {
+    const days = Math.floor(hours / 24);
+    const remHours = hours % 24;
+    return `resets in ${days}d ${String(remHours).padStart(2, '0')}h`;
+  }
+  return `resets in ${hours}h ${String(mins).padStart(2, '0')}m`;
+}
+
+/** Coordinator ruling (2026-09-06 plan critique, countdown): prefers the
+ * server's own precomputed resetsFriendly/resetsCountdown text (see
+ * rules.js's poolStateFor and pushPoolWarnings, which compose them the
+ * same way: "<friendly>" or "<friendly> (<countdown>)") over a client
+ * re-derivation, since the server can know things a client clock cannot
+ * (partial windows, provider-specific reset semantics). Returns null
+ * when the server sent neither, so the caller knows to fall back to
+ * formatResetCountdown(resetsAt) instead. */
+export function serverCountdownText(state_) {
+  if (state_.resetsFriendly && state_.resetsCountdown) return `${state_.resetsFriendly} (${state_.resetsCountdown})`;
+  if (state_.resetsFriendly) return state_.resetsFriendly;
+  if (state_.resetsCountdown) return state_.resetsCountdown;
+  return null;
+}
+
+export function poolBadgeInfo(modelId) {
+  let state_ = { percent: null, resetsAt: null, unknown: true, reason: '', resetsFriendly: null, resetsCountdown: null };
   try {
     state_ = poolStateFor(modelId, state.status);
   } catch {
-    state_ = { percent: null, resetsAt: null, unknown: true, reason: 'rules module error' };
+    state_ = { percent: null, resetsAt: null, unknown: true, reason: 'rules module error', resetsFriendly: null, resetsCountdown: null };
   }
+  const fromServer = serverCountdownText(state_);
+  const countdown = fromServer !== null ? fromServer : formatResetCountdown(state_.resetsAt);
   if (state_.unknown || state_.percent === null || state_.percent === undefined) {
-    return { text: 'unknown', level: 'unknown' };
+    return { text: 'unknown', countdown, level: 'unknown' };
   }
   const pct = Math.round(state_.percent);
   let level = 'ok';
   if (pct >= 100) level = 'full';
   else if (pct >= 80) level = 'high';
-  return { text: `${pct}%`, level };
+  return { text: `${pct}%`, countdown, level };
+}
+
+// Coordinator ruling (2026-09-06 plan critique, countdown): the ticking
+// countdown writes textContent into the DOM nodes renderTray already
+// built for it - held here by reference - rather than re-querying the
+// DOM every tick. renderTray refreshes this list every time it rebuilds
+// the tray (the old nodes it replaces are simply dropped); renderBoard
+// cancels whatever tick is running against the previous list and starts
+// a fresh one against this one, so a tick never writes into a detached
+// node and no render ever accumulates a second timer. The tick period
+// matches pollStatus's own interval (see boot()) rather than inventing a
+// faster cadence, so this folds into the existing 60 second poll instead
+// of running alongside a second one.
+const COUNTDOWN_TICK_MS = 60000;
+let countdownNodeRefs = [];
+let countdownTimerHandle = null;
+
+/** Pure(-ish) tick body, exported so a test can drive it directly against
+ * a stub node list without a real timer or a rendered DOM: writes each
+ * ref's current pool countdown text into `ref.node.textContent` and
+ * nothing else - no re-render, no focus change, no DOM query. */
+export function tickCountdownNodes(nodeRefs) {
+  for (const ref of nodeRefs || []) {
+    if (!ref || !ref.node || !ref.modelId) continue;
+    ref.node.textContent = poolBadgeInfo(ref.modelId).countdown;
+  }
+}
+
+function updateCountdownBadges() {
+  tickCountdownNodes(countdownNodeRefs);
+}
+
+/** Called by renderBoard (see below) on every render: cancels the
+ * previous tick (if any) so it can never fire again against nodes this
+ * render just replaced, then starts a fresh one against whatever
+ * renderTray most recently populated `countdownNodeRefs` with. */
+function restartCountdownTick() {
+  if (countdownTimerHandle !== null) {
+    clearInterval(countdownTimerHandle);
+    countdownTimerHandle = null;
+  }
+  countdownTimerHandle = setInterval(updateCountdownBadges, COUNTDOWN_TICK_MS);
 }
 
 // ---------------------------------------------------------------------
@@ -1242,7 +1549,7 @@ function assignToSlot(uid, modelId) {
     : defaultEffortFor(model);
   found.slot.assigned = {
     modelId,
-    title: prev?.title || '',
+    title: prev?.title || found.slot.title || '',
     effort,
     ownedPaths: prev?.ownedPaths || '',
     // A fallback model/effort and a free-text Agents note are independent
@@ -1258,6 +1565,10 @@ function assignToSlot(uid, modelId) {
       ? (prev?.reviewer || { modelId: DEFAULTS.reviewer.modelId, effort: DEFAULTS.reviewer.effort })
       : undefined,
   };
+  // A real model just landed on this slot, so it is no longer an
+  // unresolved import (see loadPlanIntoBoard) - clear the flag so its
+  // "model not recognized" note (renderSlot) does not linger.
+  found.slot.unresolved = false;
   announce(`${model ? model.label : modelId} assigned to a ${found.role} slot`);
 }
 
@@ -1270,9 +1581,18 @@ function renderTray() {
   if (!tray) return;
   const focusKey = currentFocusKey();
   tray.innerHTML = '';
+  // Coordinator ruling (2026-09-06 plan critique, countdown): a fresh
+  // list every render, replacing whatever the previous render left in
+  // countdownNodeRefs - the nodes it named are about to be discarded
+  // along with the tray's own innerHTML above, so the tick must never
+  // hold onto them past this point (renderBoard restarts the tick
+  // against this fresh list once the render pass finishes).
+  const freshCountdownRefs = [];
   for (const model of MODELS) {
     const badge = poolBadgeInfo(model.id);
     const pressed = state.selectedCardId === model.id;
+    const countdownSpan = el('span', { class: 'lp-card__pool-countdown', text: badge.countdown });
+    freshCountdownRefs.push({ modelId: model.id, node: countdownSpan });
     const card = el('div', {
       class: 'lp-card',
       role: 'option',
@@ -1280,7 +1600,7 @@ function renderTray() {
       draggable: 'true',
       'data-focus-key': `card:${model.id}`,
       'aria-selected': pressed ? 'true' : 'false',
-      'aria-label': `${model.label}, pool ${badge.text}${model.coordinatorOnly ? ', coordinator only' : ''}`,
+      'aria-label': `${model.label}, pool ${badge.text}${badge.countdown ? ', ' + badge.countdown : ''}${model.coordinatorOnly ? ', coordinator only' : ''}`,
       ondragstart: (ev) => {
         state.dragCardId = model.id;
         ev.dataTransfer.setData('text/plain', model.id);
@@ -1308,10 +1628,14 @@ function renderTray() {
     }, [
       el('div', { class: 'lp-card__label', text: model.label }),
       el('div', { class: 'lp-card__meta', text: `${model.runtime}${model.coordinatorOnly ? ', coordinator only' : ''}` }),
-      el('div', { class: 'lp-card__pool', 'data-level': badge.level, text: badge.text }),
+      el('div', { class: 'lp-card__pool', 'data-level': badge.level, 'data-model-id': model.id }, [
+        el('span', { class: 'lp-card__pool-pct', text: badge.text }),
+        countdownSpan,
+      ]),
     ]);
     tray.appendChild(card);
   }
+  countdownNodeRefs = freshCountdownRefs;
   restoreFocus(focusKey);
 }
 
@@ -1569,7 +1893,15 @@ function renderSlot(slot, role, warnings, laneId) {
   wireDropTarget(container, slot.uid);
 
   if (!slot.assigned) {
-    container.appendChild(el('span', { text: `Empty ${role} slot` }));
+    const label = slot.title ? `Empty ${role} slot (${slot.title})` : `Empty ${role} slot`;
+    container.appendChild(el('span', { text: label }));
+    if (slot.unresolved) {
+      // Coordinator ruling (2026-09-06 plan critique, unresolved imports):
+      // a visible note, not just the empty-slot label, so it is obvious
+      // this slot came from an import whose model the catalog did not
+      // recognize rather than one the user simply has not filled in yet.
+      container.appendChild(el('span', { class: 'lp-slot__unresolved-note', role: 'note', text: 'Model not recognized - drop a card here to assign one.' }));
+    }
     slotRegistry.set(slot.uid, container);
     return container;
   }
@@ -1871,6 +2203,12 @@ function renderIntegrationColumn(layout, warnings) {
 }
 
 function renderBoard() {
+  // Coordinator ruling (2026-09-06 plan critique, countdown): every board
+  // render cancels whatever countdown tick was running against the
+  // previous render's tray nodes and starts a fresh one against the
+  // current renderTray() call's nodes (renderAll always calls renderTray
+  // before renderBoard, so countdownNodeRefs is already current by now).
+  restartCountdownTick();
   const layout = buildLayout();
   let warnings = [];
   try {
@@ -2098,6 +2436,313 @@ function applySavedLayout(layout) {
   renderAll();
 }
 
+function findModelByLabelOrId(raw) {
+  const norm = String(raw || '').toLowerCase().trim();
+  if (!norm) return null;
+  return MODELS.find((m) =>
+    m.id.toLowerCase() === norm ||
+    m.label.toLowerCase() === norm ||
+    m.label.toLowerCase().startsWith(norm) ||
+    norm.startsWith(m.label.toLowerCase())
+  ) || null;
+}
+
+function parseReviewerSpec(raw) {
+  const norm = String(raw || '').trim();
+  if (!norm || norm.toLowerCase() === 'none') return null;
+  const parts = norm.split('\u00b7').map((s) => s.trim());
+  let modelStr = parts[0];
+  if (modelStr.includes('/')) {
+    modelStr = modelStr.split('/')[1].trim();
+  }
+  const model = findModelByLabelOrId(modelStr);
+  const effort = parts.length > 1 ? parts[1].toLowerCase() : (model ? defaultEffortFor(model) : 'high');
+  return model ? { modelId: model.id, effort } : null;
+}
+
+export function stubParsePlanLanes(planText) {
+  const text = String(planText || '');
+  const lines = text.split('\n');
+  let inLanes = false;
+  let inFence = false;
+  let runner = 'coordinator';
+  const warnings = [];
+  const lanes = [];
+
+  let currentLane = null;
+  let currentAllowlist = false;
+
+  function finishLane() {
+    if (!currentLane) return;
+    lanes.push(currentLane);
+    currentLane = null;
+    currentAllowlist = false;
+  }
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    if (trimmed.startsWith('```')) {
+      if (!inFence && trimmed.startsWith('```allowlist')) {
+        currentAllowlist = true;
+      } else if (inFence) {
+        currentAllowlist = false;
+      }
+      inFence = !inFence;
+      continue;
+    }
+
+    if (!inFence && /^##\s+/.test(trimmed)) {
+      if (/^##\s+Lanes\b/i.test(trimmed)) {
+        inLanes = true;
+      } else if (inLanes) {
+        finishLane();
+        inLanes = false;
+        break;
+      }
+      continue;
+    }
+
+    if (!inLanes) continue;
+
+    if (currentAllowlist && inFence && currentLane) {
+      if (trimmed && !trimmed.startsWith('```')) {
+        currentLane.ownedPaths.push(trimmed);
+      }
+      continue;
+    }
+
+    if (!inFence) {
+      const runnerMatch = /^Runner:\s*([^\s(]+)/i.exec(trimmed);
+      if (runnerMatch) {
+        runner = runnerMatch[1].toLowerCase();
+        continue;
+      }
+
+      const laneMatch = /^###\s+Lane\s+(\d+):\s*(.*)$/i.exec(trimmed);
+      if (laneMatch) {
+        finishLane();
+        const num = parseInt(laneMatch[1], 10);
+        const title = laneMatch[2].trim();
+        currentLane = {
+          id: `L${num}`,
+          number: num,
+          title,
+          role: 'writer',
+          modelId: null,
+          effort: 'high',
+          fallback: null,
+          runtime: 'Codex',
+          reviewTier: 'controller',
+          worktree: '',
+          dependsOn: [],
+          agents: '',
+          reviewer: null,
+          completionReviewer: null,
+          hygiene: '',
+          ownedPaths: [],
+          hasWorkOrder: false,
+        };
+        continue;
+      }
+
+      if (!currentLane) continue;
+
+      const setupMatch = /^Setup:\s*(.+)$/i.exec(trimmed);
+      if (setupMatch) {
+        const setupStr = setupMatch[1];
+        const parts = setupStr.split('\u00b7').map((s) => s.trim());
+        if (parts.length >= 1) {
+          const fallbackMatch = /\(fallback:\s*([^)]+)\)/i.exec(setupStr);
+          const fallbackPart = fallbackMatch ? fallbackMatch[1].trim() : null;
+
+          let rawModel = parts[0].replace(/\(fallback:[^)]+\)/i, '').trim();
+          let rawEffort = parts.length > 1 ? parts[1].replace(/\(fallback:[^)]+\)/i, '').trim() : 'high';
+          if (parts.length >= 3 && !parts[1].toLowerCase().startsWith('lane:')) {
+            rawEffort = parts[1].replace(/\(fallback:[^)]+\)/i, '').trim();
+          }
+          const effortMatch = /\b(low|medium|high)\b/i.exec(rawEffort);
+          if (effortMatch) {
+            currentLane.effort = effortMatch[1].toLowerCase();
+          }
+
+          const cleanModelLabel = rawModel.replace(/\s+(low|medium|high)$/i, '').trim();
+          const matchedModel = findModelByLabelOrId(cleanModelLabel);
+          if (matchedModel) {
+            currentLane.modelId = matchedModel.id;
+          } else {
+            currentLane.modelId = null;
+            warnings.push(`Unknown model "${cleanModelLabel}" in lane ${currentLane.id}`);
+          }
+
+          if (fallbackPart) {
+            const fbParts = fallbackPart.split('\u00b7').map((s) => s.trim());
+            const fbModelLabel = fbParts[0].trim();
+            const fbEffort = fbParts.length > 1 ? fbParts[1].trim().toLowerCase() : 'high';
+            const matchedFb = findModelByLabelOrId(fbModelLabel);
+            if (matchedFb) {
+              currentLane.fallback = { modelId: matchedFb.id, effort: fbEffort };
+            } else {
+              warnings.push(`Unknown fallback model "${fbModelLabel}" in lane ${currentLane.id}`);
+            }
+          }
+
+          for (const p of parts) {
+            if (/^Lane:\s*(.+)$/i.test(p)) {
+              currentLane.runtime = p.replace(/^Lane:\s*/i, '').trim();
+            } else if (/^Review:\s*(.+)$/i.test(p)) {
+              currentLane.reviewTier = p.replace(/^Review:\s*/i, '').trim();
+            }
+          }
+        }
+        continue;
+      }
+
+      const worktreeMatch = /^Worktree:\s*(.+)$/i.exec(trimmed);
+      if (worktreeMatch) {
+        currentLane.worktree = worktreeMatch[1].trim();
+        continue;
+      }
+
+      const dependsMatch = /^Depends on:\s*(.+)$/i.exec(trimmed);
+      if (dependsMatch) {
+        const val = dependsMatch[1].trim();
+        if (val.toLowerCase() !== 'none') {
+          currentLane.dependsOn = val.split(',').map((s) => s.trim()).filter(Boolean);
+        }
+        continue;
+      }
+
+      const agentsMatch = /^Agents:\s*(.+)$/i.exec(trimmed);
+      if (agentsMatch) {
+        const val = agentsMatch[1].trim();
+        if (val.toLowerCase() !== 'none') {
+          currentLane.agents = val;
+        }
+        continue;
+      }
+
+      const reviewersMatch = /^Reviewers:\s*(.+)$/i.exec(trimmed);
+      if (reviewersMatch) {
+        const val = reviewersMatch[1].trim();
+        const indepMatch = /independent=([^;]+)/i.exec(val);
+        if (indepMatch && indepMatch[1].trim().toLowerCase() !== 'none') {
+          const m = parseReviewerSpec(indepMatch[1].trim());
+          if (m) {
+            currentLane.reviewer = m;
+            currentLane.completionReviewer = m;
+          }
+        }
+        continue;
+      }
+
+      const hygieneMatch = /^Hygiene:\s*(.+)$/i.exec(trimmed);
+      if (hygieneMatch) {
+        currentLane.hygiene = hygieneMatch[1].trim();
+        continue;
+      }
+    }
+  }
+
+  finishLane();
+
+  for (const lane of lanes) {
+    if (lane.role === 'critic' || lane.title.toLowerCase() === 'attack this plan' || /read-only/i.test(lane.worktree)) {
+      lane.role = 'critic';
+    } else if (lane.role === 'integration' || lane.title.toLowerCase() === 'integration' || (/shared,\s*single writer/i.test(lane.worktree) && lane.completionReviewer)) {
+      lane.role = 'integration';
+    } else if (lane.role === 'researcher' || /researcher/i.test(lane.title) || /research/i.test(lane.worktree)) {
+      lane.role = 'researcher';
+    } else {
+      lane.role = 'writer';
+    }
+  }
+
+  const titleMatch = /^#\s+(.+)$/m.exec(text);
+  const title = titleMatch ? titleMatch[1].trim() : '';
+
+  return { title, runner, lanes, warnings };
+}
+
+export function parsePlanLanes(planText) {
+  if (typeof generatorMod.parsePlanLanes === 'function') {
+    return generatorMod.parsePlanLanes(planText);
+  }
+  return stubParsePlanLanes(planText);
+}
+
+export function isBoardNotEmpty() {
+  const hasFilled = (state.slots.critic || []).some((s) => s.assigned) ||
+    (state.slots.writer || []).some((s) => s.assigned) ||
+    (state.slots.researcher || []).some((s) => s.assigned);
+  if (hasFilled) return true;
+  const hasCustomTitles = (state.slots.critic || []).some((s) => s.title && s.title !== 'Attack this plan') ||
+    (state.slots.writer || []).some((s) => !!s.title) ||
+    (state.slots.researcher || []).some((s) => !!s.title);
+  return hasCustomTitles;
+}
+
+export function loadPlanIntoBoard(parsed) {
+  state.slots = { critic: [], writer: [], researcher: [] };
+  if (parsed.runner) state.runner = parsed.runner;
+  if (parsed.title) {
+    state.title = parsed.title;
+    const titleInput = /** @type {HTMLInputElement} */ (document.getElementById('plan-title-input'));
+    if (titleInput) titleInput.value = state.title;
+    const heading = document.querySelector('.lp-header__title');
+    if (heading) heading.textContent = state.title || 'Lane Planner';
+  }
+
+  for (const lane of parsed.lanes || []) {
+    if (lane.role === 'integration') {
+      if (lane.completionReviewer) {
+        state.integration.completionReviewer = { ...lane.completionReviewer };
+      }
+      if (lane.hygiene) {
+        state.integration.hygiene = lane.hygiene;
+      }
+      if (lane.modelId && modelById(lane.modelId)) {
+        state.coordinatorModelId = lane.modelId;
+      }
+      continue;
+    }
+
+    if (!state.slots[lane.role]) continue;
+    const slot = makeSlot(lane.role);
+    if (!lane.modelId || !modelById(lane.modelId)) {
+      // Coordinator ruling (2026-09-06 plan critique, unresolved imports):
+      // a parsed lane whose model the catalog does not recognize keeps its
+      // slot - with the imported title and a visible "model not
+      // recognized" note (see renderSlot) - rather than being dropped
+      // silently. `unresolved` distinguishes this from an ordinary blank
+      // slot with no title, both for that note and for buildLayout in
+      // update mode (see buildLanesForUpdateMode), which must carry it
+      // forward with a null modelId so the server preserves its block.
+      slot.title = lane.title || '';
+      slot.assigned = null;
+      slot.unresolved = true;
+    } else {
+      slot.assigned = {
+        modelId: lane.modelId,
+        title: lane.title || '',
+        effort: lane.effort || defaultEffortFor(modelById(lane.modelId)),
+        ownedPaths: Array.isArray(lane.ownedPaths) ? lane.ownedPaths.join('\n') : (lane.ownedPaths || ''),
+        fallback: lane.fallback ? { modelId: lane.fallback.modelId, effort: lane.fallback.effort } : null,
+        agents: lane.agents || '',
+        reviewer: lane.role === 'writer'
+          ? (lane.reviewer ? { modelId: lane.reviewer.modelId, effort: lane.reviewer.effort } : { modelId: DEFAULTS.reviewer.modelId, effort: DEFAULTS.reviewer.effort })
+          : undefined,
+      };
+    }
+    state.slots[lane.role].push(slot);
+  }
+
+  state.overrides = [];
+  renderAll();
+  announce(`Plan loaded into board: ${(parsed.lanes || []).length} lanes.`);
+}
+
 async function toggleLayoutsMenu(forceOpen) {
   const panel = document.getElementById('layouts-menu-panel');
   const btn = document.getElementById('layouts-menu-btn');
@@ -2299,6 +2944,9 @@ function initWriteDialog() {
   const overwriteWarningText = document.getElementById('write-overwrite-warning-text');
   const overwriteAckCheckbox = /** @type {HTMLInputElement} */ (document.getElementById('write-overwrite-ack'));
   const zeroLanesWarning = document.getElementById('existing-plan-zero-lanes-warning');
+  const loadPlanToBoardBtn = document.getElementById('load-plan-to-board-btn');
+  const loadPlanWarnings = document.getElementById('load-plan-warnings');
+  const loadPlanWarningsList = document.getElementById('load-plan-warnings-list');
   const titleDiffersWarning = document.getElementById('write-title-differs-warning');
   const titleDiffersWarningText = document.getElementById('write-title-differs-warning-text');
   const titleDiffersAckCheckbox = /** @type {HTMLInputElement} */ (document.getElementById('write-title-differs-ack'));
@@ -2332,11 +2980,19 @@ function initWriteDialog() {
    * checkbox. */
   function updateConfirmAvailability() {
     if (!confirmBtn) return;
+    // Coordinator ruling (2026-09-06 plan critique, unresolved imports):
+    // the overwrite acknowledgement checkbox gates Confirm whenever the
+    // latest preview reported an existing file OR the currently loaded
+    // plan import still carries parse warnings - same single checkbox,
+    // same reasoning as an ordinary overwrite (see showPreview, which
+    // shows the panel and its message for either reason).
+    const overwriteAckRequired = state.writeDialog.previewExists
+      || (state.writeDialog.importWarnings && state.writeDialog.importWarnings.length > 0);
     if (firstUntitledLaneLabel()) {
       confirmBtn.setAttribute('disabled', '');
     } else if (state.mode === 'update' && !state.existingPlanPath) {
       confirmBtn.setAttribute('disabled', '');
-    } else if (state.writeDialog.previewExists && !state.writeDialog.overwriteAcked) {
+    } else if (overwriteAckRequired && !state.writeDialog.overwriteAcked) {
       confirmBtn.setAttribute('disabled', '');
     } else if (state.writeDialog.titleDiffersPending && !state.writeDialog.titleDiffersAcked) {
       confirmBtn.setAttribute('disabled', '');
@@ -2460,6 +3116,7 @@ function initWriteDialog() {
       state.existingPlanPath = null;
       state.existingPlanLanes = [];
       existingSelect.appendChild(el('option', { value: '', text: 'No plans in this folder', disabled: true, selected: true }));
+      loadPlanToBoardBtn?.setAttribute('disabled', '');
       updateZeroLanesWarning();
       refreshGateAndStatus();
       // Clearing existingPlanPath/Lanes changes what buildLayout() (update
@@ -2474,10 +3131,57 @@ function initWriteDialog() {
     });
     state.existingPlanPath = plans[0].path;
     state.existingPlanLanes = plans[0].lanes || [];
+    loadPlanToBoardBtn?.removeAttribute('disabled');
     updateZeroLanesWarning();
     refreshGateAndStatus();
     renderAll();
   }
+
+  loadPlanToBoardBtn?.addEventListener('click', async () => {
+    if (!state.existingPlanPath) return;
+    setStatus('Loading plan...');
+    if (loadPlanWarnings) loadPlanWarnings.setAttribute('hidden', '');
+    if (loadPlanWarningsList) loadPlanWarningsList.innerHTML = '';
+    const res = await apiFetch(`/api/lane-planner/plan?path=${encodeURIComponent(state.existingPlanPath)}`);
+    if (!res.ok || !res.json) {
+      setStatus(errorTextFrom(res, 'Could not load plan from /api/lane-planner/plan.'), 'error');
+      return;
+    }
+    const markdown = res.json.markdown || res.json.text || res.json.content || (typeof res.json === 'string' ? res.json : '');
+    const parsed = parsePlanLanes(markdown);
+    const laneCount = Array.isArray(parsed.lanes) ? parsed.lanes.length : 0;
+    if (isBoardNotEmpty()) {
+      // Bug fix (2026-09-06 merge review): confirmDialog takes a single
+      // { title, message, confirmLabel } object (see dialogs.js) - the
+      // previous call here passed a bare string plus an unrecognized
+      // `okText` option, so the confirmation text and button label were
+      // both silently dropped in favor of the generic defaults.
+      const confirmed = await confirmDialog({
+        title: 'Replace current board',
+        message: `Replace current board with the ${laneCount} lanes from this plan?`,
+        confirmLabel: 'Replace board',
+      });
+      if (!confirmed) {
+        setStatus('Import cancelled.');
+        return;
+      }
+    }
+    loadPlanIntoBoard(parsed);
+    // Coordinator ruling (2026-09-06 plan critique, unresolved imports):
+    // remember this import's parse warnings so the Write dialog can both
+    // show them (already handled below) and require the overwrite
+    // acknowledgement checkbox before Confirm while any remain (see
+    // showPreview and updateConfirmAvailability).
+    state.writeDialog.importWarnings = Array.isArray(parsed.warnings) ? parsed.warnings : [];
+    if (parsed.warnings && parsed.warnings.length && loadPlanWarnings && loadPlanWarningsList) {
+      loadPlanWarningsList.innerHTML = '';
+      parsed.warnings.forEach((w) => {
+        loadPlanWarningsList.appendChild(el('li', { text: w }));
+      });
+      loadPlanWarnings.removeAttribute('hidden');
+    }
+    setStatus(`Loaded ${laneCount} lanes into the board.`, 'ok');
+  });
 
   openBtn?.addEventListener('click', async () => {
     state.targetDocsDir = targetSelect?.value || state.targetDocsDir;
@@ -2502,6 +3206,8 @@ function initWriteDialog() {
     if (resultBox) resultBox.setAttribute('hidden', '');
     const warningsBox = document.getElementById('write-result-warnings');
     if (warningsBox) warningsBox.setAttribute('hidden', '');
+    if (loadPlanWarnings) loadPlanWarnings.setAttribute('hidden', '');
+    if (loadPlanWarningsList) loadPlanWarningsList.innerHTML = '';
     if (overwriteWarning) overwriteWarning.setAttribute('hidden', '');
     if (overwriteWarningText) overwriteWarningText.textContent = '';
     if (overwriteAckCheckbox) overwriteAckCheckbox.checked = false;
@@ -2531,8 +3237,13 @@ function initWriteDialog() {
       // switch must refresh the board/preview behind the dialog, not just
       // this dialog's own fields.
       renderAll();
-      if (mode === 'update') await refreshPlans();
-      else updateZeroLanesWarning();
+      if (mode === 'update') {
+        if (state.existingPlanPath) loadPlanToBoardBtn?.removeAttribute('disabled');
+        else loadPlanToBoardBtn?.setAttribute('disabled', '');
+        await refreshPlans();
+      } else {
+        updateZeroLanesWarning();
+      }
     });
   });
 
@@ -2545,6 +3256,11 @@ function initWriteDialog() {
   existingSelect?.addEventListener('change', () => {
     state.existingPlanPath = existingSelect.value || null;
     state.existingPlanLanes = (planRecordFor(state.existingPlanPath) || {}).lanes || [];
+    if (state.existingPlanPath) {
+      loadPlanToBoardBtn?.removeAttribute('disabled');
+    } else {
+      loadPlanToBoardBtn?.setAttribute('disabled', '');
+    }
     resetDialogResults();
     refreshGateAndStatus();
     updateZeroLanesWarning();
@@ -2573,10 +3289,23 @@ function initWriteDialog() {
     state.writeDialog.previewExists = !!data.exists;
     state.writeDialog.overwriteAcked = false;
     if (overwriteAckCheckbox) overwriteAckCheckbox.checked = false;
+    // Coordinator ruling (2026-09-06 plan critique, unresolved imports): the
+    // same overwrite panel and checkbox also cover a loaded plan's parse
+    // warnings (see loadPlanToBoardBtn and updateConfirmAvailability),
+    // shown even when this preview itself reports no existing-file
+    // conflict, so there is a visible checkbox for the user to satisfy.
+    const importWarnings = state.writeDialog.importWarnings || [];
     if (overwriteWarning) {
       if (data.exists) {
         if (overwriteWarningText) {
-          overwriteWarningText.textContent = `This will overwrite an existing file: ${data.targetPath}`;
+          overwriteWarningText.textContent = importWarnings.length
+            ? `This will overwrite an existing file: ${data.targetPath}. The loaded plan also had ${importWarnings.length} parse warning(s); review them above.`
+            : `This will overwrite an existing file: ${data.targetPath}`;
+        }
+        overwriteWarning.removeAttribute('hidden');
+      } else if (importWarnings.length) {
+        if (overwriteWarningText) {
+          overwriteWarningText.textContent = `The loaded plan had ${importWarnings.length} parse warning(s); review them above before writing.`;
         }
         overwriteWarning.removeAttribute('hidden');
       } else {
@@ -2888,6 +3617,19 @@ async function boot() {
   initHeaderFields();
   initPlanIdentity();
   initWriteDialog();
+  const runViewContainer = document.getElementById('run-view');
+  if (runViewContainer) {
+    try {
+      const defaultRunTreePath = computeDefaultRunTreePath(state.targetDocsDir, state.planId);
+      mountRunView(runViewContainer, { fetchJson, defaultRunTreePath });
+    } catch {
+      // Graceful isolation
+    }
+  }
+  // renderAll() -> renderBoard() already starts the countdown tick (see
+  // restartCountdownTick) at the same COUNTDOWN_TICK_MS/60000 cadence as
+  // pollStatus below - one interval per concern, both on the existing 60
+  // second poll's cadence, per the coordinator's 2026-09-06 ruling.
   renderAll();
   await pollStatus();
   setInterval(pollStatus, 60000);
