@@ -1464,6 +1464,48 @@ test('finding M1: loadPlanIntoBoard imports the plan id the file\'s own docs/run
   assert.equal(app2.state.planIdEdited, true);
 });
 
+test('finding M1 follow-up: prose containing the words "plan id" never supplies the id; the most cited run tree does', async () => {
+  // Live check after 88dbc08: the real wave 2 plan's Build log contains
+  // "the imported plan id comes from the file name (M1)", and the first
+  // extraction matched the word "comes" as the plan id, pointing the
+  // write dialog at docs/runs/comes. Only a line anchored "Plan id:" or
+  // "Record tree:" field may win outright; otherwise the run tree the
+  // plan cites most often is its own, even when it also cites another
+  // plan's tree for a ruling.
+  const text = [
+    '# Some plan',
+    '',
+    'The imported plan id comes from the file name, which was wrong.',
+    'Ruling: /Users/anthony/Projects/docs/runs/2026-09-06-other-plan/decisions/x.md',
+    '- Read first: /Users/anthony/Projects/docs/runs/2026-09-06-this-plan/INDEX.md',
+    '- Record file: /Users/anthony/Projects/docs/runs/2026-09-06-this-plan/lanes/L0.md',
+    '- Orders: /Users/anthony/Projects/docs/runs/2026-09-06-this-plan/orders/L1.md',
+    '',
+  ].join('\n');
+  const app = await freshApp();
+  app.state.existingPlanPath = '/Users/anthony/Projects/docs/PLAN-some-plan.md';
+  app.loadPlanIntoBoard({ title: 'Some plan', lanes: [] }, text);
+  assert.equal(app.state.planId, '2026-09-06-this-plan');
+
+  // A line anchored field wins over citation counts.
+  const withField = 'Plan id: 2026-09-06-named-plan\n' + text;
+  const app2 = await freshApp();
+  app2.state.existingPlanPath = '/Users/anthony/Projects/docs/PLAN-some-plan.md';
+  app2.loadPlanIntoBoard({ title: 'Some plan', lanes: [] }, withField);
+  assert.equal(app2.state.planId, '2026-09-06-named-plan');
+
+  // The live wave 2 plan text itself (with the prose sentence) resolves to
+  // its real tree.
+  const livePlan = '/Users/anthony/Projects/docs/PLAN-lane-planner-wave2.md';
+  if (fs.existsSync(livePlan)) {
+    const liveText = fs.readFileSync(livePlan, 'utf8');
+    const app3 = await freshApp();
+    app3.state.existingPlanPath = livePlan;
+    app3.loadPlanIntoBoard(app3.parsePlanLanes(liveText), liveText);
+    assert.equal(app3.state.planId, '2026-09-06-lane-planner-wave2');
+  }
+});
+
 test('finding M1: loadPlanIntoBoard still falls back to the filename-derived plan id when no planText is passed (back compatible with the existing H-A behavior)', async () => {
   const app = await freshApp();
   app.state.existingPlanPath = '/Users/anthony/Projects/docs/PLAN-lane-planner-wave2.md';

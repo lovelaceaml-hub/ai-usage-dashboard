@@ -107,13 +107,29 @@ const PLAN_TEXT_ID_SEGMENT = '[a-z0-9][a-z0-9-]*';
 function planIdFromPlanText(text) {
   const str = typeof text === 'string' ? text : '';
   if (!str) return null;
-  const explicit = new RegExp(`plan id (${PLAN_TEXT_ID_SEGMENT})`, 'i').exec(str);
-  if (explicit) return explicit[1];
-  const indexRef = new RegExp(`docs/runs/(${PLAN_TEXT_ID_SEGMENT})/INDEX\\.md`).exec(str);
-  if (indexRef) return indexRef[1];
-  const recordRef = new RegExp(`docs/runs/(${PLAN_TEXT_ID_SEGMENT})/lanes/`).exec(str);
-  if (recordRef) return recordRef[1];
-  return null;
+  // A line-anchored field wins ("Plan id: <id>", "Plan ID: <id>", or
+  // "Record tree: .../runs/<id>"); free prose such as "the plan id comes
+  // from" must never match, which is why the field form needs the colon.
+  const field = new RegExp(`^\\s*(?:[-*]\\s*)?(?:\\*\\*)?plan id(?:\\*\\*)?\\s*:\\s*\`?(${PLAN_TEXT_ID_SEGMENT})\`?`, 'im').exec(str);
+  if (field && validatePlanId(field[1])) return field[1];
+  const recordTree = new RegExp(`^\\s*(?:[-*]\\s*)?(?:\\*\\*)?record tree(?:\\*\\*)?\\s*:[^\\n]*?/runs/(${PLAN_TEXT_ID_SEGMENT})(?:/|\\s|$)`, 'im').exec(str);
+  if (recordTree && validatePlanId(recordTree[1])) return recordTree[1];
+  // Otherwise the run tree this plan cites most often. A plan may point at
+  // another plan's tree for a ruling or research note, but its own tree is
+  // the one it names for INDEX.md, lanes/, orders/, and logs/.
+  const counts = new Map();
+  const re = new RegExp(`docs/runs/(${PLAN_TEXT_ID_SEGMENT})/`, 'g');
+  let m;
+  while ((m = re.exec(str)) !== null) {
+    if (!validatePlanId(m[1])) continue;
+    counts.set(m[1], (counts.get(m[1]) || 0) + 1);
+  }
+  let best = null;
+  let bestCount = 0;
+  for (const [id, count] of counts) {
+    if (count > bestCount) { best = id; bestCount = count; }
+  }
+  return best;
 }
 
 function todayStamp() {
