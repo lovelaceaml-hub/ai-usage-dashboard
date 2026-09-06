@@ -794,4 +794,10 @@ a { color: var(--accent); }
   .lp-dialog {
     width: 96vw;
   }
+  .lp-layouts-menu__panel {
+    left: 0;
+    right: auto;
+    min-width: 0;
+    max-width: calc(100vw - (var(--space-4) * 2));
+  }
 }

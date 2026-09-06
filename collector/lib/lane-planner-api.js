@@ -1407,19 +1407,30 @@ async function handleWrite(req, res, deps) {
   // validateLayout regression or an id that reaches here some other way,
   // not the primary guard.
   //
-  // `existingPlanText` passed to renderWorkOrder is the plan file's own
-  // previous content, the same `existingText` read before this write and
-  // already used above for the overwrite guard and renderLanesPatch, in
-  // update mode; it is undefined in new mode regardless of whether a
+  // `existingPlanText` passed to renderWorkOrder is `finalText`, the text
+  // just written to targetPath above (post-patch), not the pre-write
+  // `existingText`. renderWorkOrder still uses it only to find the prior
+  // hand-written lane-block prose (`findExistingLaneBlockText`) and
+  // reproduce that verbatim; everything else in the order (title, runtime
+  // label, envelope) is built fresh from `layout`/`lane`, the same
+  // post-patch data. Handing it `existingText` instead would make the
+  // order's Lane block reflect the pre-write model/runtime while its
+  // envelope reflects the post-write one, a mismatch whenever a lane's
+  // model or runtime changed in this write. Using `finalText` means the
+  // preserved block comes from the same post-patch file the rest of the
+  // order describes, so a changed model/runtime is consistent throughout
+  // while any hand-written work-order prose already in that block still
+  // survives (renderLanesPatch does not touch prose below the block's
+  // canonical fields). It is undefined in new mode regardless of whether a
   // new-mode target happened to already exist on disk (new mode has no
-  // "previous" plan text to hand the generator, only the target it is
-  // about to replace).
+  // "previous" block to preserve, only the target it is about to
+  // replace).
   if (scriptResult.exitCode !== 0) {
     scriptWarnings.push('orders skipped: record tree script exited non-zero');
   } else if (typeof generator.renderWorkOrder === 'function' && Array.isArray(layout.lanes)) {
     const ordersDir = path.join(runTreePath, 'orders');
     const orderMarker = typeof generator.ORDER_MARKER === 'string' ? generator.ORDER_MARKER : FALLBACK_ORDER_MARKER;
-    const existingPlanTextForOrders = layout.mode === 'update' ? existingText : undefined;
+    const existingPlanTextForOrders = layout.mode === 'update' ? finalText : undefined;
     for (const lane of layout.lanes) {
       if (!lane || typeof lane.id !== 'string' || lane.id.length === 0) continue; // empty slot
       const orderPath = path.join(ordersDir, `${lane.id}.md`);
