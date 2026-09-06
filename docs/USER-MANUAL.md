@@ -349,9 +349,12 @@ https://anthonys-macbook-pro.tailb0b3c2.ts.net:8990/lane-planner.
 **Plan title and plan id:** the page has a Plan title field and a Plan id field. The plan
 id defaults to today's date plus a slug of the title, and you can still edit it by hand if
 you want something different. Loading an existing plan onto the board fills in its real
-plan id for you: the page first looks for the id the file's own text already names (a
-"plan id ..." statement, or the id in its own `docs/runs/<id>/INDEX.md` reference), and
-only falls back to a guess from the file's name when the file states neither. This matters
+plan id for you, checked in this order: first, a line in the file that states it outright
+("Plan id: <id>" or "Record tree: .../runs/<id>"); if the file has neither, the
+`docs/runs/<id>/` run tree the file's text cites the most times anywhere in it (every
+lane's own "Read first" line and its Kickoff section usually point at the same tree over
+and over, so whichever id shows up most wins); and only when the file names no id either
+way does the page fall back to a guess from the file's own name. This matters
 because a plan file is not always named after its own record tree: `PLAN-lane-planner-
 wave2.md`'s file name suggests plan id `lane-planner-wave2`, but that plan's real record
 tree is `2026-09-06-lane-planner-wave2`, since the run tree is stamped with the date the
@@ -428,8 +431,11 @@ want to say about who or what should work that lane, and it is carried onto the 
 Agents line. Both fields are optional: leaving one empty is not the same as clearing it. In
 Update lanes mode, an empty Fallback or Agents field never erases a fallback or Agents line
 you already wrote by hand into the existing plan file, it only fills one in when you type
-something into it. The built in "Last run shape" preset fills in Sonnet 5 · high as the
-fallback for every writer slot it creates.
+something into it. The built in "Last run shape" preset itself leaves every writer slot it
+creates empty, with no model and so no fallback yet. The fallback only appears once you drop
+a model onto one of those slots: the page then fills in Sonnet 5 · high automatically, the
+same shared default it uses for any writer slot on the board, preset or not, except when the
+model you just assigned is Sonnet 5 itself, which gets no fallback at all.
 
 **Lane countdown:** each model card in the tray carries a live countdown next to its pool
 percentage. Once a pool's reset time is known, this text reads something like "resets in

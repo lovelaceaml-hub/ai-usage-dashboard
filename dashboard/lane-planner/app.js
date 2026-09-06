@@ -87,22 +87,31 @@ const PLAN_TEXT_ID_SEGMENT = '[a-z0-9][a-z0-9-]*';
  * "PLAN-lane-planner-wave2.md" yields "lane-planner-wave2" even when the
  * plan's real record tree is "2026-09-06-lane-planner-wave2" - a
  * different id, since the run tree is stamped with the date the plan was
- * written rather than named after the file). Tries three forms, in order
- * of directness:
+ * written rather than named after the file).
  *
- * 1. An explicit "plan id <id>" statement (a Decisions locked or
- *    Defaulted-and-immaterial line, when the plan states one outright).
- * 2. A "docs/runs/<id>/INDEX.md" reference: every lane's own "Read
- *    first" line and the Kickoff section point at this plan's own run
- *    tree INDEX, always with the same id, even for a plan with no
- *    explicit statement.
- * 3. A "docs/runs/<id>/lanes/" Record file reference, the same
- *    per-lane pointer parsePlanLanes itself never needs to read.
+ * Round 4 finding M1 (2026-09-06 completion review): this doc comment
+ * used to describe a three-way "explicit statement, then INDEX.md
+ * reference, then lanes/ Record file reference" search that the code
+ * below never actually implemented (the third and second cases were
+ * always one and the same generic count, not two separately tried
+ * patterns). What the code actually tries, in order:
  *
- * Returns null when none of the three appear anywhere in `text`, so the
- * caller falls back to the file's own name (see planIdFromPath) - the
- * only source for a plan that predates all of these conventions, or a
- * hand written smoke-test fixture with neither.
+ * 1. A line anchored field - "Plan id: <id>" or "Record tree:
+ *    .../runs/<id>" - whichever appears first in the text; either one
+ *    wins outright the moment it names a valid id.
+ * 2. Absent either field, the `docs/runs/<id>/` run tree this plan
+ *    cites the most times anywhere in its text (every lane's own "Read
+ *    first" line, its Kickoff section, and its Record file pointer all
+ *    cite the same real id repeatedly, so counting occurrences finds it
+ *    even when the plan never states an id outright, and is robust to
+ *    an occasional reference to some other plan's tree for a ruling or
+ *    research note).
+ *
+ * Returns null when neither field is present and no `docs/runs/<id>/`
+ * reference appears anywhere in `text`, so the caller falls back to the
+ * file's own name (see planIdFromPath) - the only source for a plan
+ * that predates all of these conventions, or a hand written smoke-test
+ * fixture with none of them.
  */
 function planIdFromPlanText(text) {
   const str = typeof text === 'string' ? text : '';
@@ -960,6 +969,25 @@ const slotRegistry = new Map();
  * buildLanesForUpdateMode so a filled critic, writer, or researcher
  * slot always serializes these two fields the same way regardless of
  * write mode. Mutates and returns `lane` for a compact call site. */
+/** Finding H1 (round 4 completion review): whether an imported lane's
+ * stashed reviewer (model + effort) still matches the reviewer the lane
+ * object carries right now. `lane.reviewer` is a writer/researcher
+ * lane's own independent reviewer; `lane.completionReviewer` is the
+ * integration lane's controller-side reviewer (reviewTierFor and
+ * independentLineFor in generator.js both prefer completionReviewer
+ * over reviewer the same way, so this checks completionReviewer first
+ * too). A lane with neither field set compares null to null and counts
+ * as unchanged, which is what an unedited critic lane (no reviewer
+ * concept at all) needs. */
+function reviewerUnchangedFrom(imported, lane) {
+  const current = (lane.completionReviewer && lane.completionReviewer.modelId)
+    ? lane.completionReviewer
+    : (lane.reviewer && lane.reviewer.modelId ? lane.reviewer : null);
+  const currentModelId = current ? current.modelId : null;
+  const currentEffort = current ? (current.effort || null) : null;
+  return imported.reviewerModelId === currentModelId && imported.reviewerEffort === currentEffort;
+}
+
 function attachOptionalFields(lane, slot) {
   if (slot.assigned.fallback && slot.assigned.fallback.modelId) {
     lane.fallback = { modelId: slot.assigned.fallback.modelId, effort: slot.assigned.fallback.effort };
@@ -969,22 +997,51 @@ function attachOptionalFields(lane, slot) {
   // Finding H1 (round 3 completion review): hand the slot's own stashed
   // verbatim setup-block text back to the layout so a lane nothing has
   // touched patches back byte identical (see importedSetupFieldsFrom and
-  // loadPlanIntoBoard). Worktree, Review tier, Hygiene, Reviewers line,
-  // and Depends on are independent of which model writes the lane, so
-  // they are copied whenever the slot carries them, whether or not the
-  // model or effort has since changed. modelText/runtime/runtimeRows
-  // encode a specific label and effort on a specific runtime, so they
-  // are copied only while the slot's current modelId and effort still
-  // match what was imported; once either changes, leaving them off lets
+  // loadPlanIntoBoard). Worktree, Review tier, Hygiene, and Depends on
+  // are independent of which model writes the lane, so they are copied
+  // whenever the slot carries them, whether or not the model or effort
+  // has since changed. modelText/runtime/runtimeRows encode a specific
+  // label and effort on a specific runtime, so they are copied only
+  // while the slot's current modelId and effort still match what was
+  // imported; once either changes, leaving them off lets
   // setupBlockLines compute the Setup line and runtime rows fresh for
   // the new model instead of showing stale text next to it.
+  //
+  // Round 4 finding H1: Review tier stays unconditional on purpose, not
+  // gated on the reviewer the way the Reviewers line below is.
+  // reviewTierFor's own computed fallback (generator.js) cannot recover
+  // an authored "controller + independent" tier for an ordinary writer
+  // lane - it only ever derives "controller" from a bare `lane.reviewer`
+  // (that tier is reserved for `lane.completionReviewer`, which only the
+  // integration lane carries) - and the real wave 2 plan fixture proves
+  // this is not a corner case: two lanes carry the identical kind of
+  // named independent reviewer yet are hand-authored "controller" and
+  // "controller + independent" respectively (see reviewTierFor's own
+  // comment). Gating this field on the reviewer's model/effort would
+  // silently downgrade a "controller + independent" lane to "controller"
+  // the moment its reviewer's effort was tweaked on the board - trading
+  // one stale-text bug for a worse, silent category change to what kind
+  // of review the lane gets. The Reviewers line's own independent
+  // segment, unlike the tier word, does bake in the reviewer's exact
+  // model and effort text, so it is the one gated below on
+  // reviewerUnchangedFrom; when the reviewer no longer matches what was
+  // imported, only that line is dropped, letting setupBlockLines' own
+  // fallback formula (controllerLineFor + independentLineFor) recompute
+  // it fresh from the lane's current reviewer. Neither generator.js
+  // function keeps a hand written Reviewers line's controller half
+  // separate from its independent half - parsePlanLanes only ever
+  // captures the single combined raw string (see `reviewersLine` there)
+  // - so there is nothing to carry forward piecemeal; both halves
+  // recompute together.
   const imported = slot.assigned.imported;
   if (imported) {
     if (imported.worktree) lane.worktree = imported.worktree;
     if (imported.reviewTier) lane.reviewTier = imported.reviewTier;
     if (imported.hygiene) lane.hygiene = imported.hygiene;
-    if (imported.reviewersLine) lane.reviewersLine = imported.reviewersLine;
     if (Array.isArray(imported.dependsOn)) lane.dependsOn = [...imported.dependsOn];
+    if (imported.reviewersLine && reviewerUnchangedFrom(imported, lane)) {
+      lane.reviewersLine = imported.reviewersLine;
+    }
     const modelUnchanged = imported.modelId === slot.assigned.modelId && imported.effort === slot.assigned.effort;
     if (modelUnchanged) {
       if (imported.runtime) lane.runtime = imported.runtime;
@@ -1017,20 +1074,36 @@ function attachOptionalFields(lane, slot) {
  * fields (`state.integration.imported`, set by loadPlanIntoBoard) are
  * handed back here instead, at both call sites that build its lane
  * object (buildLanesForNewMode and buildLanesForUpdateMode). Worktree
- * and the Reviewers line are copied whenever stashed, unconditional on
- * model, the same as an ordinary slot; modelText and the runtime rows
- * are copied only while the coordinator model this lane still names
- * matches what was imported, so reassigning the coordinator model does
- * not leave a stale Setup line label next to it. Hygiene is not
- * repeated here: it already flows through `state.integration.hygiene`
- * itself, set the same way at import time. Mutates and returns `lane`.
+ * and the Reviewers line's own Review tier are copied whenever stashed,
+ * unconditional on model, the same as an ordinary slot (see
+ * attachOptionalFields' own comment on why Review tier in particular is
+ * never gated on the reviewer: its computed fallback always agrees with
+ * the integration lane's own real tier - "controller + independent"
+ * whenever a completion reviewer is present - so there is nothing to
+ * protect it from here, unlike an ordinary writer lane's `lane.reviewer`
+ * branch). modelText and the runtime rows are copied only while the
+ * coordinator model this lane still names matches what was imported, so
+ * reassigning the coordinator model does not leave a stale Setup line
+ * label next to it. Hygiene is not repeated here: it already flows
+ * through `state.integration.hygiene` itself, set the same way at
+ * import time.
+ *
+ * Round 4 finding H1: the Reviewers line itself is gated on the lane's
+ * completion reviewer (model + effort, see reviewerUnchangedFrom)
+ * instead - it bakes in the reviewer's exact model and effort text, so
+ * reassigning the completion reviewer (the integration card's own
+ * Reviewer sub-slot) drops the stale verbatim line and lets
+ * setupBlockLines recompute it fresh, the same as an ordinary writer
+ * slot's independent reviewer. Mutates and returns `lane`.
  */
 function attachImportedIntegrationFields(lane) {
   const imported = state.integration.imported;
   if (!imported) return lane;
   if (imported.worktree) lane.worktree = imported.worktree;
   if (imported.reviewTier) lane.reviewTier = imported.reviewTier;
-  if (imported.reviewersLine) lane.reviewersLine = imported.reviewersLine;
+  if (imported.reviewersLine && reviewerUnchangedFrom(imported, lane)) {
+    lane.reviewersLine = imported.reviewersLine;
+  }
   if (imported.modelId === lane.modelId) {
     if (imported.runtime) lane.runtime = imported.runtime;
     if (imported.modelText) lane.modelText = imported.modelText;
@@ -2885,8 +2958,27 @@ export function isBoardNotEmpty() {
  * a later hand edit to either can be detected (see attachOptionalFields)
  * and win over the stashed modelText/runtime/runtimeRows, which encode
  * the model and effort this lane had when it was imported.
+ *
+ * Round 4 finding H1: `reviewerModelId`/`reviewerEffort` are carried the
+ * same way, alongside reviewTier/reviewersLine, so a later change to
+ * the lane's reviewer (its own independent reviewer, or - for the
+ * integration lane - its completion reviewer) can be detected the same
+ * way (see reviewerUnchangedFrom) and win over the stashed
+ * reviewTier/reviewersLine text, which otherwise names the reviewer
+ * this lane had when it was imported rather than the one it has now.
+ * They come from `resolvedReviewer` - the reviewer value the caller is
+ * actually about to put on the slot (or, for the integration lane, on
+ * `state.integration.completionReviewer`) - rather than from `lane`
+ * itself: a writer lane whose file named no independent reviewer still
+ * gets DEFAULTS.reviewer substituted onto its slot at import time (see
+ * loadPlanIntoBoard and reviewTierFor's own comment in generator.js for
+ * why), so comparing against the raw, possibly-null `lane.reviewer`
+ * would flag that substitution itself as a "reviewer changed" edit on
+ * every render, even though the user touched nothing. `resolvedReviewer`
+ * is null for a role with no reviewer concept at all (critic, or a
+ * researcher, which the board never gives a reviewer field either).
  */
-function importedSetupFieldsFrom(lane) {
+function importedSetupFieldsFrom(lane, resolvedReviewer) {
   return {
     modelId: lane.modelId || null,
     effort: lane.effort || null,
@@ -2896,6 +2988,8 @@ function importedSetupFieldsFrom(lane) {
     hygiene: lane.hygiene || null,
     modelText: lane.modelText || null,
     reviewersLine: lane.reviewersLine || null,
+    reviewerModelId: resolvedReviewer ? resolvedReviewer.modelId : null,
+    reviewerEffort: resolvedReviewer ? (resolvedReviewer.effort || null) : null,
     runtimeRows: lane.runtimeRows && Object.keys(lane.runtimeRows).length ? { ...lane.runtimeRows } : null,
     dependsOn: Array.isArray(lane.dependsOn) ? [...lane.dependsOn] : null,
   };
@@ -2950,8 +3044,14 @@ export function loadPlanIntoBoard(parsed, planText) {
       // Reviewers, runtime rows, and Setup line text also round trip
       // rather than being rebuilt from just modelId/completionReviewer/
       // hygiene (see buildLanesForNewMode/buildLanesForUpdateMode's
-      // integration entry, which reads this back).
-      state.integration.imported = importedSetupFieldsFrom(lane);
+      // integration entry, which reads this back). Round 4 finding H1:
+      // `state.integration.completionReviewer` was just set above (to
+      // `lane.completionReviewer` when the file named one, otherwise left
+      // at whatever it already was, i.e. DEFAULTS.completionReviewer) -
+      // that resolved value, not the possibly-null `lane.completionReviewer`
+      // itself, is what attachImportedIntegrationFields will compare
+      // against later, so it is what must be stashed here too.
+      state.integration.imported = importedSetupFieldsFrom(lane, state.integration.completionReviewer);
       continue;
     }
 
@@ -2970,6 +3070,20 @@ export function loadPlanIntoBoard(parsed, planText) {
       slot.assigned = null;
       slot.unresolved = true;
     } else {
+      // Round 4 finding H1: the writer role's own reviewer substitution
+      // (an unnamed independent reviewer, i.e. no Reviewers line or an
+      // "independent=none" field, falls back to DEFAULTS.reviewer -
+      // Decisions locked item 5's plain default single reviewer, not
+      // "no reviewer" - see reviewTierFor's own comment in generator.js)
+      // is computed once here so both `reviewer:` below and the stashed
+      // `imported.reviewerModelId`/`reviewerEffort` agree on the exact
+      // value the slot actually carries; comparing the raw (possibly
+      // null) `lane.reviewer` against this substituted value would flag
+      // every such lane as "reviewer changed" on every render, even
+      // when nothing was edited.
+      const resolvedReviewer = lane.reviewer
+        ? { modelId: lane.reviewer.modelId, effort: lane.reviewer.effort }
+        : { modelId: DEFAULTS.reviewer.modelId, effort: DEFAULTS.reviewer.effort };
       slot.assigned = {
         modelId: lane.modelId,
         title: lane.title || '',
@@ -2977,16 +3091,14 @@ export function loadPlanIntoBoard(parsed, planText) {
         ownedPaths: Array.isArray(lane.ownedPaths) ? lane.ownedPaths.join('\n') : (lane.ownedPaths || ''),
         fallback: lane.fallback ? { modelId: lane.fallback.modelId, effort: lane.fallback.effort } : null,
         agents: lane.agents || '',
-        reviewer: lane.role === 'writer'
-          ? (lane.reviewer ? { modelId: lane.reviewer.modelId, effort: lane.reviewer.effort } : { modelId: DEFAULTS.reviewer.modelId, effort: DEFAULTS.reviewer.effort })
-          : undefined,
+        reviewer: lane.role === 'writer' ? resolvedReviewer : undefined,
         // Finding H1: the lane's own verbatim setup-block fields, handed
         // back to the layout by attachOptionalFields when this slot is
         // built into a lane again (see buildLanesForNewMode/
         // buildLanesForUpdateMode), unless a later hand edit to the
         // model or effort makes the stashed modelText/runtime/
         // runtimeRows stale.
-        imported: importedSetupFieldsFrom(lane),
+        imported: importedSetupFieldsFrom(lane, lane.role === 'writer' ? resolvedReviewer : null),
       };
     }
     state.slots[lane.role].push(slot);

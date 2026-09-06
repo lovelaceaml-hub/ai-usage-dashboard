@@ -552,6 +552,27 @@ test('accessibility: input, button, and error STYLES rules use shared theme toke
   }
 });
 
+test('accessibility: .lp-run-view__board-link sets an explicit color and text-decoration from a shared theme token (round 4 finding M3)', () => {
+  // Round 4 completion review finding M3: this rule used to set
+  // word-break only, so the link fell through to the page's plain
+  // `a { color: var(--accent); }` (style.css), which measures 3.66:1
+  // against the light --surface - below the 4.5:1 normal-text minimum
+  // (WCAG AA). --ink-muted (the same token .lp-back-link's own link
+  // text already uses, which measures 5:1 there) clears 4.5:1 in both
+  // themes: 5.63:1 against the light --surface, 7.11:1 against the dark
+  // one (computed with the standard relative-luminance/contrast-ratio
+  // formulas, WCAG 2.x). This asserts the rule names a var(--token) for
+  // both color and text-decoration, rather than only the generic
+  // no-hard-coded-hex-anywhere scan above, which would pass even if
+  // this rule still set no color at all.
+  const linkBlock = RUN_VIEW_SOURCE.match(/\.lp-run-view__board-link\s*\{[^}]*\}/);
+  assert.ok(linkBlock, 'expected a .lp-run-view__board-link rule in STYLES');
+  const block = linkBlock[0];
+  assert.match(block, /\bcolor:\s*var\(--ink-muted\)/, 'expected .lp-run-view__board-link to set color from the --ink-muted token');
+  assert.match(block, /\btext-decoration:\s*underline/, 'expected .lp-run-view__board-link to set an explicit text-decoration');
+  assert.ok(!/#[0-9A-Fa-f]{3,8}\b/.test(block), '.lp-run-view__board-link rule must not hard-code a hex color');
+});
+
 test('hygiene: run-view.js contains no em dash or en dash', () => {
   assert.ok(!RUN_VIEW_SOURCE.includes(EM_DASH), 'run-view.js contains an em dash (U+2014)');
   assert.ok(!RUN_VIEW_SOURCE.includes(EN_DASH), 'run-view.js contains an en dash (U+2013)');

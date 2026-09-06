@@ -112,7 +112,19 @@ const STYLES = `
 .lp-run-btn--primary { font-weight: 600; }
 .lp-run-view__error { border: 1px solid var(--danger); background: var(--danger-soft); color: var(--danger); padding: 0.5rem 0.75rem; border-radius: 4px; }
 .lp-run-view__board { margin: 0; }
-.lp-run-view__board-link { word-break: break-all; }
+/* Round 4 finding M3 (2026-09-06 completion review): this rule used to
+   set word-break only, so the link fell through to the page's plain
+   default anchor color (style.css's bare "a" rule, --accent) - 3.66:1
+   against the light --surface, below the 4.5:1 normal-text minimum.
+   --ink-muted is the same token .lp-back-link already uses for its own
+   link text, and it clears 4.5:1 in both themes (light: 5.63:1 against
+   --surface; dark: 7.11:1), so it is reused here rather than inventing
+   a third link color. text-decoration is set explicitly (rather than
+   left to default) since the link no longer stands out by color alone
+   next to its "Lane board: " label, which shares the page's own --ink
+   color. */
+.lp-run-view__board-link { word-break: break-all; color: var(--ink-muted); text-decoration: underline; }
+.lp-run-view__board-link:hover { color: var(--ink); }
 .lp-run-view__empty { opacity: 0.75; font-style: italic; }
 .lp-run-strip { display: flex; flex-wrap: wrap; gap: 0.75rem; }
 .lp-run-card { border-radius: 6px; padding: 0.6rem 0.75rem; min-width: 12rem; flex: 1 1 12rem; border: 1px solid currentColor; }

@@ -1438,6 +1438,80 @@ test('finding H1: editing one imported lane\'s effort on the board changes only 
   assert.match(patchedSetupLine, /fallback: Sonnet 5 · high/);
 });
 
+test('round 4 finding H1: changing an imported writer lane\'s reviewer effort updates only that lane\'s Reviewers line, not its stale verbatim text; an untouched lane\'s Reviewers line stays byte identical', async () => {
+  // Round 4 completion review finding H1: attachOptionalFields used to
+  // copy an imported lane's verbatim reviewTier/reviewersLine
+  // unconditionally, gated on nothing at all - so changing Lane 2's
+  // reviewer from Opus 5 · high to Opus 5 · medium on the board left
+  // Preview showing zero hunks and the written file still reading
+  // "high". Lane 2 ("Page import, countdown, swap") is exactly that
+  // fixture case: Reviewers: controller=Claude/Sonnet 5 · high
+  // read-only on landing; independent=Claude/Opus 5 · high at Lane 6.
+  const { app, originalText } = await loadFixtureIntoFreshApp('wave2-plan.md');
+
+  const targetSlot = app.state.slots.writer.find((s) => s.assigned && s.assigned.title === 'Page import, countdown, swap');
+  assert.ok(targetSlot, 'expected to find the imported "Page import, countdown, swap" writer slot');
+  assert.ok(targetSlot.assigned.reviewer, 'expected the slot to carry an imported independent reviewer');
+  assert.equal(targetSlot.assigned.reviewer.modelId, 'opus-5');
+  assert.equal(targetSlot.assigned.reviewer.effort, 'high');
+  targetSlot.assigned.reviewer.effort = 'medium';
+
+  const layout = app.toApiLayout(app.buildLayout());
+  const { text: patchedText } = renderLanesPatch(originalText, layout);
+
+  const originalLines = lanesSectionOf(originalText).split('\n');
+  const patchedLines = lanesSectionOf(patchedText).split('\n');
+  assert.equal(patchedLines.length, originalLines.length, 'a reviewer effort edit must not add or remove any line');
+
+  const changedIndexes = [];
+  for (let i = 0; i < originalLines.length; i++) {
+    if (originalLines[i] !== patchedLines[i]) changedIndexes.push(i);
+  }
+  assert.ok(changedIndexes.length > 0, 'expected at least the Reviewers line to change');
+  for (const i of changedIndexes) {
+    assert.match(
+      originalLines[i],
+      /^Reviewers:/,
+      `expected only Lane 2's Reviewers line to change, but this line did: ${JSON.stringify(originalLines[i])}`,
+    );
+  }
+
+  const patchedReviewersLine = patchedLines[changedIndexes[0]];
+  assert.match(
+    patchedReviewersLine,
+    /independent=Claude\/Opus 5 · medium/,
+    `expected the patched Reviewers line to name the new effort: ${JSON.stringify(patchedReviewersLine)}`,
+  );
+  assert.doesNotMatch(
+    patchedReviewersLine,
+    /independent=Claude\/Opus 5 · high/,
+    'expected the stale "high" text to be gone from the patched Reviewers line',
+  );
+
+  // Second assertion: an untouched lane's Reviewers line (Lane 1, "Plan
+  // parser", whose independent reviewer was never edited) stays byte
+  // identical at its own line index, even though its raw text happens
+  // to read exactly like Lane 2's original line (both cite Opus 5 ·
+  // high at Lane 6) - found by anchoring on Lane 1's own "### Lane 1:"
+  // header and checked by index, not just by content, so this cannot
+  // pass merely because the same string still appears somewhere else in
+  // the file (e.g. Lane 2's own, now-changed, line).
+  const lane1HeaderIndex = originalLines.findIndex((l) => /^### Lane 1:/.test(l));
+  assert.notEqual(lane1HeaderIndex, -1, 'expected to find the "### Lane 1:" header in the fixture');
+  const lane1ReviewersIndex = originalLines.findIndex((l, i) => i > lane1HeaderIndex && l.startsWith('Reviewers:'));
+  assert.notEqual(lane1ReviewersIndex, -1, 'expected to find Lane 1\'s own Reviewers line in the fixture');
+  assert.match(originalLines[lane1ReviewersIndex], /read-only on landing; independent=Claude\/Opus 5 · high at Lane 6$/);
+  assert.ok(
+    !changedIndexes.includes(lane1ReviewersIndex),
+    'expected Lane 1\'s Reviewers line index to be untouched by Lane 2\'s reviewer edit',
+  );
+  assert.equal(
+    patchedLines[lane1ReviewersIndex],
+    originalLines[lane1ReviewersIndex],
+    'expected Lane 1\'s Reviewers line to survive byte identical when only Lane 2\'s reviewer changed',
+  );
+});
+
 test('finding M1: loadPlanIntoBoard imports the plan id the file\'s own docs/runs reference names, not the id its filename would suggest', async () => {
   // Round 3 completion review finding M1: PLAN-lane-planner-wave2.md's
   // own filename suggests plan id "lane-planner-wave2", but its real
