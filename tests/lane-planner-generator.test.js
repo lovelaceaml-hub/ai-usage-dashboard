@@ -6,10 +6,19 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { renderNewPlan, renderLanesPatch, renderLaneSeeds, renderKickoff } from '../dashboard/lane-planner/generator.js';
+import {
+  renderNewPlan,
+  renderLanesPatch,
+  renderLaneSeeds,
+  renderKickoff,
+  renderWorkOrder,
+  WORK_ORDER_PREAMBLE,
+} from '../dashboard/lane-planner/generator.js';
+import { PRESETS, ROLES } from '../dashboard/lane-planner/catalog.js';
 
 const FIXTURES_DIR = join(fileURLToPath(new URL('.', import.meta.url)), 'fixtures', 'lane-planner');
 const NEW_RUN_TREE_SCRIPT = '/Users/anthony/.claude/scripts/new-run-tree.sh';
+const REAL_PLAN_FIXTURE = join(FIXTURES_DIR, 'real-lane-planner-plan.md');
 
 // Built from code points rather than typed as literal glyphs, so this
 // test file's own source never contains an em dash or an en dash
@@ -622,7 +631,10 @@ test('renderLaneSeeds output never contains an em dash or an en dash', () => {
 });
 
 test('renderKickoff emits the exact Parallel kickoff prompt shape when the critic lane is L0', () => {
-  const layout = { title: 'Lane Planner', lanes: [{ id: 'L0', role: 'critic', title: 'Attack this plan' }] };
+  const layout = {
+    title: 'Lane Planner',
+    lanes: [{ id: 'L0', role: 'critic', title: 'Attack this plan', modelId: 'opus-5' }],
+  };
   const text = renderKickoff(layout, '/Users/anthony/Projects/docs/PLAN-lane-planner.md', '/Users/anthony/Projects/docs/runs/2026-09-05-lane-planner');
 
   assert.strictEqual(
@@ -640,8 +652,8 @@ test('renderKickoff names the real critic lane number when the critic is not L0'
   const layout = {
     title: 'Lane Planner',
     lanes: [
-      { id: 'L0', role: 'writer', title: 'Writer lane' },
-      { id: 'L2', role: 'critic', title: 'Attack this plan' },
+      { id: 'L0', role: 'writer', title: 'Writer lane', modelId: 'sonnet-5' },
+      { id: 'L2', role: 'critic', title: 'Attack this plan', modelId: 'opus-5' },
     ],
   };
   const text = renderKickoff(layout, '/Users/anthony/Projects/docs/PLAN-lane-planner.md', '/Users/anthony/Projects/docs/runs/2026-09-05-lane-planner');
@@ -660,7 +672,7 @@ test('renderKickoff names the real critic lane number when the critic is not L0'
 test('renderKickoff omits the Critique line entirely when the layout has no critic lane', () => {
   const layout = {
     title: 'Lane Planner',
-    lanes: [{ id: 'L0', role: 'writer', title: 'Writer lane' }],
+    lanes: [{ id: 'L0', role: 'writer', title: 'Writer lane', modelId: 'sonnet-5' }],
   };
   const text = renderKickoff(layout, '/Users/anthony/Projects/docs/PLAN-lane-planner.md', '/Users/anthony/Projects/docs/runs/2026-09-05-lane-planner');
 
@@ -680,7 +692,749 @@ test('renderKickoff omits the Critique line when layout.lanes is absent', () => 
 });
 
 test('renderKickoff output never contains an em dash or an en dash', () => {
-  const layout = { title: 'Lane Planner', lanes: [{ id: 'L0', role: 'critic', title: 'Attack this plan' }] };
+  const layout = {
+    title: 'Lane Planner',
+    lanes: [{ id: 'L0', role: 'critic', title: 'Attack this plan', modelId: 'opus-5' }],
+  };
   const text = renderKickoff(layout, '/a/PLAN.md', '/a/runs/x');
   assertNoEmOrEnDash(text, 'renderKickoff output');
+});
+
+test('renderKickoff, renderNewPlan, renderLanesPatch, renderLaneSeeds, and renderWorkOrder all ignore a lane whose id or modelId is null or empty', () => {
+  const unusableById = { id: null, role: 'writer', title: 'No id', modelId: 'sonnet-5', effort: 'high', dependsOn: [] };
+  const unusableByModel = { id: 'L9', role: 'writer', title: 'No model', modelId: '', effort: 'high', dependsOn: [] };
+  const usableWriter = {
+    id: 'L1',
+    role: 'writer',
+    title: 'Real writer',
+    modelId: 'sonnet-5',
+    effort: 'high',
+    dependsOn: [],
+  };
+  const layout = {
+    schemaVersion: 1,
+    title: 'A Plan',
+    planId: 'a-plan',
+    targetDocsDir: '/Users/anthony/Projects/docs',
+    mode: 'new',
+    existingPlanPath: null,
+    runner: 'coordinator',
+    coordinator: { modelId: 'fable-5-1' },
+    lanes: [unusableById, unusableByModel, usableWriter],
+    overrides: [],
+  };
+
+  // renderNewPlan: only the real lane gets a header.
+  const newPlanText = renderNewPlan(layout);
+  assert.ok(newPlanText.includes('### Lane 1: Real writer'));
+  assert.ok(!newPlanText.includes('No id'));
+  assert.ok(!newPlanText.includes('No model'));
+
+  // renderLaneSeeds: only one seed, for the real lane.
+  const seeds = renderLaneSeeds(layout, layout.planId);
+  assert.deepStrictEqual(
+    seeds.map((seed) => seed.fileName),
+    ['L1.md']
+  );
+
+  // renderKickoff: a critic among the unusable lanes is never named.
+  const kickoffLayout = {
+    title: 'A Plan',
+    lanes: [
+      { id: null, role: 'critic', title: 'Broken critic', modelId: 'opus-5' },
+      usableWriter,
+    ],
+  };
+  const kickoffText = renderKickoff(kickoffLayout, '/a/PLAN.md', '/a/runs/x');
+  assert.ok(!kickoffText.includes('Critique:'));
+
+  // renderLanesPatch: only the real lane is reported as appended.
+  const existingText = ['# A Plan', '', '## Lanes', '', 'Runner: coordinator', ''].join('\n');
+  const { report } = renderLanesPatch(existingText, layout);
+  assert.deepStrictEqual(report.appended, ['L1']);
+
+  // renderWorkOrder: an unusable lane renders nothing.
+  assert.strictEqual(renderWorkOrder(layout, unusableById, '/a/PLAN.md', '/a/runs/x'), '');
+  assert.strictEqual(renderWorkOrder(layout, unusableByModel, '/a/PLAN.md', '/a/runs/x'), '');
+  assert.ok(renderWorkOrder(layout, usableWriter, '/a/PLAN.md', '/a/runs/x').includes('### Lane 1: Real writer'));
+});
+
+// ---------------------------------------------------------------------
+// F3: fallback and agents fields (Settled interfaces, decisions locked
+// item 5). Behavior tests only, never source-text regexes, against
+// what setupBlockLines/renderLanesPatch actually render.
+// ---------------------------------------------------------------------
+
+function writerWithFallbackLayout() {
+  return {
+    schemaVersion: 1,
+    title: 'A Plan',
+    planId: 'a-plan',
+    targetDocsDir: '/Users/anthony/Projects/docs',
+    mode: 'new',
+    existingPlanPath: null,
+    runner: 'coordinator',
+    coordinator: { modelId: 'fable-5-1' },
+    lanes: [
+      {
+        id: 'L1',
+        role: 'writer',
+        title: 'Writer with fallback',
+        modelId: 'gemini-3.8-flash',
+        effort: 'high',
+        fallback: { modelId: 'sonnet-5', effort: 'high' },
+        agents: 'one Sonnet 5 read-only Claude subagent',
+        reviewer: { modelId: 'sonnet-5', effort: 'high' },
+        dependsOn: [],
+      },
+    ],
+    overrides: [],
+  };
+}
+
+test('a layout lane carrying fallback and agents renders a fallback segment on the Setup line and its own runtime row, and renders the given Agents text', () => {
+  const text = renderNewPlan(writerWithFallbackLayout());
+  assert.match(text, /Setup: Gemini 3\.8 Flash · high \(fallback: Sonnet 5 · high\) · Lane: Antigravity · Review: controller\n/);
+  assert.match(text, /\n {2}Antigravity: Gemini 3\.8 Flash · high \(fallback: Sonnet 5 · high\)\n/);
+  assert.match(text, /\n {2}Claude: \(not used for this lane\)\n/);
+  assert.match(text, /\n {2}Codex: \(not used for this lane\)\n/);
+  assert.match(text, /\nAgents: one Sonnet 5 read-only Claude subagent\n/);
+});
+
+test('a layout lane carrying neither fallback nor agents renders the plain Setup line and "Agents: none", exactly as before F3', () => {
+  const layout = writerWithFallbackLayout();
+  delete layout.lanes[0].fallback;
+  delete layout.lanes[0].agents;
+  const text = renderNewPlan(layout);
+  assert.match(text, /Setup: Gemini 3\.8 Flash · high · Lane: Antigravity · Review: controller\n/);
+  assert.match(text, /\n {2}Antigravity: Gemini 3\.8 Flash · high\n/);
+  assert.match(text, /\nAgents: none\n/);
+});
+
+test('renderNewPlan output with fallback and agents fields never contains an em dash or an en dash', () => {
+  assertNoEmOrEnDash(renderNewPlan(writerWithFallbackLayout()), 'renderNewPlan fallback/agents output');
+});
+
+test('renderLanesPatch preserves a matched lane\'s existing Setup line, runtime rows, and Agents line byte for byte when the layout lane carries neither fallback nor agents', () => {
+  const existingText = [
+    '# A Plan',
+    '',
+    '## Lanes',
+    '',
+    'Runner: coordinator',
+    '',
+    '### Lane 0: Writer lane',
+    '',
+    'Setup: Sonnet 5 · high (fallback: Opus 5 · xhigh) · Lane: Claude · Review: controller',
+    '  Claude: Sonnet 5 · high (fallback: Opus 5 · xhigh)',
+    '  Codex: (not used for this lane)',
+    '  Antigravity: (not used for this lane)',
+    'Worktree: /Users/anthony/.claude/worktrees/a-plan/L0',
+    'Depends on: none',
+    'Agents: one Sonnet 5 read-only Claude subagent',
+    'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=none',
+    'Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)',
+    '',
+    'Work order:',
+    '1. Do the work.',
+    '',
+  ].join('\n');
+
+  const layout = {
+    schemaVersion: 1,
+    title: 'A Plan',
+    planId: 'a-plan',
+    targetDocsDir: '/Users/anthony/Projects/docs',
+    mode: 'update',
+    existingPlanPath: null,
+    runner: 'coordinator',
+    coordinator: { modelId: 'fable-5-1' },
+    lanes: [
+      {
+        id: 'L0',
+        role: 'writer',
+        title: 'Writer lane',
+        modelId: 'sonnet-5',
+        effort: 'high',
+        reviewer: { modelId: 'sonnet-5', effort: 'high' },
+        dependsOn: [],
+      },
+    ],
+    overrides: [],
+  };
+
+  const { text, report } = renderLanesPatch(existingText, layout);
+  assert.deepStrictEqual(report.updated, ['L0']);
+  // Nothing in this fixture actually needed to change: the layout's
+  // own fields already match every regenerated line, and the fields
+  // this test exists to check (Setup, the three runtime rows, and
+  // Agents) are preserved untouched because the layout lane carries
+  // neither fallback nor agents.
+  assert.strictEqual(text, existingText);
+});
+
+test('renderLanesPatch preserves the real Lane Planner plan\'s Lane 0 and Lane 5 Setup lines, runtime rows, and Agents lines byte for byte when the layout carries neither fallback nor agents for those lanes', () => {
+  const existingText = readFileSync(REAL_PLAN_FIXTURE, 'utf8');
+
+  const lane0Lines = {
+    setup: 'Setup: Opus 5 · high (fallback: Opus 5 · xhigh) · Lane: Claude · Review: none',
+    claude: '  Claude: Opus 5 · high (fallback: Opus 5 · xhigh)',
+    codex: '  Codex: gpt-5.6-sol · high (fallback: none, codex primary is at 100 percent until Thu 2026-09-10 3:50 PM)',
+    antigravity: '  Antigravity: gemini-3.1-pro-high · high (fallback: gemini-3.8-flash-high · high)',
+    agents: 'Agents: one Opus 5 read-only Claude subagent',
+  };
+  const lane5Lines = {
+    setup: 'Setup: Fable 5.1 · high (fallback: Opus 5 · high) · Lane: Claude · Review: controller + independent',
+    claude: '  Claude: Fable 5.1 · high (fallback: Opus 5 · high)',
+    codex: '  Codex: gpt-5.6-sol · high (read-only critique only, and only if codex primary is below 100 percent)',
+    antigravity: '  Antigravity: gemini-3.1-pro-high · high (fallback: gemini-3.8-flash-high · high)',
+    agents: 'Agents: none for the merge; one Opus 5 · high read-only reviewer subagent for the completion review',
+  };
+
+  const originalLane0Block = existingText.slice(
+    existingText.indexOf('### Lane 0: Attack this plan'),
+    existingText.indexOf('### Lane 1: Plan generator and catalog')
+  );
+  const originalLane5Block = existingText.slice(existingText.indexOf('### Lane 5: Integration'));
+  for (const line of Object.values(lane0Lines)) {
+    assert.ok(originalLane0Block.includes(line), `fixture is missing an expected Lane 0 line before patching: ${line}`);
+  }
+  for (const line of Object.values(lane5Lines)) {
+    assert.ok(originalLane5Block.includes(line), `fixture is missing an expected Lane 5 line before patching: ${line}`);
+  }
+
+  const layout = {
+    schemaVersion: 1,
+    title: 'Lane Planner',
+    planId: '2026-09-05-lane-planner',
+    targetDocsDir: '/Users/anthony/Projects/docs',
+    mode: 'update',
+    existingPlanPath: REAL_PLAN_FIXTURE,
+    runner: 'coordinator',
+    coordinator: { modelId: 'fable-5-1' },
+    lanes: [
+      {
+        id: 'L0',
+        role: 'critic',
+        title: 'Attack this plan',
+        modelId: 'opus-5',
+        effort: 'high',
+        readOnly: true,
+        dependsOn: [],
+      },
+      {
+        id: 'L5',
+        role: 'integration',
+        title: 'Integration',
+        modelId: 'fable-5-1',
+        effort: 'high',
+        completionReviewer: { modelId: 'opus-5', effort: 'high' },
+        dependsOn: [],
+      },
+    ],
+    overrides: [],
+  };
+
+  const { text, report } = renderLanesPatch(existingText, layout);
+  assert.ok(report.updated.includes('L0'));
+  assert.ok(report.updated.includes('L5'));
+  assert.deepStrictEqual(report.flaggedMissing.sort(), ['L1', 'L2', 'L3', 'L4']);
+
+  const patchedLane0Block = text.slice(
+    text.indexOf('### Lane 0: Attack this plan'),
+    text.indexOf('### Lane 1: Plan generator and catalog')
+  );
+  const patchedLane5Block = text.slice(text.indexOf('### Lane 5: Integration'));
+  for (const line of Object.values(lane0Lines)) {
+    assert.ok(patchedLane0Block.includes(line), `patch changed a Lane 0 line that should have an empty diff: ${line}`);
+  }
+  for (const line of Object.values(lane5Lines)) {
+    assert.ok(patchedLane5Block.includes(line), `patch changed a Lane 5 line that should have an empty diff: ${line}`);
+  }
+
+  assertNoEmOrEnDash(text, 'renderLanesPatch real-plan-fixture output');
+});
+
+// ---------------------------------------------------------------------
+// mergeSetupBlock: the coordinator's 2026-09-06 ruling on the five
+// merge cases (fallback present; fallback absent; agents present;
+// agents absent but the file has an Agents line; agents absent and the
+// file has none). Exercised only through the public renderLanesPatch
+// export, never by calling the internal function directly.
+// ---------------------------------------------------------------------
+
+function mergeCaseExistingText(setupBlockLines) {
+  return [
+    '# A Plan',
+    '',
+    '## Lanes',
+    '',
+    'Runner: coordinator',
+    '',
+    '### Lane 0: Writer lane',
+    '',
+    ...setupBlockLines,
+    '',
+    'Work order:',
+    '1. Do the work.',
+    '',
+  ].join('\n');
+}
+
+function mergeCaseLayoutLane(extra) {
+  return {
+    id: 'L0',
+    role: 'writer',
+    title: 'Writer lane',
+    modelId: 'sonnet-5',
+    effort: 'xhigh',
+    reviewer: { modelId: 'sonnet-5', effort: 'high' },
+    dependsOn: [],
+    ...extra,
+  };
+}
+
+function mergeCaseLayout(lane) {
+  return {
+    schemaVersion: 1,
+    title: 'A Plan',
+    planId: 'a-plan',
+    targetDocsDir: '/Users/anthony/Projects/docs',
+    mode: 'update',
+    existingPlanPath: null,
+    runner: 'coordinator',
+    coordinator: { modelId: 'fable-5-1' },
+    lanes: [lane],
+    overrides: [],
+  };
+}
+
+test('mergeSetupBlock case (a): a layout lane with fallback fully regenerates the Setup line and all three runtime rows with the new fallback segment', () => {
+  const existingText = mergeCaseExistingText([
+    'Setup: Sonnet 5 · high (fallback: Opus 5 · xhigh) · Lane: Claude · Review: controller',
+    '  Claude: Sonnet 5 · high (fallback: Opus 5 · xhigh)',
+    '  Codex: (not used for this lane)',
+    '  Antigravity: (not used for this lane)',
+    'Worktree: /Users/anthony/.claude/worktrees/a-plan/L0',
+    'Depends on: none',
+    'Agents: none',
+    'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=none',
+    'Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)',
+  ]);
+  const layout = mergeCaseLayout(mergeCaseLayoutLane({ fallback: { modelId: 'haiku-4-5', effort: 'low' } }));
+
+  const { text } = renderLanesPatch(existingText, layout);
+  assert.ok(text.includes('Setup: Sonnet 5 · xhigh (fallback: Haiku 4.5 · low) · Lane: Claude · Review: controller'));
+  assert.ok(text.includes('  Claude: Sonnet 5 · xhigh (fallback: Haiku 4.5 · low)'));
+  assert.ok(text.includes('  Codex: (not used for this lane)'));
+  assert.ok(text.includes('  Antigravity: (not used for this lane)'));
+});
+
+test('mergeSetupBlock case (a) with an extra indented line: a layout lane with fallback keeps the block\'s "  Note: spill status" line, and the three runtime rows are still regenerated', () => {
+  const existingText = mergeCaseExistingText([
+    'Setup: Sonnet 5 · high · Lane: Claude · Review: controller',
+    '  Claude: Sonnet 5 · high',
+    '  Codex: (not used for this lane)',
+    '  Antigravity: (not used for this lane)',
+    '  Note: spill status',
+    'Worktree: /Users/anthony/.claude/worktrees/a-plan/L0',
+    'Depends on: none',
+    'Agents: none',
+    'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=none',
+    'Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)',
+  ]);
+  const layout = mergeCaseLayout(mergeCaseLayoutLane({ fallback: { modelId: 'haiku-4-5', effort: 'low' } }));
+
+  const { text } = renderLanesPatch(existingText, layout);
+  const lane0Block = text.slice(text.indexOf('### Lane 0:'));
+
+  // The extra line survives, exactly once, in the fallback-present
+  // branch too (this branch used to drop it).
+  assert.ok(lane0Block.includes('  Note: spill status'));
+  assert.strictEqual(lane0Block.split('  Note: spill status').length - 1, 1, 'the extra line must not be duplicated');
+
+  // The three runtime rows are still fully regenerated with the new
+  // fallback segment, exactly as case (a) already asserts.
+  assert.ok(text.includes('Setup: Sonnet 5 · xhigh (fallback: Haiku 4.5 · low) · Lane: Claude · Review: controller'));
+  assert.ok(text.includes('  Claude: Sonnet 5 · xhigh (fallback: Haiku 4.5 · low)'));
+  assert.ok(text.includes('  Codex: (not used for this lane)'));
+  assert.ok(text.includes('  Antigravity: (not used for this lane)'));
+
+  // The extra line lands after the three runtime rows and before
+  // Worktree, the same place the no-fallback branch puts it.
+  const antigravityIndex = lane0Block.indexOf('  Antigravity:');
+  const noteIndex = lane0Block.indexOf('  Note:');
+  const worktreeIndex = lane0Block.indexOf('Worktree:');
+  assert.ok(antigravityIndex < noteIndex && noteIndex < worktreeIndex);
+});
+
+test('mergeSetupBlock case (b): a layout lane with no fallback updates its own runtime row to the new model and effort while keeping that row\'s fallback segment verbatim, keeps the other two runtime rows fully verbatim, and keeps the Setup line\'s existing fallback segment verbatim', () => {
+  const existingText = mergeCaseExistingText([
+    'Setup: Sonnet 5 · high (fallback: Opus 5 · xhigh) · Lane: Claude · Review: none',
+    '  Claude: Sonnet 5 · high (fallback: Opus 5 · xhigh)',
+    '  Codex: gpt-5.6-sol · high (a hand written note the generator cannot reconstruct)',
+    '  Antigravity: (not used for this lane)',
+    'Worktree: /Users/anthony/.claude/worktrees/a-plan/L0',
+    'Depends on: none',
+    'Agents: none',
+    'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=none',
+    'Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)',
+  ]);
+  const layout = mergeCaseLayout(mergeCaseLayoutLane());
+
+  const { text } = renderLanesPatch(existingText, layout);
+  // Setup line: model, effort, Lane, and Review update from the layout
+  // (effort xhigh, Review controller since this lane now has a
+  // reviewer), but the existing fallback segment survives.
+  assert.ok(text.includes('Setup: Sonnet 5 · xhigh (fallback: Opus 5 · xhigh) · Lane: Claude · Review: controller'));
+  // The lane's own runtime row (Claude, since this lane runs on
+  // Claude): its model and effort now match the Setup line's new
+  // effort, so the two never disagree, but its own fallback segment
+  // survives verbatim.
+  assert.ok(text.includes('  Claude: Sonnet 5 · xhigh (fallback: Opus 5 · xhigh)'));
+  assert.ok(!text.includes('  Claude: Sonnet 5 · high (fallback: Opus 5 · xhigh)'));
+  // The other two runtime rows: untouched, verbatim, including the
+  // hand written Codex note the generator has no field for.
+  assert.ok(text.includes('  Codex: gpt-5.6-sol · high (a hand written note the generator cannot reconstruct)'));
+  assert.ok(text.includes('  Antigravity: (not used for this lane)'));
+});
+
+test('mergeSetupBlock: the lane\'s own runtime row updates to the new effort while the other two runtime rows stay byte for byte identical', () => {
+  const claudeRowBefore = '  Claude: Sonnet 5 · high (fallback: Opus 5 · xhigh)';
+  const codexRowBefore = '  Codex: gpt-5.6-sol · high (a hand written note the generator cannot reconstruct)';
+  const antigravityRowBefore = '  Antigravity: gemini-3.1-pro-high · high (fallback: gemini-3.8-flash-high · high)';
+
+  const existingText = mergeCaseExistingText([
+    'Setup: Sonnet 5 · high (fallback: Opus 5 · xhigh) · Lane: Claude · Review: controller',
+    claudeRowBefore,
+    codexRowBefore,
+    antigravityRowBefore,
+    'Worktree: /Users/anthony/.claude/worktrees/a-plan/L0',
+    'Depends on: none',
+    'Agents: none',
+    'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=none',
+    'Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)',
+  ]);
+  const layout = mergeCaseLayout(mergeCaseLayoutLane());
+
+  const { text } = renderLanesPatch(existingText, layout);
+
+  // The lane's own runtime (Claude) row changed: same fallback
+  // segment, new effort (xhigh, from the layout).
+  assert.ok(!text.includes(claudeRowBefore), 'the own-runtime row should have changed, but is still the old text');
+  assert.ok(text.includes('  Claude: Sonnet 5 · xhigh (fallback: Opus 5 · xhigh)'));
+
+  // The other two rows: byte for byte identical to what the file had
+  // before patching.
+  assert.ok(text.includes(codexRowBefore), 'the Codex row should not have changed');
+  assert.ok(text.includes(antigravityRowBefore), 'the Antigravity row should not have changed');
+});
+
+test('mergeSetupBlock case (c1): a layout lane with agents emits "Agents: <agents>", replacing whatever the file had', () => {
+  const existingText = mergeCaseExistingText([
+    'Setup: Sonnet 5 · high · Lane: Claude · Review: controller',
+    '  Claude: Sonnet 5 · high',
+    '  Codex: (not used for this lane)',
+    '  Antigravity: (not used for this lane)',
+    'Worktree: /Users/anthony/.claude/worktrees/a-plan/L0',
+    'Depends on: none',
+    'Agents: none',
+    'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=none',
+    'Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)',
+  ]);
+  const layout = mergeCaseLayout(mergeCaseLayoutLane({ agents: 'one Sonnet 5 read-only Claude subagent' }));
+
+  const { text } = renderLanesPatch(existingText, layout);
+  assert.ok(text.includes('Agents: one Sonnet 5 read-only Claude subagent'));
+  assert.ok(!text.includes('Agents: none\n'));
+});
+
+test('mergeSetupBlock case (c2): a layout lane with no agents keeps the file\'s existing Agents line verbatim', () => {
+  const existingText = mergeCaseExistingText([
+    'Setup: Sonnet 5 · high · Lane: Claude · Review: controller',
+    '  Claude: Sonnet 5 · high',
+    '  Codex: (not used for this lane)',
+    '  Antigravity: (not used for this lane)',
+    'Worktree: /Users/anthony/.claude/worktrees/a-plan/L0',
+    'Depends on: none',
+    'Agents: a hand written note about this lane\'s subagent',
+    'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=none',
+    'Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)',
+  ]);
+  const layout = mergeCaseLayout(mergeCaseLayoutLane());
+
+  const { text } = renderLanesPatch(existingText, layout);
+  assert.ok(text.includes("Agents: a hand written note about this lane's subagent"));
+});
+
+test('mergeSetupBlock case (c3): a layout lane with no agents, and no existing Agents line in the file, emits the "Agents: none" placeholder', () => {
+  const existingText = mergeCaseExistingText([
+    'Setup: Sonnet 5 · high · Lane: Claude · Review: controller',
+    '  Claude: Sonnet 5 · high',
+    '  Codex: (not used for this lane)',
+    '  Antigravity: (not used for this lane)',
+    'Worktree: /Users/anthony/.claude/worktrees/a-plan/L0',
+    'Depends on: none',
+    'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=none',
+    'Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)',
+  ]);
+  const layout = mergeCaseLayout(mergeCaseLayoutLane());
+
+  const { text } = renderLanesPatch(existingText, layout);
+  assert.ok(text.includes('Agents: none'));
+});
+
+// ---------------------------------------------------------------------
+// mergeSetupBlock: runtime rows are identified by their own leading
+// label, not by array position (landing review finding, 2026-09-06).
+// A file whose rows are reordered, or missing one, must never lose a
+// row, duplicate one, or duplicate an unrelated line like Worktree.
+// ---------------------------------------------------------------------
+
+test('mergeSetupBlock: reordered runtime rows (Antigravity, Claude, Codex) merge to canonical order with all three preserved', () => {
+  const existingText = mergeCaseExistingText([
+    'Setup: Sonnet 5 · high · Lane: Claude · Review: controller',
+    '  Antigravity: (not used for this lane)',
+    '  Claude: Sonnet 5 · high',
+    '  Codex: (not used for this lane)',
+    'Worktree: /Users/anthony/.claude/worktrees/a-plan/L0',
+    'Depends on: none',
+    'Agents: none',
+    'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=none',
+    'Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)',
+  ]);
+  const layout = mergeCaseLayout(mergeCaseLayoutLane());
+
+  const { text } = renderLanesPatch(existingText, layout);
+  const lane0Block = text.slice(text.indexOf('### Lane 0:'));
+
+  // Exactly one of each runtime row, in canonical order, regardless of
+  // the file's own (reordered) row order.
+  const claudeIndex = lane0Block.indexOf('  Claude:');
+  const codexIndex = lane0Block.indexOf('  Codex:');
+  const antigravityIndex = lane0Block.indexOf('  Antigravity:');
+  assert.ok(claudeIndex !== -1 && codexIndex !== -1 && antigravityIndex !== -1, 'all three runtime rows must survive');
+  assert.ok(claudeIndex < codexIndex && codexIndex < antigravityIndex, 'runtime rows must land in canonical order');
+  assert.strictEqual(lane0Block.split('  Claude:').length - 1, 1, 'Claude row must not be duplicated');
+  assert.strictEqual(lane0Block.split('  Codex:').length - 1, 1, 'Codex row must not be duplicated');
+  assert.strictEqual(lane0Block.split('  Antigravity:').length - 1, 1, 'Antigravity row must not be duplicated');
+
+  // Own runtime (Claude) updated to the new effort; the other two,
+  // both already the placeholder, are unaffected either way.
+  assert.ok(lane0Block.includes('  Claude: Sonnet 5 · xhigh'));
+  assert.ok(lane0Block.includes('  Codex: (not used for this lane)'));
+  assert.ok(lane0Block.includes('  Antigravity: (not used for this lane)'));
+});
+
+test('mergeSetupBlock: a block missing the Codex row gains exactly one canonical Codex placeholder and no duplicated Worktree line', () => {
+  const existingText = mergeCaseExistingText([
+    'Setup: Sonnet 5 · high · Lane: Claude · Review: controller',
+    '  Claude: Sonnet 5 · high',
+    '  Antigravity: (not used for this lane)',
+    'Worktree: /Users/anthony/.claude/worktrees/a-plan/L0',
+    'Depends on: none',
+    'Agents: none',
+    'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=none',
+    'Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)',
+  ]);
+  const layout = mergeCaseLayout(mergeCaseLayoutLane());
+
+  const { text } = renderLanesPatch(existingText, layout);
+  const lane0Block = text.slice(text.indexOf('### Lane 0:'));
+
+  assert.strictEqual(lane0Block.split('  Codex:').length - 1, 1, 'exactly one Codex row must be added');
+  assert.ok(lane0Block.includes('  Codex: (not used for this lane)'));
+  assert.strictEqual(lane0Block.split('Worktree:').length - 1, 1, 'Worktree must not be duplicated');
+  assert.ok(lane0Block.includes('Worktree: /Users/anthony/.claude/worktrees/a-plan/L0'));
+
+  // Canonical order still holds, and Claude still updated to the new
+  // effort.
+  const claudeIndex = lane0Block.indexOf('  Claude:');
+  const codexIndex = lane0Block.indexOf('  Codex:');
+  const antigravityIndex = lane0Block.indexOf('  Antigravity:');
+  assert.ok(claudeIndex < codexIndex && codexIndex < antigravityIndex);
+  assert.ok(lane0Block.includes('  Claude: Sonnet 5 · xhigh'));
+});
+
+test('mergeSetupBlock: an extra unknown indented line inside the block is preserved after the runtime rows', () => {
+  const existingText = mergeCaseExistingText([
+    'Setup: Sonnet 5 · high · Lane: Claude · Review: controller',
+    '  Claude: Sonnet 5 · high',
+    '  Codex: (not used for this lane)',
+    '  Antigravity: (not used for this lane)',
+    '  Note: a hand written note the generator has no field for',
+    'Worktree: /Users/anthony/.claude/worktrees/a-plan/L0',
+    'Depends on: none',
+    'Agents: none',
+    'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=none',
+    'Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)',
+  ]);
+  const layout = mergeCaseLayout(mergeCaseLayoutLane());
+
+  const { text } = renderLanesPatch(existingText, layout);
+  const lane0Block = text.slice(text.indexOf('### Lane 0:'));
+
+  assert.ok(lane0Block.includes('  Note: a hand written note the generator has no field for'));
+  assert.strictEqual(
+    lane0Block.split('  Note: a hand written note the generator has no field for').length - 1,
+    1,
+    'the extra line must not be duplicated'
+  );
+
+  const antigravityIndex = lane0Block.indexOf('  Antigravity:');
+  const noteIndex = lane0Block.indexOf('  Note:');
+  const worktreeIndex = lane0Block.indexOf('Worktree:');
+  assert.ok(
+    antigravityIndex < noteIndex && noteIndex < worktreeIndex,
+    'the extra line must land after the three runtime rows and before Worktree'
+  );
+});
+
+test('the setup block ends at the last keyed line: two indented numbered lines directly after Hygiene: with no blank line stay put, unchanged, and are not folded into the merged block', () => {
+  const existingText = mergeCaseExistingText([
+    'Setup: Sonnet 5 · high · Lane: Claude · Review: controller',
+    '  Claude: Sonnet 5 · high',
+    '  Codex: (not used for this lane)',
+    '  Antigravity: (not used for this lane)',
+    'Worktree: /Users/anthony/.claude/worktrees/a-plan/L0',
+    'Depends on: none',
+    'Agents: none',
+    'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=none',
+    'Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)',
+    '  1. Do the first indented thing.',
+    '  2. Do the second indented thing.',
+  ]);
+  const layout = mergeCaseLayout(mergeCaseLayoutLane());
+
+  const { text, report } = renderLanesPatch(existingText, layout);
+  const lane0Block = text.slice(text.indexOf('### Lane 0:'), text.indexOf('Work order:'));
+
+  // The two indented lines are still directly after Hygiene:, byte for
+  // byte, exactly where the file had them, and never duplicated.
+  const hygieneThenIndentedLines = [
+    'Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)',
+    '  1. Do the first indented thing.',
+    '  2. Do the second indented thing.',
+  ].join('\n');
+  assert.ok(
+    lane0Block.includes(hygieneThenIndentedLines),
+    'the two indented lines must stay directly after Hygiene:, unchanged'
+  );
+  assert.strictEqual(
+    lane0Block.split('Do the first indented thing.').length - 1,
+    1,
+    'the first indented line must not be duplicated'
+  );
+  assert.strictEqual(
+    lane0Block.split('Do the second indented thing.').length - 1,
+    1,
+    'the second indented line must not be duplicated'
+  );
+
+  // They were never folded into the merged setup block as "extras":
+  // they do not appear between the runtime rows and Worktree.
+  const runtimeToWorktree = lane0Block.slice(lane0Block.indexOf('  Claude:'), lane0Block.indexOf('Worktree:'));
+  assert.ok(!runtimeToWorktree.includes('indented thing'), 'the indented lines must not be pulled into the block');
+
+  // The lane is still patched normally.
+  assert.deepStrictEqual(report.updated, ['L0']);
+});
+
+// ---------------------------------------------------------------------
+// renderWorkOrder
+// ---------------------------------------------------------------------
+
+test('renderWorkOrder renders the preamble, the lane block exactly as renderNewPlan would emit it, the allowlist block, and the envelope\'s absolute paths', () => {
+  const layout = sampleLayout();
+  const lane = layout.lanes.find((l) => l.id === 'L1');
+  const planPath = '/Users/anthony/Projects/docs/PLAN-2026-09-05-lane-planner-test.md';
+  const runTreePath = '/Users/anthony/Projects/docs/runs/2026-09-05-lane-planner-test';
+
+  const text = renderWorkOrder(layout, lane, planPath, runTreePath);
+
+  // Preamble: where you are, hard rules including the no dash rule,
+  // required completion output.
+  assert.match(text, /^# Work order: Lane Planner, Lane 1: Plan generator and catalog\n/);
+  assert.match(text, /## Where you are\n/);
+  assert.ok(text.includes(`- Working location: /Users/anthony/.claude/worktrees/2026-09-05-lane-planner-test/L1.`));
+  assert.match(text, /## Hard rules\n/);
+  assert.ok(text.includes('Never write the em dash (U+2014) or en dash (U+2013)'));
+  assert.match(text, /## Required completion output\n/);
+  assert.ok(text.includes('## COMPLETION'));
+
+  // The lane block, exactly as renderNewPlan would emit it for this lane.
+  assert.ok(text.includes('### Lane 1: Plan generator and catalog'));
+  assert.ok(text.includes('Setup: Gemini 3.8 Flash · high · Lane: Antigravity · Review: controller'));
+  assert.ok(text.includes('  Antigravity: Gemini 3.8 Flash · high'));
+  assert.ok(text.includes('Worktree: /Users/anthony/.claude/worktrees/2026-09-05-lane-planner-test/L1'));
+  assert.ok(text.includes('Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=none'));
+  assert.ok(text.includes('Work order:\n\n(empty work-order stub, fill in before this lane runs)'));
+
+  // The allowlist block.
+  assert.ok(text.includes('```allowlist'));
+  assert.ok(text.includes('# Lane 1 owns these paths.'));
+  assert.ok(
+    text.includes('/Users/anthony/.claude/worktrees/2026-09-05-lane-planner-test/L1/dashboard/lane-planner/catalog.js')
+  );
+
+  // The execution envelope, with absolute paths.
+  assert.match(text, /#### Execution envelope\n/);
+  assert.ok(text.includes(`- Read first: ${planPath}`));
+  assert.ok(text.includes(`- Record file: ${runTreePath}/lanes/L1.md`));
+});
+
+test('renderWorkOrder is deterministic: the same inputs render the same text on repeated calls', () => {
+  const layout = sampleLayout();
+  const lane = layout.lanes.find((l) => l.id === 'L1');
+  const planPath = '/Users/anthony/Projects/docs/PLAN-2026-09-05-lane-planner-test.md';
+  const runTreePath = '/Users/anthony/Projects/docs/runs/2026-09-05-lane-planner-test';
+
+  const first = renderWorkOrder(layout, lane, planPath, runTreePath);
+  const second = renderWorkOrder(layout, lane, planPath, runTreePath);
+  assert.strictEqual(first, second);
+});
+
+test('renderWorkOrder output never contains an em dash or an en dash', () => {
+  const layout = sampleLayout();
+  const lane = layout.lanes.find((l) => l.id === 'L1');
+  const text = renderWorkOrder(
+    layout,
+    lane,
+    '/Users/anthony/Projects/docs/PLAN-2026-09-05-lane-planner-test.md',
+    '/Users/anthony/Projects/docs/runs/2026-09-05-lane-planner-test'
+  );
+  assertNoEmOrEnDash(text, 'renderWorkOrder output');
+});
+
+test('renderWorkOrder output contains the exact WORK_ORDER_PREAMBLE text', () => {
+  const layout = sampleLayout();
+  const lane = layout.lanes.find((l) => l.id === 'L1');
+  const text = renderWorkOrder(
+    layout,
+    lane,
+    '/Users/anthony/Projects/docs/PLAN-2026-09-05-lane-planner-test.md',
+    '/Users/anthony/Projects/docs/runs/2026-09-05-lane-planner-test'
+  );
+  assert.ok(text.includes(WORK_ORDER_PREAMBLE));
+});
+
+// ---------------------------------------------------------------------
+// catalog PRESETS carry a fallback for each writer
+// ---------------------------------------------------------------------
+
+test('PRESETS "Last run shape" gives every writer slot a Sonnet 5 · high fallback, and gives the critic and integration slots none', () => {
+  const preset = PRESETS.find((p) => p.id === 'last-run-shape');
+  assert.ok(preset, 'last-run-shape preset not found');
+
+  const writers = preset.lanes.filter((lane) => lane.role === ROLES.WRITER);
+  assert.ok(writers.length > 0);
+  for (const writer of writers) {
+    assert.deepStrictEqual(writer.fallback, { modelId: 'sonnet-5', effort: 'high' });
+  }
+
+  const critic = preset.lanes.find((lane) => lane.role === ROLES.CRITIC);
+  assert.strictEqual(critic.fallback, null);
+
+  const integration = preset.lanes.find((lane) => lane.role === ROLES.INTEGRATION);
+  assert.strictEqual(integration.fallback, null);
 });
