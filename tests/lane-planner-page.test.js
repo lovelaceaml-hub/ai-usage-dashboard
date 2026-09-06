@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -398,5 +398,372 @@ test('a failed layout DELETE calls showApiError instead of failing silently', ()
     js,
     /delRes\.ok[\s\S]{0,80}showApiError\(`Could not delete the saved layout/,
     'expected the Delete button handler to call showApiError on a non-ok DELETE response',
+  );
+});
+
+// =========================================================================
+// Behavior tests (Lane Planner Follow-ups, F1/F2/F4/F5): drive the real
+// module - render it, call the function - instead of source-text regexes
+// (decision 4). app.js is a script, not a library: importing it runs
+// boot() immediately, which touches `document`, `window`, and
+// `localStorage`, so a minimal hand rolled DOM/window stub is installed
+// as globals *before* each import. Every render container's
+// getElementById lookup returns null in this stub (app.js already
+// guards every one of those with `if (!container) return` / optional
+// chaining for exactly this reason - see renderTray/renderBoard/
+// renderPreview/initWriteDialog), so the module's state-only functions
+// (buildLayout, loadPreset, applySavedLayout, and the pure helpers
+// exported alongside them) run correctly without a working rendered
+// tree. No new dependency: plain object literals only.
+// =========================================================================
+
+import { PRESETS } from '../dashboard/lane-planner/catalog.js';
+
+/** Smallest DOM/window/localStorage stub that lets app.js's module-level
+ * code (including the auto-invoked boot()) run to completion without
+ * throwing: every query returns nothing found, every mutation is a
+ * no-op. Installed as globals immediately before each dynamic import of
+ * app.js (see freshApp), so boot()'s own top-level `window.location.
+ * search` read (MOCK_ENABLED) and `document.getElementById(...)` calls
+ * never see a real browser and never render anything - this test file's
+ * job is app.js's state and pure-function behavior, not its DOM output. */
+function installMinimalDom() {
+  const doc = {
+    getElementById: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    createElement: () => ({
+      setAttribute() {}, getAttribute() { return null; }, removeAttribute() {}, hasAttribute() { return false; },
+      appendChild() {}, removeChild() {}, remove() {}, addEventListener() {}, removeEventListener() {},
+      style: {}, focus() {}, blur() {},
+    }),
+    createTextNode: () => ({}),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    activeElement: null,
+    body: { appendChild() {}, removeChild() {}, contains: () => false },
+    documentElement: { setAttribute() {}, removeAttribute() {} },
+  };
+  globalThis.document = doc;
+  globalThis.window = { location: { search: '', origin: 'http://127.0.0.1' } };
+  // Node 24 already defines a global `navigator` (read-only accessor);
+  // app.js only ever reads `navigator.clipboard`, which is fine left
+  // undefined, so this stub does not attempt to redefine the global.
+  globalThis.localStorage = {
+    _data: new Map(),
+    getItem(k) { return this._data.has(k) ? this._data.get(k) : null; },
+    setItem(k, v) { this._data.set(k, String(v)); },
+    removeItem(k) { this._data.delete(k); },
+  };
+  // boot() calls setInterval(pollStatus, 60000); a real timer would keep
+  // the test process alive after the file's tests finish.
+  globalThis.setInterval = () => 0;
+  globalThis.clearInterval = () => {};
+  return doc;
+}
+
+const APP_URL = pathToFileURL(APP_JS_PATH).href;
+
+/** Installs a fresh minimal DOM, then dynamically imports app.js under a
+ * cache-busting query string so every test gets its own untouched copy
+ * of the module's top-level `state` (a plain static import would share
+ * one module instance, and its state, across every test in this file). */
+async function freshApp() {
+  installMinimalDom();
+  return import(`${APP_URL}?t=${Date.now()}-${Math.random()}`);
+}
+
+test('F1: buildLayout/toApiLayout never include a lane without a modelId, and never carry emptySlots', async () => {
+  const app = await freshApp();
+  app.loadPreset(PRESETS[0]);
+  const layout = app.buildLayout();
+  for (const lane of layout.lanes) {
+    assert.ok(lane.modelId, `lane ${lane.id} (${lane.role}) has no modelId`);
+  }
+  const wire = app.toApiLayout(layout);
+  assert.ok(!('emptySlots' in wire), 'the preview/write wire layout must never carry emptySlots');
+  for (const lane of wire.lanes) {
+    assert.ok(lane.modelId, `wire lane ${lane.id} (${lane.role}) has no modelId`);
+    assert.ok(!('_slotUid' in lane), 'wire lanes must not carry the internal _slotUid');
+  }
+});
+
+test('F1: buildLayoutForSave counts each role\'s empty slots separately from lanes, and toApiLayout strips it', async () => {
+  const app = await freshApp();
+  app.loadPreset(PRESETS[0]);
+  // The "Last run shape" preset: one filled Opus 5 critic, four empty
+  // writer slots, one empty researcher slot (see catalog.js PRESETS).
+  const saved = app.buildLayoutForSave();
+  assert.deepEqual(saved.emptySlots, { critic: 0, writer: 4, researcher: 1 });
+  for (const lane of saved.lanes) {
+    assert.ok(lane.modelId, `saved layout must never put a null-model placeholder into lanes (lane ${lane.id})`);
+  }
+  assert.ok(!('emptySlots' in app.toApiLayout(saved)), 'toApiLayout must strip emptySlots even from a save-shaped layout');
+});
+
+test('F1: saving the preset shape and loading it back restores the same slot counts per role', async () => {
+  const app = await freshApp();
+  app.loadPreset(PRESETS[0]);
+  const wireSaved = app.toSavedLayoutPayload(app.buildLayoutForSave());
+  // Round trip through JSON, like the real PUT/GET pair does.
+  const reloaded = JSON.parse(JSON.stringify(wireSaved));
+
+  const fresh = await freshApp();
+  fresh.applySavedLayout(reloaded);
+  assert.equal(fresh.state.slots.critic.length, 1);
+  assert.equal(fresh.state.slots.critic.filter((s) => s.assigned).length, 1);
+  assert.equal(fresh.state.slots.writer.length, 4);
+  assert.equal(fresh.state.slots.writer.filter((s) => s.assigned).length, 0);
+  assert.equal(fresh.state.slots.researcher.length, 1);
+  assert.equal(fresh.state.slots.researcher.filter((s) => s.assigned).length, 0);
+});
+
+test('F1/item 5: loadPreset and applySavedLayout both carry a slot\'s fallback and agents fields', async () => {
+  // A local stand-in preset shape carrying fallback/agents on a writer
+  // lane (per the coordinator's 2026-09-06 ruling item 4: real
+  // catalog.js PRESETS do not carry these yet).
+  const localPreset = {
+    id: 'local-test-preset',
+    label: 'Local test preset',
+    lanes: [
+      {
+        role: 'writer',
+        title: 'The page',
+        modelId: 'gemini-3.8-flash',
+        effort: 'high',
+        fallback: { modelId: 'sonnet-5', effort: 'high' },
+        agents: 'none',
+      },
+    ],
+  };
+  const app = await freshApp();
+  app.loadPreset(localPreset);
+  assert.equal(app.state.slots.writer.length, 1);
+  assert.deepEqual(app.state.slots.writer[0].assigned.fallback, { modelId: 'sonnet-5', effort: 'high' });
+  assert.equal(app.state.slots.writer[0].assigned.agents, 'none');
+
+  // And the same fields survive a save/load round trip.
+  const wireSaved = app.toSavedLayoutPayload(app.buildLayoutForSave());
+  const reloaded = JSON.parse(JSON.stringify(wireSaved));
+  const fresh = await freshApp();
+  fresh.applySavedLayout(reloaded);
+  assert.deepEqual(fresh.state.slots.writer[0].assigned.fallback, { modelId: 'sonnet-5', effort: 'high' });
+  assert.equal(fresh.state.slots.writer[0].assigned.agents, 'none');
+});
+
+test('F1: an empty slot placeholder is never assigned a model on load (the applySavedLayout guard)', async () => {
+  const app = await freshApp();
+  // A malformed/older saved layout that (incorrectly) put a null-model
+  // lane straight into `lanes` must still never produce an "assigned"
+  // slot with no real model - the defense-in-depth guard in
+  // applySavedLayout (see its own comment).
+  app.applySavedLayout({
+    schemaVersion: 1,
+    title: 'T', planId: 'p', targetDocsDir: '/tmp', mode: 'new', existingPlanPath: null,
+    runner: 'coordinator', coordinator: { modelId: 'fable-5-1' },
+    lanes: [{ id: null, role: 'writer', modelId: null }],
+    overrides: [],
+  });
+  assert.equal(app.state.slots.writer.length, 1);
+  assert.equal(app.state.slots.writer[0].assigned, null);
+});
+
+test('F2: resolveFocusKey sends Keep anyway\'s vanished button focus to that warning\'s own slot box', async () => {
+  const app = await freshApp();
+  const present = new Set(['slot:slot-writer-3', 'stepper-add:writer', 'stepper-remove:writer']);
+  assert.equal(app.resolveFocusKey('keep:slot-writer-3:pool-full', present), 'slot:slot-writer-3');
+});
+
+test('F2: resolveFocusKey sends a removed slot\'s focus to a surviving sibling slot, then to the stepper', async () => {
+  const app = await freshApp();
+  // Sibling slot-writer-5 still stands: prefer it over the stepper.
+  const withSibling = new Set(['slot:slot-writer-5', 'stepper-add:writer', 'stepper-remove:writer']);
+  assert.equal(app.resolveFocusKey('slot:slot-writer-3', withSibling), 'slot:slot-writer-5');
+  // Nothing left in the column but the steppers: fall back to Add, then
+  // Remove.
+  const stepperOnly = new Set(['stepper-add:writer', 'stepper-remove:writer']);
+  assert.equal(app.resolveFocusKey('slot:slot-writer-3', stepperOnly), 'stepper-add:writer');
+  const removeOnly = new Set(['stepper-remove:writer']);
+  assert.equal(app.resolveFocusKey('slot:slot-writer-3', removeOnly), 'stepper-remove:writer');
+  // Nothing survives at all: no forced focus.
+  assert.equal(app.resolveFocusKey('slot:slot-writer-3', new Set()), null);
+});
+
+test('F2: resolveFocusKey sends a now-disabled Remove stepper\'s own focus to its column\'s Add stepper', async () => {
+  const app = await freshApp();
+  // Reproduces the real bug this order caught: removing a column's last
+  // slot via the "-" stepper leaves that same stepper disabled (see
+  // renderColumn: `disabled: list.length === 0`). restoreFocus excludes
+  // a disabled element from "present" before calling this resolver (see
+  // its own comment), so the resolver is asked to resolve starting from
+  // the stepper-remove key itself, exactly as if it had vanished - not
+  // from the slot's own key, since focus was on the stepper (the
+  // control the user actually clicked), not on the slot.
+  assert.equal(app.resolveFocusKey('stepper-remove:critic', new Set(['stepper-add:critic'])), 'stepper-add:critic');
+});
+
+test('F2: resolveFocusKey walks a nested control key (remove/title/effort/paths/fallback/agents) up to its slot box', async () => {
+  const app = await freshApp();
+  const present = new Set(['slot:slot-writer-2']);
+  for (const nested of ['slot-remove:slot-writer-2', 'slot-title:slot-writer-2', 'slot-effort:slot-writer-2', 'slot-paths:slot-writer-2', 'slot-fallback-model:slot-writer-2', 'slot-fallback-effort:slot-writer-2', 'slot-agents:slot-writer-2']) {
+    assert.equal(app.resolveFocusKey(nested, present), 'slot:slot-writer-2', `expected ${nested} to fall back to the slot box`);
+  }
+  // A reviewer sub-slot key falls back to its writer's own outer box.
+  assert.equal(app.resolveFocusKey('slot:slot-writer-2:reviewer', present), 'slot:slot-writer-2');
+});
+
+test('F2: resolveFocusKey is a no-op when the exact key still exists', async () => {
+  const app = await freshApp();
+  assert.equal(app.resolveFocusKey('slot:slot-writer-1', new Set(['slot:slot-writer-1'])), 'slot:slot-writer-1');
+  assert.equal(app.resolveFocusKey(null, new Set(['slot:slot-writer-1'])), null);
+});
+
+test('F5: ownedPathsDisabledFor is false outside update mode, and false with no title match', async () => {
+  const app = await freshApp();
+  assert.equal(app.ownedPathsDisabledFor('new', [{ id: 'L1', title: 'The page' }], 'The page'), false);
+  assert.equal(app.ownedPathsDisabledFor('update', [], 'The page'), false);
+  assert.equal(app.ownedPathsDisabledFor('update', [{ id: 'L1', title: 'Some other lane' }], 'The page'), false);
+  assert.equal(app.ownedPathsDisabledFor('update', [{ id: 'L1', title: 'The page' }], ''), false);
+});
+
+test('F5: ownedPathsDisabledFor is true only when the slot\'s title matches an existing non-Integration file lane in update mode', async () => {
+  const app = await freshApp();
+  assert.equal(app.ownedPathsDisabledFor('update', [{ id: 'L1', title: 'The page' }], 'The page'), true);
+  assert.equal(app.ownedPathsDisabledFor('update', [{ id: 'L1', title: 'The page' }], '  The page  '), true);
+  // "Integration" is never a writer's own title match, even if it were
+  // typed verbatim into a writer slot's title field.
+  assert.equal(app.ownedPathsDisabledFor('update', [{ id: 'L2', title: 'Integration' }], 'Integration'), false);
+});
+
+test('F4: .lp-slot__remove and every text input inside .lp-integration declare a real 32px minimum hit target', () => {
+  const { css } = readAll();
+  function block(re, label) {
+    const m = re.exec(css);
+    assert.ok(m, `expected to find a CSS rule for ${label}`);
+    return m[0];
+  }
+  function pxAtLeast32(cssBlockText, prop, label) {
+    const m = new RegExp(`${prop}:\\s*(\\d+(?:\\.\\d+)?)px`).exec(cssBlockText);
+    assert.ok(m, `expected a declared ${prop} in px for ${label}`);
+    const value = parseFloat(m[1]);
+    assert.ok(value >= 32, `${label}'s ${prop} is ${value}px, must be >= 32px`);
+  }
+  const removeBlock = block(/\.lp-slot__remove\s*\{[^}]*\}/, '.lp-slot__remove');
+  pxAtLeast32(removeBlock, 'min-width', '.lp-slot__remove');
+  pxAtLeast32(removeBlock, 'min-height', '.lp-slot__remove');
+
+  const integrationInputBlock = block(/\.lp-integration input\[type="text"\]\s*\{[^}]*\}/, '.lp-integration input[type="text"]');
+  pxAtLeast32(integrationInputBlock, 'min-height', '.lp-integration input[type="text"]');
+});
+
+test('dialogs.js: app.js imports promptDialog/confirmDialog/isDialogOpen and no longer calls the native window.prompt/confirm/alert', () => {
+  const { js } = readAll();
+  assert.match(
+    js,
+    /import\s*\{\s*promptDialog,\s*confirmDialog,\s*isDialogOpen\s*\}\s*from\s*['"]\.\/dialogs\.js['"]/,
+    'expected app.js to import promptDialog, confirmDialog, and isDialogOpen from dialogs.js',
+  );
+  assert.ok(!/window\.prompt\(/.test(js), 'app.js still calls window.prompt');
+  assert.ok(!/window\.confirm\(/.test(js), 'app.js still calls window.confirm');
+  assert.ok(!/window\.alert\(/.test(js), 'app.js still calls window.alert');
+  assert.match(js, /await confirmDialog\(/, 'expected the slot-remove confirmation to use confirmDialog');
+  assert.match(js, /await promptDialog\(/, 'expected the Save current as... flow to use promptDialog');
+  // promptDialog's own `pattern` option already guarantees a resolved
+  // name matches LAYOUT_NAME_RE (see dialogs.js), so app.js must not
+  // carry a second, unreachable invalid-name re-check (2026-09-06
+  // landing review finding) - alertDialog has no remaining call site.
+  assert.ok(!/alertDialog/.test(js), 'app.js should no longer reference alertDialog (the unreachable invalid-name branch was removed)');
+  // Scoped to the "Save current as..." button's own onclick handler
+  // (not the whole file): mockFetch's PUT /layouts/:name handler has its
+  // own, still-legitimate `LAYOUT_NAME_RE.test(name)` server-side check,
+  // which a whole-file assertion would wrongly also flag.
+  const saveHandlerMatch = /text: 'Save current as\.\.\.'[\s\S]*?onclick: async \(ev\) => \{([\s\S]*?)\n {6}\},\n {4}\}\),/.exec(js);
+  assert.ok(saveHandlerMatch, 'expected to find the Save current as... button\'s onclick handler');
+  // Checks for the actual re-check call, not the identifier: a comment
+  // inside this handler legitimately names LAYOUT_NAME_RE to explain why
+  // no re-check is needed.
+  assert.ok(
+    !/LAYOUT_NAME_RE\.test\(/.test(saveHandlerMatch[1]),
+    'the unreachable client-side LAYOUT_NAME_RE.test(...) re-check in the Save current as... handler must be removed',
+  );
+});
+
+test('isOutsideLayoutsMenuClick: a target inside an open dialog is never an outside click, even if it would otherwise qualify', async () => {
+  const app = await freshApp();
+  const panel = { contains: () => false }; // target is not inside the panel
+  const btn = {}; // target is not the toggle button either
+  const target = {};
+  // The two real-bug cases from the 2026-09-06 landing review: a click
+  // whose own target resolves inside an open <dialog> (dialogs.js's
+  // promptDialog appended to document.body, a sibling of the panel),
+  // and, belt-and-braces, any click at all while a dialog is open.
+  assert.equal(app.isOutsideLayoutsMenuClick(target, panel, btn, true, false), false, 'a target inside an open dialog must never count as outside');
+  assert.equal(app.isOutsideLayoutsMenuClick(target, panel, btn, false, true), false, 'any click while a dialog is open must never count as outside');
+  assert.equal(app.isOutsideLayoutsMenuClick(target, panel, btn, true, true), false, 'both conditions together must still not count as outside');
+});
+
+test('isOutsideLayoutsMenuClick: the toggle button and anything inside the panel are never outside clicks, absent a dialog', async () => {
+  const app = await freshApp();
+  const btn = { id: 'the-btn' };
+  const panelContainsTarget = { contains: (t) => t === 'inside-target' };
+  assert.equal(app.isOutsideLayoutsMenuClick(btn, panelContainsTarget, btn, false, false), false, 'the toggle button itself is never outside');
+  assert.equal(app.isOutsideLayoutsMenuClick('inside-target', panelContainsTarget, btn, false, false), false, 'a target the panel contains is never outside');
+});
+
+test('isOutsideLayoutsMenuClick: a genuinely unrelated target with no dialog open is an outside click', async () => {
+  const app = await freshApp();
+  const btn = { id: 'the-btn' };
+  const panel = { contains: () => false };
+  assert.equal(app.isOutsideLayoutsMenuClick({ id: 'somewhere-else' }, panel, btn, false, false), true);
+});
+
+// --- 2026-09-06 second landing review finding -----------------------
+
+test('resolveFocusKey: a deleted saved layout\'s Delete key falls back to the next remaining saved layout\'s Load key, excluding the preset', async () => {
+  const app = await freshApp();
+  const presetLoadKey = `layouts-load:${PRESETS[0].id}`;
+  const present = new Set([presetLoadKey, 'layouts-load:other-saved', 'layouts-delete:other-saved', 'layouts-save']);
+  assert.equal(
+    app.resolveFocusKey('layouts-delete:the-one-just-deleted', present),
+    'layouts-load:other-saved',
+    'expected the fallback to prefer a surviving saved layout\'s own Load key over the preset\'s',
+  );
+});
+
+test('resolveFocusKey: a deleted saved layout\'s Delete key falls back to layouts-save when no saved layout remains', async () => {
+  const app = await freshApp();
+  const presetLoadKey = `layouts-load:${PRESETS[0].id}`;
+  // Only the built in preset's Load key and Save current as... survive -
+  // the preset is never a "saved" layout, so this must skip past it.
+  const present = new Set([presetLoadKey, 'layouts-save']);
+  assert.equal(app.resolveFocusKey('layouts-delete:the-only-one', present), 'layouts-save');
+});
+
+test('resolveFocusKey: a gone Load key (saved layout or preset) falls back to layouts-save', async () => {
+  const app = await freshApp();
+  assert.equal(app.resolveFocusKey('layouts-load:some-saved-layout', new Set(['layouts-save'])), 'layouts-save');
+  assert.equal(app.resolveFocusKey(`layouts-load:${PRESETS[0].id}`, new Set(['layouts-save'])), 'layouts-save');
+});
+
+test('resolveFocusKey: a gone layouts-save key falls back to the Layouts toggle button', async () => {
+  const app = await freshApp();
+  assert.equal(app.resolveFocusKey('layouts-save', new Set(['layouts-toggle'])), 'layouts-toggle');
+});
+
+test('isOutsideLayoutsMenuClick: a target already disconnected from the document is never an outside click', async () => {
+  const app = await freshApp();
+  // Reproduces the real bug this order caught: a Layouts row action
+  // (Delete, or Load before it hides the menu) can rebuild/hide the
+  // panel inside its own click handler before the click finishes
+  // bubbling to document, detaching ev.target from the document - a
+  // stale `panel.contains(target)` reading false must not be read as
+  // "outside".
+  const btn = { id: 'the-btn' };
+  const panel = { contains: () => false };
+  const detachedTarget = { id: 'detached-row-button' };
+  assert.equal(
+    app.isOutsideLayoutsMenuClick(detachedTarget, panel, btn, false, false, true),
+    false,
+    'a disconnected target must never count as an outside click',
   );
 });

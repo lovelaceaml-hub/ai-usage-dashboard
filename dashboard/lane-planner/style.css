@@ -238,6 +238,11 @@ a { color: var(--accent); }
   color: var(--danger);
   margin: 2px 0 0;
 }
+.lp-field__hint {
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+  margin: 2px 0 0;
+}
 .lp-code-path {
   font-family: var(--font-mono);
   font-size: 0.78rem;
@@ -431,6 +436,11 @@ a { color: var(--accent); }
   line-height: 1;
   padding: 2px 6px;
   border-radius: var(--radius-sm);
+  min-width: 32px;
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .lp-slot__remove:hover { background: var(--danger-soft); color: var(--danger); }
 
@@ -445,6 +455,19 @@ a { color: var(--accent); }
 .lp-slot select,
 .lp-integration select,
 .lp-slot__field select {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 5px 7px;
+  background: var(--surface);
+  font-size: 0.8rem;
+  min-height: 32px;
+}
+/* F4: every text input inside the Integration card (currently just the
+   Hygiene sweep field) needs the same 32px minimum touch target as the
+   selects above - it lives directly inside .lp-integration, not inside
+   a .lp-slot, so the shared rule above does not already cover it. */
+.lp-integration input[type="text"] {
   width: 100%;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -607,6 +630,26 @@ a { color: var(--accent); }
   font-family: var(--font-sans);
   margin: 0;
   font-size: 1.1rem;
+}
+/* dialogs.js's own small prompt/confirm/alert dialogs (native
+   window.prompt/confirm/alert replacements): reuses .lp-dialog and its
+   own .lp-dialog__inner-shaped layout, but without the header row's
+   close button, so its own title needs the same look independently. */
+.lp-dialog--compact {
+  width: min(420px, 92vw);
+  padding: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.lp-dialog__title {
+  font-family: var(--font-sans);
+  margin: 0;
+  font-size: 1.1rem;
+}
+.lp-dialog__message {
+  margin: 0;
+  font-size: 0.85rem;
 }
 .lp-mode-toggle {
   display: inline-flex;
