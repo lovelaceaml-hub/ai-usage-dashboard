@@ -401,6 +401,92 @@ test('a failed layout DELETE calls showApiError instead of failing silently', ()
   );
 });
 
+// --- 2026-09-06 completion review findings ------------------------------
+
+test('the Layouts menu row buttons (Load/Delete) declare a real 32px minimum hit target', () => {
+  // Medium finding: these rows measured 16.5px tall at 375px, well under a
+  // real touch target - same min-height/min-width 32px treatment the
+  // steppers and .lp-slot__remove already carry (see the F4 test above).
+  const { css } = readAll();
+  const m = /\.lp-layouts-menu__row button\s*\{[^}]*\}/.exec(css);
+  assert.ok(m, 'expected a CSS rule for .lp-layouts-menu__row button');
+  const block = m[0];
+  for (const prop of ['min-height', 'min-width']) {
+    const mm = new RegExp(`${prop}:\\s*(\\d+(?:\\.\\d+)?)px`).exec(block);
+    assert.ok(mm, `expected a declared ${prop} in px for .lp-layouts-menu__row button`);
+    assert.ok(parseFloat(mm[1]) >= 32, `.lp-layouts-menu__row button's ${prop} is ${mm[1]}px, must be >= 32px`);
+  }
+});
+
+test('the Layouts menu Delete button awaits confirmDialog before the DELETE request, and sends nothing on cancel', () => {
+  // Medium finding: Delete used to destroy a saved layout with no
+  // confirmation. Scoped to the Delete button's own onclick handler (not
+  // the whole file), matching how the "Save current as..." handler is
+  // isolated further down in this file.
+  const { js } = readAll();
+  const deleteHandlerMatch = /text: 'Delete',[\s\S]*?onclick: async \(ev\) => \{([\s\S]*?)\n {10}\},\n {8}\}\),/.exec(js);
+  assert.ok(deleteHandlerMatch, "expected to find the Layouts menu Delete button's onclick handler");
+  const body = deleteHandlerMatch[1];
+
+  const confirmIndex = body.indexOf('await confirmDialog(');
+  const deleteFetchIndex = body.search(/apiFetch\([\s\S]*?method: 'DELETE'/);
+  assert.ok(confirmIndex !== -1, 'expected the Delete handler to await confirmDialog');
+  assert.ok(deleteFetchIndex !== -1, 'expected the Delete handler to still send the DELETE request');
+  assert.ok(confirmIndex < deleteFetchIndex, 'expected confirmDialog to be awaited before the DELETE request is sent');
+
+  assert.match(
+    body,
+    /if \(!confirmed\) \{\s*\n\s*restoreFocus\(`layouts-delete:\$\{item\.name\}`\);\s*\n\s*return;\s*\n\s*\}/,
+    'expected a cancel branch that returns without sending the request and restores focus to the row',
+  );
+  // The cancel branch's own return must come strictly before the DELETE
+  // fetch, so a cancel genuinely never reaches it.
+  const cancelReturnIndex = body.indexOf('return;');
+  assert.ok(cancelReturnIndex !== -1 && cancelReturnIndex < deleteFetchIndex, 'expected the cancel return to precede the DELETE request');
+});
+
+test('assignToSlot applies DEFAULTS.writerFallback to a writer slot with no fallback yet, unless it names the assigned model', async () => {
+  // Low finding: a preset's writer fallback never reaches a slot because
+  // preset writer lanes start out empty (see catalog.js PRESETS); this
+  // exercises the fix through the exported pure defaultFallbackFor
+  // helper assignToSlot itself calls.
+  const { DEFAULTS } = await import('../dashboard/lane-planner/catalog.js');
+  const app = await freshApp();
+  assert.deepEqual(
+    app.defaultFallbackFor('writer', 'gemini-3.8-flash', null),
+    { modelId: DEFAULTS.writerFallback.modelId, effort: DEFAULTS.writerFallback.effort },
+    'expected the shared writer fallback default when the slot carries none yet',
+  );
+  assert.equal(
+    app.defaultFallbackFor('writer', DEFAULTS.writerFallback.modelId, null),
+    null,
+    'expected no fallback when the default names the very model just assigned',
+  );
+  assert.equal(
+    app.defaultFallbackFor('critic', 'gemini-3.8-flash', null),
+    null,
+    'expected no default fallback for a non-writer role',
+  );
+  const existing = { modelId: 'opus-5', effort: 'low' };
+  assert.deepEqual(
+    app.defaultFallbackFor('writer', 'gemini-3.8-flash', existing),
+    existing,
+    'expected an existing fallback to be carried forward untouched, not overwritten by the default',
+  );
+
+  // End to end: assignToSlot itself, on a fresh empty writer slot (the
+  // exact shape a preset's un-filled writer slot is in), must wire the
+  // default through rather than leaving fallback null.
+  const slot = app.makeSlot('writer');
+  app.state.slots.writer.push(slot);
+  app.assignToSlot(slot.uid, 'gemini-3.8-flash');
+  assert.deepEqual(
+    app.state.slots.writer[app.state.slots.writer.length - 1].assigned.fallback,
+    { modelId: DEFAULTS.writerFallback.modelId, effort: DEFAULTS.writerFallback.effort },
+    'expected assignToSlot to apply the default writer fallback to a freshly assigned writer slot',
+  );
+});
+
 // =========================================================================
 // Behavior tests (Lane Planner Follow-ups, F1/F2/F4/F5): drive the real
 // module - render it, call the function - instead of source-text regexes

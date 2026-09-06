@@ -13,6 +13,7 @@ import {
   renderKickoff,
   renderWorkOrder,
   WORK_ORDER_PREAMBLE,
+  ORDER_MARKER,
   parsePlanLanes,
   layoutFromParsedPlan,
 } from '../dashboard/lane-planner/generator.js';
@@ -1132,6 +1133,63 @@ test('mergeSetupBlock: the lane\'s own runtime row updates to the new effort whi
   assert.ok(text.includes(antigravityRowBefore), 'the Antigravity row should not have changed');
 });
 
+// ---------------------------------------------------------------------
+// F2: a genuine runtime switch in the no-fallback branch resets the
+// runtime the lane is leaving behind, and drops a preserved fallback
+// segment recorded against a primary model that is no longer this
+// lane's model.
+// ---------------------------------------------------------------------
+
+test('mergeSetupBlock: a lane moved from Codex Luna (with a Sonnet fallback) to Sonnet 5 yields no Codex model row and no fallback equal to the primary', () => {
+  const existingText = mergeCaseExistingText([
+    'Setup: GPT-5.6 Luna · high (fallback: Sonnet 5 · high) · Lane: Codex · Review: controller',
+    '  Claude: (not used for this lane)',
+    '  Codex: GPT-5.6 Luna · high (fallback: Sonnet 5 · high)',
+    '  Antigravity: (not used for this lane)',
+    'Worktree: /Users/anthony/.claude/worktrees/a-plan/L0',
+    'Depends on: none',
+    'Agents: none',
+    'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=none',
+    'Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)',
+  ]);
+  // mergeCaseLayoutLane()'s own default modelId is 'sonnet-5' (runtime
+  // Claude), with no fallback field: exactly the "moved to Sonnet 5,
+  // no fallback in the layout" scenario.
+  const layout = mergeCaseLayout(mergeCaseLayoutLane());
+
+  const { text } = renderLanesPatch(existingText, layout);
+  const lane0Block = text.slice(text.indexOf('### Lane 0:'));
+
+  // No Codex model row: the runtime this lane left behind resets to
+  // the canonical placeholder.
+  assert.ok(lane0Block.includes('  Codex: (not used for this lane)'));
+  assert.ok(!lane0Block.includes('GPT-5.6 Luna'));
+
+  // No fallback anywhere that would read as identical to the new
+  // primary: the Setup line and the new own runtime (Claude) row both
+  // render with no fallback segment at all.
+  assert.ok(lane0Block.includes('Setup: Sonnet 5 · xhigh · Lane: Claude · Review: controller'));
+  assert.ok(lane0Block.includes('  Claude: Sonnet 5 · xhigh'));
+  assert.ok(!lane0Block.includes('(fallback: Sonnet 5'));
+});
+
+test('mergeSetupBlock: a runtime switch output never contains an em dash or an en dash', () => {
+  const existingText = mergeCaseExistingText([
+    'Setup: GPT-5.6 Luna · high (fallback: Sonnet 5 · high) · Lane: Codex · Review: controller',
+    '  Claude: (not used for this lane)',
+    '  Codex: GPT-5.6 Luna · high (fallback: Sonnet 5 · high)',
+    '  Antigravity: (not used for this lane)',
+    'Worktree: /Users/anthony/.claude/worktrees/a-plan/L0',
+    'Depends on: none',
+    'Agents: none',
+    'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=none',
+    'Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)',
+  ]);
+  const layout = mergeCaseLayout(mergeCaseLayoutLane());
+  const { text } = renderLanesPatch(existingText, layout);
+  assertNoEmOrEnDash(text, 'renderLanesPatch runtime-switch output');
+});
+
 test('mergeSetupBlock case (c1): a layout lane with agents emits "Agents: <agents>", replacing whatever the file had', () => {
   const existingText = mergeCaseExistingText([
     'Setup: Sonnet 5 · high · Lane: Claude · Review: controller',
@@ -1354,9 +1412,12 @@ test('renderWorkOrder renders the preamble, the lane block exactly as renderNewP
 
   const text = renderWorkOrder(layout, lane, planPath, runTreePath);
 
+  // The marker line is always the very first line.
+  assert.ok(text.startsWith(ORDER_MARKER + '\n\n'));
+
   // Preamble: where you are, hard rules including the no dash rule,
   // required completion output.
-  assert.match(text, /^# Work order: Lane Planner, Lane 1: Plan generator and catalog\n/);
+  assert.match(text, /# Work order: Lane Planner, Lane 1: Plan generator and catalog\n/);
   assert.match(text, /## Where you are\n/);
   assert.ok(text.includes(`- Working location: /Users/anthony/.claude/worktrees/2026-09-05-lane-planner-test/L1.`));
   assert.match(text, /## Hard rules\n/);
@@ -1408,7 +1469,76 @@ test('renderWorkOrder output never contains an em dash or an en dash', () => {
   assertNoEmOrEnDash(text, 'renderWorkOrder output');
 });
 
-test('renderWorkOrder output contains the exact WORK_ORDER_PREAMBLE text', () => {
+// ---------------------------------------------------------------------
+// F4: WORK_ORDER_PREAMBLE as a function of the layout's own project
+// root and the call's own runTreePath/lane id, rather than this
+// project's hardcoded runs folder, data folder, and port.
+// ---------------------------------------------------------------------
+
+test('renderWorkOrder, for an ai-usage-dashboard layout, keeps the data folder and port clause and names the real runTreePath and lane id in Hard rule 3', () => {
+  const layout = {
+    title: 'Ai Usage Dashboard Work',
+    targetDocsDir: '/Users/anthony/Projects/ai-usage-dashboard/docs',
+    lanes: [
+      { id: 'L2', role: 'writer', title: 'Some lane', modelId: 'sonnet-5', effort: 'high', dependsOn: [] },
+    ],
+  };
+  const lane = layout.lanes[0];
+  const runTreePath = '/Users/anthony/Projects/ai-usage-dashboard/docs/runs/2026-09-06-some-plan';
+
+  const text = renderWorkOrder(layout, lane, '/a/PLAN.md', runTreePath);
+
+  assert.ok(
+    text.includes(
+      'Never run git commit, push, merge, checkout, stash, reset, worktree, or any deploy or restart command. Never touch /Users/anthony/Projects/ai-usage-dashboard/data/ or the live collector on port 8990 except GET requests.'
+    )
+  );
+  assert.ok(
+    text.includes(`Do not edit anything under ${runTreePath} except your own lanes/L2.md record file.`)
+  );
+});
+
+test('renderWorkOrder, for a layout on a different project, drops the data folder and port clause entirely and still names the real runTreePath and lane id', () => {
+  const layout = {
+    title: 'Some Other App',
+    targetDocsDir: '/Users/anthony/Projects/some-other-app/docs',
+    lanes: [
+      { id: 'L0', role: 'writer', title: 'Some lane', modelId: 'sonnet-5', effort: 'high', dependsOn: [] },
+    ],
+  };
+  const lane = layout.lanes[0];
+  const runTreePath = '/Users/anthony/Projects/some-other-app/docs/runs/2026-09-06-some-plan';
+
+  const text = renderWorkOrder(layout, lane, '/a/PLAN.md', runTreePath);
+
+  assert.ok(
+    text.includes(
+      '2. Never run git commit, push, merge, checkout, stash, reset, worktree, or any deploy or restart command.\n'
+    )
+  );
+  assert.ok(!text.includes('data/'));
+  assert.ok(!text.includes('port 8990'));
+  assert.ok(
+    text.includes(`Do not edit anything under ${runTreePath} except your own lanes/L0.md record file.`)
+  );
+});
+
+test('WORK_ORDER_PREAMBLE is the fixed ai-usage-dashboard rendering, with the data folder and port clause kept and the runTreePath/lane id left as literal placeholders', () => {
+  assert.ok(
+    WORK_ORDER_PREAMBLE.includes(
+      'Never touch /Users/anthony/Projects/ai-usage-dashboard/data/ or the live collector on port 8990 except GET requests.'
+    )
+  );
+  assert.ok(WORK_ORDER_PREAMBLE.includes('Do not edit anything under <runTreePath> except your own lanes/<id>.md record file.'));
+  assertNoEmOrEnDash(WORK_ORDER_PREAMBLE, 'WORK_ORDER_PREAMBLE');
+});
+
+// ---------------------------------------------------------------------
+// F1: the ORDER_MARKER line, and update-mode lane block reproduction
+// from the current plan file's own hand written block.
+// ---------------------------------------------------------------------
+
+test('renderWorkOrder always starts with the exact ORDER_MARKER line', () => {
   const layout = sampleLayout();
   const lane = layout.lanes.find((l) => l.id === 'L1');
   const text = renderWorkOrder(
@@ -1417,7 +1547,124 @@ test('renderWorkOrder output contains the exact WORK_ORDER_PREAMBLE text', () =>
     '/Users/anthony/Projects/docs/PLAN-2026-09-05-lane-planner-test.md',
     '/Users/anthony/Projects/docs/runs/2026-09-05-lane-planner-test'
   );
-  assert.ok(text.includes(WORK_ORDER_PREAMBLE));
+  assert.strictEqual(
+    ORDER_MARKER,
+    '<!-- generated by lane planner; edit freely, the marker line is what allows the next write to refresh this file -->'
+  );
+  assert.ok(text.startsWith(ORDER_MARKER + '\n'));
+});
+
+test('renderWorkOrder in new mode (no options) still emits the generated stub lane block, starting with the marker', () => {
+  const layout = sampleLayout();
+  const lane = layout.lanes.find((l) => l.id === 'L1');
+  const text = renderWorkOrder(
+    layout,
+    lane,
+    '/Users/anthony/Projects/docs/PLAN-2026-09-05-lane-planner-test.md',
+    '/Users/anthony/Projects/docs/runs/2026-09-05-lane-planner-test'
+  );
+  assert.ok(text.startsWith(ORDER_MARKER));
+  assert.ok(text.includes('Work order:\n\n(empty work-order stub, fill in before this lane runs)'));
+});
+
+test('renderWorkOrder in update mode reproduces the matched lane\'s full hand written block from the current plan file instead of the stub', () => {
+  const layout = JSON.parse(readFileSync(join(FIXTURES_DIR, 'sample-layout.json'), 'utf8'));
+  const existingPlanText = readFileSync(join(FIXTURES_DIR, 'sample-existing-plan.md'), 'utf8');
+  const lane = layout.lanes.find((l) => l.id === 'L1');
+
+  const text = renderWorkOrder(
+    layout,
+    lane,
+    '/Users/anthony/Projects/docs/PLAN-sample-plan.md',
+    '/Users/anthony/Projects/docs/runs/sample-plan',
+    { existingPlanText }
+  );
+
+  // Starts with the marker, exactly as in new mode.
+  assert.ok(text.startsWith(ORDER_MARKER + '\n\n'));
+
+  // The Lane block section carries the file's own hand written prose
+  // and its own Setup line (medium effort in the layout is irrelevant
+  // here: the whole block is reproduced verbatim from the file), not
+  // the generated stub.
+  assert.ok(
+    text.includes(
+      'The pure module layer: no server, no DOM, no network. This is the lane the other two build against. This whole paragraph sits between the header and the Setup line and must survive untouched.'
+    )
+  );
+  assert.ok(text.includes('Setup: Sonnet 5 · high · Lane: Claude · Review: controller'));
+  assert.ok(
+    text.includes(
+      'Acceptance criteria that must survive untouched: the module exports MODELS, ROLES, DEFAULTS, PRESETS, exactly as named in Settled interfaces.'
+    )
+  );
+  assert.ok(text.includes('Work order:\n1. Write catalog.js with the model catalog.\n2. Write the tests.'));
+  assert.ok(!text.includes('(empty work-order stub, fill in before this lane runs)'));
+
+  // The block ends where the file's own Lane 1 block ends: nothing
+  // from Lane 2 leaks in.
+  assert.ok(!text.includes('A retired research lane'));
+});
+
+test('renderWorkOrder in update mode falls back to the generated stub when the plan file has no matching lane block', () => {
+  const layout = JSON.parse(readFileSync(join(FIXTURES_DIR, 'sample-layout.json'), 'utf8'));
+  const existingPlanText = readFileSync(join(FIXTURES_DIR, 'sample-existing-plan.md'), 'utf8');
+  const lane = layout.lanes.find((l) => l.id === 'L3'); // not present in the fixture file
+
+  const text = renderWorkOrder(
+    layout,
+    lane,
+    '/Users/anthony/Projects/docs/PLAN-sample-plan.md',
+    '/Users/anthony/Projects/docs/runs/sample-plan',
+    { existingPlanText }
+  );
+
+  assert.ok(text.startsWith(ORDER_MARKER));
+  assert.ok(text.includes('### Lane 3: New research lane'));
+  assert.ok(text.includes('Work order:\n\n(empty work-order stub, fill in before this lane runs)'));
+});
+
+test('renderWorkOrder output never contains an em dash or an en dash (update mode reproduced block)', () => {
+  const layout = JSON.parse(readFileSync(join(FIXTURES_DIR, 'sample-layout.json'), 'utf8'));
+  const existingPlanText = readFileSync(join(FIXTURES_DIR, 'sample-existing-plan.md'), 'utf8');
+  const lane = layout.lanes.find((l) => l.id === 'L1');
+  const text = renderWorkOrder(
+    layout,
+    lane,
+    '/Users/anthony/Projects/docs/PLAN-sample-plan.md',
+    '/Users/anthony/Projects/docs/runs/sample-plan',
+    { existingPlanText }
+  );
+  assertNoEmOrEnDash(text, 'renderWorkOrder update-mode output');
+});
+
+// ---------------------------------------------------------------------
+// F3: SETUP_FALLBACK_SEGMENT_RE-equivalent extraction balances nested
+// parentheses instead of stopping at the note's own first close paren.
+// ---------------------------------------------------------------------
+
+test('mergeSetupBlock keeps a Setup line fallback note whose own text carries a nested parenthesis, whole, byte for byte', () => {
+  const existingText = mergeCaseExistingText([
+    'Setup: Sonnet 5 · high (fallback: none (pool full) until Thu) · Lane: Claude · Review: controller',
+    '  Claude: Sonnet 5 · high (fallback: none (pool full) until Thu)',
+    '  Codex: (not used for this lane)',
+    '  Antigravity: (not used for this lane)',
+    'Worktree: /Users/anthony/.claude/worktrees/a-plan/L0',
+    'Depends on: none',
+    'Agents: none',
+    'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=none',
+    'Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)',
+  ]);
+  const layout = mergeCaseLayout(mergeCaseLayoutLane());
+
+  const { text } = renderLanesPatch(existingText, layout);
+
+  assert.ok(
+    text.includes(
+      'Setup: Sonnet 5 · xhigh (fallback: none (pool full) until Thu) · Lane: Claude · Review: controller'
+    )
+  );
+  assert.ok(text.includes('  Claude: Sonnet 5 · xhigh (fallback: none (pool full) until Thu)'));
 });
 
 // ---------------------------------------------------------------------

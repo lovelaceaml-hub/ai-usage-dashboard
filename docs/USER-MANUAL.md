@@ -375,10 +375,23 @@ you want something different.
    never overwrites a file that is already there, and on a later save it only adds files
    for any lanes that are new since the last save. If something about the plan's index
    file needs a person to look at it by hand, you will see a warning printed alongside the
-   save, not a silent skip. Every save also writes one work order for each new lane into
-   that plan's `orders/` folder, named `orders/<lane id>.md` (for example `orders/L3.md`)
-   and left untouched on a later save once it exists, so each lane's kickoff chat opens
-   with a ready made instructions file instead of the plan being copied out by hand.
+   save, not a silent skip. Every save also writes one work order for each lane into that
+   plan's `orders/` folder, named `orders/<lane id>.md` (for example `orders/L3.md`), and
+   keeps refreshing that file on every later save until you delete its top marker line to
+   protect a hand edit, at which point it is left alone for good, so each lane's kickoff
+   chat opens with a ready made instructions file instead of the plan being copied out by
+   hand.
+
+**Fallback and Agents fields:** each filled slot also carries a Fallback model and effort
+picker and a free-text Agents field. Fallback is the model that takes over writing that
+lane if the chosen model's own usage pool turns out to be full when the work actually
+starts, so the lane still has somewhere to go. Agents is just a plain note, whatever you
+want to say about who or what should work that lane, and it is carried onto the plan's own
+Agents line. Both fields are optional: leaving one empty is not the same as clearing it. In
+Update lanes mode, an empty Fallback or Agents field never erases a fallback or Agents line
+you already wrote by hand into the existing plan file, it only fills one in when you type
+something into it. The built in "Last run shape" preset fills in Sonnet 5 · high as the
+fallback for every writer slot it creates.
 
 **What each warning means:**
 
