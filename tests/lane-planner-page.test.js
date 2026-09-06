@@ -290,6 +290,17 @@ test('a mock plan exists whose lanes exercise the update-mode id-matching and ti
   assert.match(js, /function mockCurrentFileLanes/, 'expected a mock helper simulating a fresh (possibly drifted) read of the file');
 });
 
+test('style.css lets .lp-warning wrap its buttons instead of forcing a wide, unscrollable row', () => {
+  // Completion review finding H2, 2026-09-06: with two flex:none,
+  // white-space:nowrap buttons (Use fallback, Keep anyway) the row's
+  // min-content width overflowed a 375px viewport. flex-wrap: wrap lets
+  // the buttons drop to a second line instead of forcing horizontal scroll.
+  const { css } = readAll();
+  const warningBlock = css.match(/\.lp-warning\s*\{([\s\S]*?)\}/);
+  assert.ok(warningBlock, 'expected a .lp-warning rule in style.css');
+  assert.match(warningBlock[1], /flex-wrap:\s*wrap/, 'expected .lp-warning to declare flex-wrap: wrap');
+});
+
 test('style.css restores --on-accent to #241207 in both dark blocks (not the low-contrast light ink)', () => {
   const { css } = readAll();
   const mediaDarkBlock = css.match(/@media \(prefers-color-scheme: dark\)[\s\S]*?\n\s*\}\n\}/);

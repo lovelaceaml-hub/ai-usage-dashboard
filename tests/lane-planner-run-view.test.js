@@ -432,6 +432,70 @@ test('mountRunView: handles fetch error gracefully and shows an alert', async ()
   instance.unmount();
 });
 
+test('mountRunView: the first automatic load renders a quiet empty state (no alert) on a 404', async () => {
+  const { container } = makeContainer();
+
+  const notFound = async () => {
+    const err = new Error('run tree has no lanes directory');
+    err.status = 404;
+    throw err;
+  };
+
+  const instance = mountRunView(container, {
+    defaultRunTreePath: '/Users/anthony/Projects/docs/runs/unwritten-plan',
+    fetchJson: notFound,
+    autoRefreshIntervalMs: 0,
+  });
+
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  const alertEl = findDescendant(container, '[role="alert"]');
+  assert.ok(alertEl, 'the alert element always exists in the shell');
+  assert.strictEqual(alertEl.hidden, true, 'the role=alert box must stay hidden on the first automatic 404');
+  assert.ok(
+    container.textContent.includes('No run tree yet at /Users/anthony/Projects/docs/runs/unwritten-plan'),
+    'expected the neutral empty-state message naming the path'
+  );
+  assert.ok(container.textContent.includes('press Refresh'), 'expected the empty state to point at Refresh');
+
+  instance.unmount();
+});
+
+test('mountRunView: a user-initiated refresh (button click) still alerts on a 404', async () => {
+  const { container } = makeContainer();
+  let callCount = 0;
+
+  const fetchJson = async () => {
+    callCount += 1;
+    if (callCount === 1) {
+      return { lanes: [{ id: 'L1', title: 'Task 1', state: 'running' }], logs: [], board: null };
+    }
+    const err = new Error('run tree has no lanes directory');
+    err.status = 404;
+    throw err;
+  };
+
+  const instance = mountRunView(container, {
+    defaultRunTreePath: '/Users/anthony/Projects/docs/runs/plan-then-missing',
+    fetchJson,
+    autoRefreshIntervalMs: 0,
+  });
+
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.ok(container.textContent.includes('Task 1'), 'first (initial) load succeeded');
+
+  const btn = container.querySelector('#run-view-refresh-btn');
+  btn.trigger('click');
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  const alertEl = findDescendant(container, '.lp-run-view__error');
+  assert.ok(alertEl, 'error alert element rendered for a user-initiated refresh failure');
+  assert.strictEqual(alertEl.hidden, false, 'a button-triggered 404 must still show the alert');
+  assert.ok(alertEl.textContent.includes('run tree has no lanes directory'));
+
+  instance.unmount();
+});
+
 test('mountRunView: a malicious lane title from fetched data renders as text, not as an element', async () => {
   const { container } = makeContainer();
   const malicious = '<img src=x onerror=alert(1)>';
@@ -451,6 +515,22 @@ test('mountRunView: a malicious lane title from fetched data renders as text, no
   assert.strictEqual(findAllDescendants(container, 'img').length, 0, 'no <img> element was created from the title');
 
   instance.unmount();
+});
+
+test('accessibility: input, button, and error STYLES rules use shared theme tokens, not hard-coded colors', () => {
+  const inputBlock = RUN_VIEW_SOURCE.match(/\.lp-run-view__input\s*\{[^}]*\}/);
+  const btnBlock = RUN_VIEW_SOURCE.match(/\.lp-run-btn\s*\{[^}]*\}/);
+  const errorBlock = RUN_VIEW_SOURCE.match(/\.lp-run-view__error\s*\{[^}]*\}/);
+  assert.ok(inputBlock, 'expected a .lp-run-view__input rule in STYLES');
+  assert.ok(btnBlock, 'expected a .lp-run-btn rule in STYLES');
+  assert.ok(errorBlock, 'expected a .lp-run-view__error rule in STYLES');
+
+  for (const [name, match] of [['input', inputBlock], ['button', btnBlock], ['error', errorBlock]]) {
+    const block = match[0];
+    assert.match(block, /background:\s*var\(--[\w-]+\)/, `${name} rule must set background from a var(--token)`);
+    assert.match(block, /\bcolor:\s*var\(--[\w-]+\)/, `${name} rule must set color from a var(--token)`);
+    assert.ok(!/#[0-9A-Fa-f]{3,8}\b/.test(block), `${name} rule must not hard-code a hex color`);
+  }
 });
 
 test('hygiene: run-view.js contains no em dash or en dash', () => {

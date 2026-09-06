@@ -533,6 +533,7 @@ a { color: var(--accent); }
 .lp-warning {
   display: flex;
   align-items: flex-start;
+  flex-wrap: wrap;
   gap: var(--space-2);
   background: var(--danger-soft);
   color: var(--danger);

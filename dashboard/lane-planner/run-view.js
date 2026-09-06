@@ -89,18 +89,28 @@ export function getDefaultRunTreePath(doc) {
 
 const STYLE_ELEMENT_ID = 'lp-run-view-styles';
 
-// Every selector here is prefixed lp-run- so this module's styles can
-// never collide with, or need, anything in style.css.
+// Every selector here is prefixed lp-run- so this module's own rules can
+// never collide with style.css's. The input, button, and error controls do
+// read style.css's shared --surface/--ink/--border/--border-strong/--danger/
+// --danger-soft custom properties (set on :root, and re-set for both the
+// explicit data-theme="dark" toggle and the prefers-color-scheme: dark
+// media query) so their colors track the active theme instead of falling
+// back to unstyled, theme-blind user-agent form control colors (completion
+// review finding H1, 2026-09-06: a white input with near-white ink, an
+// invisible Refresh label, and low-contrast error text in the dark theme).
+// This still never edits or duplicates style.css itself - only the token
+// names are shared, and the host page (index.html) is what actually loads
+// style.css and defines them.
 const STYLES = `
 .lp-run-view { display: flex; flex-direction: column; gap: 0.75rem; font: inherit; }
 .lp-run-view__head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; }
 .lp-run-view__title { margin: 0; font-size: 1.05rem; }
 .lp-run-view__picker { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 .lp-run-view__label { font-size: 0.85rem; color: inherit; }
-.lp-run-view__input { flex: 1 1 16rem; min-width: 0; padding: 0.35rem 0.5rem; }
-.lp-run-btn { padding: 0.35rem 0.75rem; cursor: pointer; }
+.lp-run-view__input { flex: 1 1 16rem; min-width: 0; padding: 0.35rem 0.5rem; background: var(--surface); color: var(--ink); border: 1px solid var(--border); border-radius: 4px; }
+.lp-run-btn { padding: 0.35rem 0.75rem; cursor: pointer; background: var(--surface); color: var(--ink); border: 1px solid var(--border-strong); border-radius: 4px; }
 .lp-run-btn--primary { font-weight: 600; }
-.lp-run-view__error { border: 1px solid #B23B3B; color: #B23B3B; padding: 0.5rem 0.75rem; border-radius: 4px; }
+.lp-run-view__error { border: 1px solid var(--danger); background: var(--danger-soft); color: var(--danger); padding: 0.5rem 0.75rem; border-radius: 4px; }
 .lp-run-view__board { margin: 0; }
 .lp-run-view__board-link { word-break: break-all; }
 .lp-run-view__empty { opacity: 0.75; font-style: italic; }
@@ -496,8 +506,40 @@ export function mountRunView(container, deps = {}) {
     logsWrap.appendChild(buildLogsSection(doc, data && data.logs));
   }
 
-  async function refresh(targetPath) {
+  /**
+   * Renders the neutral "nothing written yet" state for a run tree path
+   * that does not exist yet: no role=alert box (a screen reader must not
+   * announce it as an error), just a quiet notice like the empty-lanes /
+   * empty-logs messages already use elsewhere in this module.
+   * @param {string} path
+   */
+  function renderEmptyPath(path) {
+    statusEl.textContent = '';
+    statusEl.hidden = true;
+    clear(boardWrap);
+    clear(lanesWrap);
+    clear(logsWrap);
+    const empty = doc.createElement('p');
+    empty.className = 'lp-run-view__empty';
+    empty.textContent = `No run tree yet at ${path}. Write the plan, or enter another path and press Refresh.`;
+    lanesWrap.appendChild(empty);
+  }
+
+  /**
+   * @param {string} [targetPath]
+   * @param {{ isInitialLoad?: boolean }} [opts] isInitialLoad is true only
+   *   for the single automatic load mountRunView fires on mount; every
+   *   user-initiated call (Refresh button, Enter in the path field) and
+   *   every later 60-second auto-refresh tick leaves it false. A 404 on
+   *   that first automatic load means the plan simply has not been written
+   *   yet, so it renders the neutral empty state instead of an alert
+   *   (completion review finding M2, 2026-09-06); a 404 on any later
+   *   refresh still means something actually went missing and alerts, same
+   *   as it always has.
+   */
+  async function refresh(targetPath, opts) {
     if (isDestroyed) return;
+    const isInitialLoad = !!(opts && opts.isInitialLoad);
     if (typeof targetPath === 'string') {
       currentPath = targetPath;
     } else {
@@ -516,6 +558,10 @@ export function mountRunView(container, deps = {}) {
       render(data, null);
     } catch (err) {
       if (isDestroyed) return;
+      if (isInitialLoad && err && err.status === 404) {
+        renderEmptyPath(currentPath);
+        return;
+      }
       const message = String((err && err.message) || err);
       render(null, `Failed to load run: ${message}`);
     }
@@ -533,7 +579,7 @@ export function mountRunView(container, deps = {}) {
 
   // Initial render and load
   if (currentPath) {
-    refresh(currentPath);
+    refresh(currentPath, { isInitialLoad: true });
   } else {
     render(null, null);
   }
