@@ -382,6 +382,28 @@ you want something different.
    chat opens with a ready made instructions file instead of the plan being copied out by
    hand.
 
+**Work order refresh rule:** every work order the page writes starts with one marker line
+at the very top of the file. On a later save, the page only refreshes an order while that
+marker line is still its first line. The coordinator's own compile-lane-orders script
+follows the same rule. If you edit an order by hand and delete that marker line, the file
+is protected for good: from then on, neither the page nor that script touches it again.
+When you write a plan, the write dialog lists these protected files under "Orders left
+untouched." That label means the marker line is no longer each file's first line because
+you hand-edited it, not that the page removed the marker for you.
+
+**Import an existing plan:** in the Write plan dialog, switch to Update lanes. Pick a
+Target docs folder, then pick a plan file from the Existing plan list. Press "Load this
+plan into the board" to bring that file's lanes onto the board. If the board already has
+anything on it, the page asks you to confirm before it replaces what is there. Loading
+brings in the plan's title, and, for each lane, its title, model, effort, fallback model
+and effort, and Agents note. Writer lanes also bring in their owned paths and reviewer.
+The integration lane brings in its completion reviewer, hygiene setting, and coordinator
+model. A lane whose model the page does not recognize keeps its title, but no model gets
+assigned to it: that empty slot shows a note that the model was not recognized and asks
+you to drop a new card on it. When an import leaves any lane like this, the write dialog
+lists it as a warning, and you must check the overwrite box before you can confirm the
+write, the same as when you are about to overwrite a file that already exists.
+
 **Fallback and Agents fields:** each filled slot also carries a Fallback model and effort
 picker and a free-text Agents field. Fallback is the model that takes over writing that
 lane if the chosen model's own usage pool turns out to be full when the work actually
@@ -392,6 +414,16 @@ Update lanes mode, an empty Fallback or Agents field never erases a fallback or 
 you already wrote by hand into the existing plan file, it only fills one in when you type
 something into it. The built in "Last run shape" preset fills in Sonnet 5 · high as the
 fallback for every writer slot it creates.
+
+**Lane countdown:** each model card in the tray carries a live countdown next to its pool
+percentage. Once a pool's reset time is known, this text reads something like "resets in
+2h 15m," or, for a wait of more than a day, "resets in 1d 03h." This matters most once a
+pool shows 100 percent, since that is when you actually need to know when it opens back
+up. The countdown ticks every 60 seconds, the same cadence the page uses to check pool
+status from the server, so it never runs on its own separate timer. "Pool unknown" is not
+the same as having headroom: it means the page has no trustworthy reading for that model
+right now, because the reading is missing, expired, or too old to trust. Unknown is never
+treated as "probably fine."
 
 **What each warning means:**
 
@@ -414,6 +446,16 @@ warning's own message, with a timestamp, into the plan's Decisions section and i
 plan's record tree, so anyone reading the plan later can see it was a deliberate choice,
 not an oversight. There is no separate field to type your own reason.
 
+**Swap to the fallback model:** when a filled slot shows a "pool at 100 percent" or "pool
+unknown" warning, and that same slot already has a Fallback model set, a "Use fallback"
+button appears next to the warning. Pressing it swaps the slot over to its fallback model
+right away. The slot's effort becomes the fallback's own effort, or that model's default
+effort if the fallback did not specify one. The Fallback field itself is then cleared: it
+is a one-way swap, not a trade, so the model you swapped out does not become the new
+fallback. If the new model later runs into its own problem, there is nothing left to fall
+back to until you set a new fallback by hand. Everything else on the slot stays untouched:
+the lane title, the owned paths, and, for a writer slot, its reviewer.
+
 **Using it on the phone:** the whole page works down to a 375-pixel-wide screen, which is
 narrower than an iPhone screen held upright, so it fits without pinching or side-scrolling.
 Dragging works with a finger the same way it works with a mouse, and tap-then-tap is there
@@ -432,7 +474,7 @@ local `data/` folder everything else in this app keeps its state in. It never le
 machine. From the page you can reload a saved layout, delete one, or start from the
 built-in "Last run shape" preset, which mirrors the 2026-09-04 parallel run.
 
-**Run view:** the page mounts the Run view beneath the plan preview, where it shows live progress for an active or completed run tree. It starts on a default run tree path (`<target directory>/runs/<plan id>`, for example `/Users/anthony/Projects/docs/runs/2026-09-06-lane-planner-wave2`); type a different path or keep the default, then click Refresh to inspect it. The view renders one card per lane with its current state color (planned, running, landed, reviewed, merged, deployed, or blocked), assigned model, review tier, and last updated time, alongside the published lane board link (shown as a clickable link only when it is a real web address) and the last ten log event titles, each one taken from that log's own heading when available. It checks automatically every 60 seconds while visible and never writes to disk.
+**Run view:** the page mounts the Run view beneath the plan preview, where it shows live progress for an active or completed run tree. It starts on a default run tree path (`<target directory>/runs/<plan id>`, for example `/Users/anthony/Projects/docs/runs/2026-09-06-lane-planner-wave2`); type a different path or keep the default, then click Refresh, or press Enter in that path field, to reload it. The lane strip renders one card per lane with its current state color (planned, running, landed, reviewed, merged, deployed, or blocked), its assigned model, its review tier, and when it was last updated, alongside the published lane board link (shown as a clickable link only when it is a real web address). Below the lane strip, the recent logs list shows the last ten log event titles from that run tree, each one taken from that log's own heading when available. It also reloads on its own every 60 seconds while the page is visible, and it pauses that automatic reload while the browser tab is in the background. If the run tree folder exists but has no lane files in it yet, the lane strip says "No lanes found in this run tree." If the path could not be read at all, whether because it is the wrong path, outside the folders the page is allowed to read, or has no `lanes` folder there, it says "Failed to load run" followed by the reason. The Run view never writes to disk.
 
 ## Where the data lives
 
