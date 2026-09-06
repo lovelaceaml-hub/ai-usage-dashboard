@@ -419,8 +419,13 @@ function controllerLineFor(lane, layout) {
  * fallback for every other lane that carries one with a real
  * `modelId`, and "none" remains the result only when neither field
  * names a model, exactly the prior behavior for that case.
+ *
+ * Wave 2 round 5 finding H-B: exported so the page's own
+ * mergedReviewersLine (app.js) can recompute just this half of an
+ * imported Reviewers line after an edit to the lane's reviewer, without
+ * touching the hand written controller half alongside it.
  */
-function independentLineFor(lane) {
+export function independentLineFor(lane) {
   if (lane.completionReviewer && lane.completionReviewer.modelId) {
     return `Claude/${labelFor(lane.completionReviewer.modelId)} ${DOT} ${lane.completionReviewer.effort || 'high'}`;
   }

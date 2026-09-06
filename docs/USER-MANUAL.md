@@ -421,7 +421,13 @@ Setup line's own wording, comes along for the ride too and is written back exact
 it was for any lane you leave untouched: previewing or writing an imported plan with
 nothing changed produces no differences at all in that plan's Lanes section. Editing a
 slot's model or effort changes only that lane's Setup line and its own runtime row; the
-rest of that lane's setup block, and every other lane, is unaffected.
+rest of that lane's setup block, and every other lane, is unaffected. A writer slot's
+reviewer only ever stands for that lane's independent reviewer: editing its model or
+effort updates only the independent half of that lane's Reviewers line and never
+touches the controller half, and when the imported line already read
+"independent=none," an edit to that slot changes nothing in the written Reviewers
+line at all, since the plan never agreed to an independent reviewer for that lane
+and the page never invents one on your behalf.
 
 **Fallback and Agents fields:** each filled slot also carries a Fallback model and effort
 picker and a free-text Agents field. Fallback is the model that takes over writing that

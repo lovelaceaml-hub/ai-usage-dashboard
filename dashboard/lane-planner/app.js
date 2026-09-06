@@ -988,6 +988,42 @@ function reviewerUnchangedFrom(imported, lane) {
   return imported.reviewerModelId === currentModelId && imported.reviewerEffort === currentEffort;
 }
 
+/** Wave 2 round 5 finding H-B: an edit to a writer lane's own reviewer (or
+ * the integration lane's completion reviewer) must never rewrite the
+ * imported line's controller half - that text is Decision 2 locked, hand
+ * written wording (a named reviewer, a "read-only on landing" qualifier,
+ * a "completion review" clause) that neither controllerLineFor nor
+ * independentLineFor in generator.js can reconstruct - and it must never
+ * turn an authored "independent=none" into an invented independent
+ * reviewer just because the slot's own (possibly still-default) reviewer
+ * effort or model was touched. Splitting on the literal "; independent="
+ * marker keeps the controller segment, including its own prefix and any
+ * qualifier text, byte identical; only the independent segment is ever
+ * replaced, and only when the import actually named a real independent
+ * reviewer (not "none") and that reviewer has since changed - matching
+ * the manual's Import paragraph: an unedited lane, or one whose import
+ * never named an independent reviewer at all, patches back exactly as
+ * imported. Returns the resolved line to use, or null when there is
+ * nothing to keep (no imported line, or a changed reviewer on a line
+ * with no recognizable "; independent=" marker to preserve a controller
+ * half from) - the caller then leaves setupBlockLines' own fresh
+ * controller+independent computation in place, same as before this fix.
+ */
+function mergedReviewersLine(imported, lane) {
+  const line = imported.reviewersLine;
+  if (!line) return null;
+  const marker = '; independent=';
+  const idx = line.indexOf(marker);
+  const unchanged = reviewerUnchangedFrom(imported, lane);
+  if (idx === -1) return unchanged ? line : null;
+  const importedIndependentRaw = line.slice(idx + marker.length).trim();
+  const hasNamedIndependent = Boolean(importedIndependentRaw) && !/^none\b/i.test(importedIndependentRaw);
+  if (!hasNamedIndependent || unchanged) return line;
+  const controllerSegment = line.slice(0, idx);
+  const independentSegment = generatorMod.independentLineFor(lane);
+  return `${controllerSegment}${marker}${independentSegment}`;
+}
+
 function attachOptionalFields(lane, slot) {
   if (slot.assigned.fallback && slot.assigned.fallback.modelId) {
     lane.fallback = { modelId: slot.assigned.fallback.modelId, effort: slot.assigned.fallback.effort };
@@ -1039,9 +1075,8 @@ function attachOptionalFields(lane, slot) {
     if (imported.reviewTier) lane.reviewTier = imported.reviewTier;
     if (imported.hygiene) lane.hygiene = imported.hygiene;
     if (Array.isArray(imported.dependsOn)) lane.dependsOn = [...imported.dependsOn];
-    if (imported.reviewersLine && reviewerUnchangedFrom(imported, lane)) {
-      lane.reviewersLine = imported.reviewersLine;
-    }
+    const mergedLine = mergedReviewersLine(imported, lane);
+    if (mergedLine) lane.reviewersLine = mergedLine;
     const modelUnchanged = imported.modelId === slot.assigned.modelId && imported.effort === slot.assigned.effort;
     if (modelUnchanged) {
       if (imported.runtime) lane.runtime = imported.runtime;
@@ -1101,9 +1136,8 @@ function attachImportedIntegrationFields(lane) {
   if (!imported) return lane;
   if (imported.worktree) lane.worktree = imported.worktree;
   if (imported.reviewTier) lane.reviewTier = imported.reviewTier;
-  if (imported.reviewersLine && reviewerUnchangedFrom(imported, lane)) {
-    lane.reviewersLine = imported.reviewersLine;
-  }
+  const mergedLine = mergedReviewersLine(imported, lane);
+  if (mergedLine) lane.reviewersLine = mergedLine;
   if (imported.modelId === lane.modelId) {
     if (imported.runtime) lane.runtime = imported.runtime;
     if (imported.modelText) lane.modelText = imported.modelText;
@@ -3510,8 +3544,16 @@ function initWriteDialog() {
       const label = `${basenameOf(p.path)} (${laneCount} lane${laneCount === 1 ? '' : 's'})`;
       existingSelect.appendChild(el('option', { value: p.path, text: label }));
     });
-    state.existingPlanPath = plans[0].path;
-    state.existingPlanLanes = plans[0].lanes || [];
+    // Keep the current selection when it is still present in the refreshed
+    // list (H-A, wave 2 round 5): a dialog reopen must not silently snap
+    // the picker back to the folder's first plan while the rest of the
+    // dialog (and the board behind it) still reflects the plan actually
+    // loaded. Only fall back to plans[0] when the current path is gone.
+    const stillPresent = state.existingPlanPath && plans.some((p) => p.path === state.existingPlanPath);
+    const chosen = stillPresent ? state.existingPlanPath : plans[0].path;
+    state.existingPlanPath = chosen;
+    state.existingPlanLanes = (planRecordFor(chosen) || {}).lanes || [];
+    existingSelect.value = chosen;
     loadPlanToBoardBtn?.removeAttribute('disabled');
     updateZeroLanesWarning();
     refreshGateAndStatus();

@@ -1487,6 +1487,14 @@ test('round 4 finding H1: changing an imported writer lane\'s reviewer effort up
     /independent=Claude\/Opus 5 · high/,
     'expected the stale "high" text to be gone from the patched Reviewers line',
   );
+  // Round 5 finding H-B: the controller segment (Decision 2 locked, hand
+  // written "Claude/Sonnet 5 · high read-only on landing") must survive
+  // byte identical - a reviewer effort edit only ever recomputes the
+  // independent half.
+  assert.ok(
+    patchedReviewersLine.startsWith('Reviewers: controller=Claude/Sonnet 5 · high read-only on landing; independent='),
+    `expected Lane 2's controller segment to stay byte identical: ${JSON.stringify(patchedReviewersLine)}`,
+  );
 
   // Second assertion: an untouched lane's Reviewers line (Lane 1, "Plan
   // parser", whose independent reviewer was never edited) stays byte
@@ -1510,6 +1518,68 @@ test('round 4 finding H1: changing an imported writer lane\'s reviewer effort up
     originalLines[lane1ReviewersIndex],
     'expected Lane 1\'s Reviewers line to survive byte identical when only Lane 2\'s reviewer changed',
   );
+});
+
+test('round 5 finding H-B: editing an imported lane\'s reviewer effort when the file said independent=none never invents an independent reviewer, and keeps the authored controller text', async () => {
+  // Round 5 completion review finding H-B: Lane 4 ("Coordinator
+  // scripts")'s fixture line is "Reviewers: controller=Claude/Sonnet 5 ·
+  // high read-only on landing; independent=none" under "Review:
+  // controller". The board still gives this writer slot a reviewer
+  // control (Sonnet 5 · high, the same default DEFAULTS.reviewer
+  // substitutes whenever a file names no independent reviewer - see
+  // loadPlanIntoBoard), but the plan never agreed to an independent
+  // reviewer for this lane. Editing that slot's effort must not rewrite
+  // "independent=none" into a real reviewer, and must not touch the
+  // authored controller text either.
+  const { app, originalText } = await loadFixtureIntoFreshApp('wave2-plan.md');
+
+  const targetSlot = app.state.slots.writer.find((s) => s.assigned && s.assigned.title === 'Coordinator scripts');
+  assert.ok(targetSlot, 'expected to find the imported "Coordinator scripts" writer slot');
+  assert.ok(targetSlot.assigned.reviewer, 'expected the slot to still carry a reviewer control (the DEFAULTS substitution)');
+  assert.equal(targetSlot.assigned.reviewer.modelId, 'sonnet-5');
+  assert.equal(targetSlot.assigned.reviewer.effort, 'high');
+  targetSlot.assigned.reviewer.effort = 'max';
+
+  const layout = app.toApiLayout(app.buildLayout());
+  const { text: patchedText } = renderLanesPatch(originalText, layout);
+
+  const originalLines = lanesSectionOf(originalText).split('\n');
+  const patchedLines = lanesSectionOf(patchedText).split('\n');
+  assert.equal(patchedLines.length, originalLines.length, 'an effort edit must not add or remove any line');
+
+  const lane4HeaderIndex = originalLines.findIndex((l) => /^### Lane 4:/.test(l));
+  assert.notEqual(lane4HeaderIndex, -1, 'expected to find the "### Lane 4:" header in the fixture');
+  const lane4SetupIndex = originalLines.findIndex((l, i) => i > lane4HeaderIndex && l.startsWith('Setup:'));
+  const lane4ReviewersIndex = originalLines.findIndex((l, i) => i > lane4HeaderIndex && l.startsWith('Reviewers:'));
+  assert.notEqual(lane4ReviewersIndex, -1, 'expected to find Lane 4\'s own Reviewers line in the fixture');
+  assert.equal(
+    originalLines[lane4ReviewersIndex],
+    'Reviewers: controller=Claude/Sonnet 5 · high read-only on landing; independent=none',
+    'expected Lane 4\'s fixture Reviewers line to match what this test assumes',
+  );
+
+  // No line at all may name an invented independent reviewer, and Lane
+  // 4's own Setup line (Review: controller) and Reviewers line must
+  // both stay exactly as authored: no line changed at all for this
+  // lane, since the reviewer slot's effort has nothing of the file's to
+  // update.
+  assert.equal(
+    patchedLines[lane4SetupIndex],
+    originalLines[lane4SetupIndex],
+    'expected Lane 4\'s Setup line (Review: controller) to be unaffected by the reviewer effort edit',
+  );
+  assert.equal(
+    patchedLines[lane4ReviewersIndex],
+    originalLines[lane4ReviewersIndex],
+    'expected Lane 4\'s Reviewers line to stay byte identical: no independent reviewer may be invented',
+  );
+  for (let i = 0; i < originalLines.length; i++) {
+    assert.equal(
+      patchedLines[i],
+      originalLines[i],
+      `expected zero changed lines from this edit, but line ${i} differs: ${JSON.stringify(originalLines[i])} -> ${JSON.stringify(patchedLines[i])}`,
+    );
+  }
 });
 
 test('finding M1: loadPlanIntoBoard imports the plan id the file\'s own docs/runs reference names, not the id its filename would suggest', async () => {
@@ -1820,6 +1890,11 @@ function makeFakeElement(id, doc) {
     remove() {},
     focus() { doc.activeElement = elObj; },
     blur() { if (doc.activeElement === elObj) doc.activeElement = doc.body; },
+    // <dialog>'s own two methods; a no-op is enough since this stub never
+    // renders anything, but the write dialog's openBtn/closeBtn handlers
+    // call them directly (round 5 finding H-A tests reopen the dialog).
+    showModal() {},
+    close() {},
     closest() { return null; },
     querySelector() { return null; },
     querySelectorAll() { return []; },
@@ -1918,4 +1993,112 @@ test('after a write completes in the test DOM, focus never drops to <body> and t
   assert.equal(statusLine.getAttribute('role'), 'status', 'expected the status line to keep role="status"');
   assert.equal(statusLine.textContent, 'Written.', 'expected the status line to announce the write outcome');
   assert.ok(confirmBtn.hasAttribute('disabled'), 'expected Confirm to end up disabled once the write completes');
+});
+
+// =========================================================================
+// Round 5 finding H-A: refreshPlans (initWriteDialog) used to reassign
+// state.existingPlanPath = plans[0].path unconditionally on every refresh,
+// so reopening the Write dialog (Update lanes, a plan already picked and
+// loaded onto the board) silently snapped the picker back to the target
+// folder's first plan while the board and record-tree text behind the
+// dialog still reflected the plan actually loaded. These tests drive the
+// real open-write-dialog-btn/target-dir-select handlers against a fetch
+// stub serving /api/lane-planner/targets and /api/lane-planner/plans, the
+// same installWriteFlowDom harness the write-flow test above uses.
+// =========================================================================
+
+/** Same fake DOM as installWriteFlowDom, but with a fetch stub that also
+ * answers /api/lane-planner/targets and /api/lane-planner/plans from a
+ * caller supplied `plansByDir` map, so refreshPlans (only reachable
+ * through the real openBtn/targetSelect handlers, since it is not
+ * exported) can be driven end to end. */
+function installPlansFlowDom(plansByDir) {
+  const doc = installWriteFlowDom();
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/api/lane-planner/targets')) {
+      return { ok: true, status: 200, json: async () => ({ dirs: Object.keys(plansByDir) }) };
+    }
+    if (u.includes('/api/lane-planner/plans')) {
+      const dir = new URL(u, 'http://127.0.0.1').searchParams.get('dir');
+      return { ok: true, status: 200, json: async () => ({ plans: plansByDir[dir] || [] }) };
+    }
+    throw new Error(`unexpected fetch in installPlansFlowDom: ${u}`);
+  };
+  return doc;
+}
+
+test('round 5 finding H-A: reopening the Write dialog keeps a still-present existingPlanPath selected, in both state and the select element', async () => {
+  const plansByDir = {
+    '/Users/anthony/Projects/docs': [
+      { path: '/Users/anthony/Projects/docs/PLAN-claude-codex-orchestrator.md', lanes: [{}] },
+      { path: '/Users/anthony/Projects/docs/PLAN-lane-planner-wave2.md', lanes: [{}, {}] },
+    ],
+  };
+  const doc = installPlansFlowDom(plansByDir);
+  const app = await import(`${pathToFileURL(APP_JS_PATH).href}?t=${Date.now()}-${Math.random()}`);
+  app.state.mode = 'update';
+
+  const targetSelect = doc.getElementById('target-dir-select');
+  targetSelect.value = '/Users/anthony/Projects/docs';
+  const existingSelect = doc.getElementById('existing-plan-select');
+  const openBtn = doc.getElementById('open-write-dialog-btn');
+
+  // First open: nothing selected yet, so refreshPlans defaults to the
+  // folder's first plan.
+  await openBtn.dispatch('click');
+  assert.equal(app.state.existingPlanPath, '/Users/anthony/Projects/docs/PLAN-claude-codex-orchestrator.md');
+
+  // Simulate picking the wave 2 plan from the picker and loading it
+  // (the real "Load this plan into the board" journey sets exactly this
+  // state field; see existingSelect's own change handler).
+  app.state.existingPlanPath = '/Users/anthony/Projects/docs/PLAN-lane-planner-wave2.md';
+  existingSelect.value = app.state.existingPlanPath;
+
+  // Close, then reopen the dialog: refreshPlans runs again via openBtn.
+  await openBtn.dispatch('click');
+  assert.equal(
+    app.state.existingPlanPath,
+    '/Users/anthony/Projects/docs/PLAN-lane-planner-wave2.md',
+    'expected the still-present selection to survive a dialog reopen instead of snapping back to plans[0]',
+  );
+  assert.equal(
+    existingSelect.value,
+    '/Users/anthony/Projects/docs/PLAN-lane-planner-wave2.md',
+    'expected the select element\'s own value to reflect the kept selection',
+  );
+
+  // A second reopen keeps it stable too (not just a one-time survivor).
+  await openBtn.dispatch('click');
+  assert.equal(app.state.existingPlanPath, '/Users/anthony/Projects/docs/PLAN-lane-planner-wave2.md');
+  assert.equal(existingSelect.value, '/Users/anthony/Projects/docs/PLAN-lane-planner-wave2.md');
+});
+
+test('round 5 finding H-A: switching to a target folder where the current plan path is absent falls back to that folder\'s first plan', async () => {
+  const plansByDir = {
+    '/docs/one': [
+      { path: '/docs/one/PLAN-wave2.md', lanes: [{}] },
+    ],
+    '/docs/two': [
+      { path: '/docs/two/PLAN-other.md', lanes: [{}] },
+      { path: '/docs/two/PLAN-second.md', lanes: [{}] },
+    ],
+  };
+  const doc = installPlansFlowDom(plansByDir);
+  const app = await import(`${pathToFileURL(APP_JS_PATH).href}?t=${Date.now()}-${Math.random()}`);
+  app.state.mode = 'update';
+  app.state.targetDocsDir = '/docs/one';
+  app.state.existingPlanPath = '/docs/one/PLAN-wave2.md';
+
+  const targetSelect = doc.getElementById('target-dir-select');
+  const existingSelect = doc.getElementById('existing-plan-select');
+  targetSelect.value = '/docs/two';
+  await targetSelect.dispatch('change');
+
+  assert.equal(
+    app.state.existingPlanPath,
+    '/docs/two/PLAN-other.md',
+    'expected a fall back to the new folder\'s first plan since the old path is not in it',
+  );
+  assert.equal(existingSelect.value, '/docs/two/PLAN-other.md');
 });
