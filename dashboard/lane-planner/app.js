@@ -1010,23 +1010,50 @@ function reviewerUnchangedFrom(imported, lane) {
  * controller+independent computation in place, same as before this fix.
  *
  * Wave 2 round 6 finding H1: the rule above is right for an ordinary
- * writer lane, but wrong for the integration lane. parsePlanLanes reads
- * the completion reviewer back out of the *controller* half whenever it
- * carries the "completion review" wording (extractReviewerModel(ctrlText)
- * in generator.js), so an edit to the integration lane's completion
- * reviewer is an edit to that half, not the independent half - the
- * independent half names a wholly separate, independently authored
- * reviewer (e.g. a Codex reviewer agreed alongside the controller's own
- * completion review) that an edit to the completion reviewer must leave
- * byte identical. Detected by the lane's own role (the integration lane)
- * or, defensively, by the controller half itself already carrying the
- * "completion review" wording (the same signal parsePlanLanes uses),
- * in case a caller ever hands this a lane object with a stale/missing
- * role. In that case controllerSegmentWithReviewer (generator.js)
+ * writer lane, but wrong for the integration lane whenever its
+ * completion reviewer is named in the *controller* half. parsePlanLanes
+ * reads the completion reviewer back out of the controller half only
+ * when it carries the "completion review" wording
+ * (extractReviewerModel(ctrlText) in generator.js), so an edit to the
+ * integration lane's completion reviewer is an edit to that half only
+ * in that case - the independent half then names a wholly separate,
+ * independently authored reviewer (e.g. a Codex reviewer agreed
+ * alongside the controller's own completion review) that the edit must
+ * leave byte identical. controllerSegmentWithReviewer (generator.js)
  * replaces just the old reviewer's runtime/model/effort text inside the
- * controller half, preserving its "controller=" lead-in and any trailing
- * hand written wording, while the independent half is left exactly as
- * imported.
+ * controller half in that case, preserving its "controller=" lead-in
+ * and any trailing hand written wording, while the independent half is
+ * left exactly as imported.
+ *
+ * Wave 2 round 7 finding H1: the round 6 fix above went too far and
+ * took the controller branch for *every* integration lane, regardless
+ * of which half its file actually named the completion reviewer in. A
+ * freshly generated plan's integration lane (renderNewPlan/
+ * controllerLineFor in generator.js) puts the coordinator's own
+ * "reads the diff on landing" text in the controller half and the
+ * completion reviewer in the independent half - no "completion review"
+ * wording anywhere in the controller segment - so re-importing that
+ * plan and editing the completion reviewer took the controller branch
+ * anyway, destroying the coordinator's hand-off sentence while leaving
+ * the independent half (the actual completion reviewer text) untouched.
+ * The same wrong branch also fired for a writer lane whose controller
+ * half happened to contain the words "completion review" (the round 6
+ * `|| /completion review/i.test(controllerSegment)` fallback), even
+ * though a writer lane has no `lane.completionReviewer` to render,
+ * dropping the edit with zero hunks.
+ *
+ * The fix asks the identical question parsePlanLanes itself asks
+ * (`controllerCarriesCompletionReview`, generator.js, shared by both
+ * sides so they can never disagree) and, since that alone would still
+ * treat unrelated "completion review" wording in a controller segment
+ * as authoritative, confirms the segment also names the model this
+ * lane's completion reviewer currently resolves to
+ * (`imported.reviewerModelId`, stashed from `state.integration.
+ * completionReviewer` at import time - see importedSetupFieldsFrom)
+ * before trusting it. Only the integration lane can take this branch at
+ * all: a writer lane has no completion reviewer concept, so it always
+ * falls through to the independent-half rule below, which is exactly
+ * where its own reviewer (`lane.reviewer`) belongs.
  */
 function mergedReviewersLine(imported, lane) {
   const line = imported.reviewersLine;
@@ -1037,8 +1064,22 @@ function mergedReviewersLine(imported, lane) {
   if (idx === -1) return unchanged ? line : null;
   const controllerSegment = line.slice(0, idx);
   const independentSegmentRaw = line.slice(idx + marker.length);
-  const isCompletionReviewController =
-    lane.role === ROLES.INTEGRATION || /completion review/i.test(controllerSegment);
+  // parsePlanLanes (generator.js) derives its own `ctrlText` by matching
+  // `controller=([^;]+)` and trimming - i.e. the controller segment with
+  // its "controller=" lead-in stripped - before ever testing it for the
+  // "completion review" wording or handing it to extractReviewerModel
+  // (that function strips only a runtime prefix like "Claude/", not a
+  // "controller=" one, so handing it the raw segment would always fail
+  // to find the model). Stripping the same lead-in here keeps this check
+  // asking the identical question on the identical text.
+  const ctrlText = controllerSegment.replace(/^controller=/i, '').trim();
+  const controllerNamesCompletionReviewer =
+    generatorMod.controllerCarriesCompletionReview(ctrlText) &&
+    (() => {
+      const extracted = generatorMod.extractReviewerModel(ctrlText);
+      return Boolean(extracted && extracted.modelId === imported.reviewerModelId);
+    })();
+  const isCompletionReviewController = lane.role === ROLES.INTEGRATION && controllerNamesCompletionReviewer;
 
   if (isCompletionReviewController) {
     if (unchanged) return line;
@@ -1092,12 +1133,15 @@ function attachOptionalFields(lane, slot) {
   // reviewerUnchangedFrom; when the reviewer no longer matches what was
   // imported, only that line is dropped, letting setupBlockLines' own
   // fallback formula (controllerLineFor + independentLineFor) recompute
-  // it fresh from the lane's current reviewer. Neither generator.js
-  // function keeps a hand written Reviewers line's controller half
-  // separate from its independent half - parsePlanLanes only ever
-  // captures the single combined raw string (see `reviewersLine` there)
-  // - so there is nothing to carry forward piecemeal; both halves
-  // recompute together.
+  // it fresh from the lane's current reviewer. That drop-and-recompute
+  // is generator.js's own fallback for a lane with no imported line at
+  // all; when there is an imported line, mergedReviewersLine above keeps
+  // the two halves separate on purpose (round 7 finding H1) - it edits
+  // only whichever half of the line actually names the reviewer being
+  // changed (the controller half for an integration lane whose file
+  // named its completion reviewer there, the independent half for
+  // everyone else, including an integration lane whose file named it
+  // there instead) and leaves the other half exactly as imported.
   const imported = slot.assigned.imported;
   if (imported) {
     if (imported.worktree) lane.worktree = imported.worktree;

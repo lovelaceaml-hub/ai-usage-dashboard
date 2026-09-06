@@ -428,10 +428,15 @@ touches the controller half, and when the imported line already read
 "independent=none," an edit to that slot changes nothing in the written Reviewers
 line at all, since the plan never agreed to an independent reviewer for that lane
 and the page never invents one on your behalf. The integration lane's own Reviewer
-control works the other way round: it stands for that lane's completion reviewer,
-which the controller half of its Reviewers line names, so editing its model or
-effort updates only the controller half and leaves the independent half, a
-separately agreed reviewer, exactly as imported.
+control stands for that lane's completion reviewer, and it edits whichever half of
+that lane's Reviewers line actually names the completion reviewer, leaving the
+other half exactly as imported. Most of the time that is the controller half (its
+wording names the completion reviewer directly), so editing the model or effort
+updates the controller half and leaves the independent half, a separately agreed
+reviewer, untouched. But when the plan instead named the completion reviewer in
+the independent half, such as a freshly generated plan or a line reading
+"controller=none; independent=<reviewer>," the same edit updates the independent
+half instead and leaves the controller half's own wording untouched.
 
 **Fallback and Agents fields:** each filled slot also carries a Fallback model and effort
 picker and a free-text Agents field. Fallback is the model that takes over writing that

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { renderLanesPatch } from '../dashboard/lane-planner/generator.js';
+import { renderLanesPatch, renderNewPlan } from '../dashboard/lane-planner/generator.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -1369,6 +1369,22 @@ async function loadFixtureIntoFreshApp(fixtureName) {
   return { app, originalText };
 }
 
+/** Same journey as loadFixtureIntoFreshApp, but for markdown text built
+ * in memory (a freshly generated plan, or a fixture rewritten with a
+ * different Reviewers line) instead of a fixture file on disk. `planId`
+ * is only used to build a plausible existingPlanPath. */
+async function loadTextIntoFreshApp(planText, planId) {
+  const app = await freshApp();
+  const parsed = app.parsePlanLanes(planText);
+  assert.deepEqual(parsed.warnings, [], 'expected no parse warnings for the generated plan text');
+  app.state.existingPlanPath = `/Users/anthony/Projects/docs/PLAN-${planId}.md`;
+  app.state.existingPlanLanes = parsed.lanes.map((l) => ({ id: l.id, title: l.title }));
+  app.loadPlanIntoBoard(parsed, planText);
+  app.state.mode = 'update';
+  app.state.targetDocsDir = '/Users/anthony/Projects/docs';
+  return app;
+}
+
 test('finding H1: importing the real wave 2 plan through the page\'s own loadPlanIntoBoard/buildLanesForUpdateMode patches back with zero changed lines in the Lanes section', async () => {
   const { app, originalText } = await loadFixtureIntoFreshApp('wave2-plan.md');
 
@@ -1634,6 +1650,156 @@ test('round 6 finding H1: editing the integration lane\'s completion reviewer ef
   assert.match(
     patchedReviewersLine,
     /; independent=Codex\/gpt-5\.6-terra · high read-only if codex primary is below 100 percent$/,
+  );
+});
+
+test('round 7 finding H1: on a freshly generated-then-reimported plan, the integration lane\'s completion reviewer lives in the independent half, so editing it updates the independent half and leaves the coordinator\'s controller-half sentence byte identical', async () => {
+  // Round 7 completion review finding H1: renderNewPlan/controllerLineFor
+  // put the coordinator's generic "reads the diff on landing" sentence in
+  // the controller half of a freshly generated integration lane's
+  // Reviewers line - no "completion review" wording anywhere in it - and
+  // independentLineFor puts the completion reviewer in the independent
+  // half instead. The round 6 fix always took the controller branch for
+  // the integration lane regardless, destroying this sentence and never
+  // touching the half that actually held the completion reviewer.
+  const generatorApp = await freshApp();
+  generatorApp.loadPreset(PRESETS[0]);
+  const generatedText = renderNewPlan(generatorApp.toApiLayout(generatorApp.buildLayout()));
+
+  const lines = lanesSectionOf(generatedText).split('\n');
+  const integrationHeaderIndex = lines.findIndex((l) => /^### Lane \S+: Integration$/.test(l));
+  assert.notEqual(integrationHeaderIndex, -1, 'expected an "### Lane N: Integration" header in the generated plan');
+  const reviewersIndex = lines.findIndex((l, i) => i > integrationHeaderIndex && l.startsWith('Reviewers:'));
+  assert.notEqual(reviewersIndex, -1, 'expected the Integration lane\'s own Reviewers line');
+  assert.equal(
+    lines[reviewersIndex],
+    'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=Claude/Opus 5 · high',
+    'expected the freshly generated Integration lane\'s Reviewers line to match what this test assumes',
+  );
+
+  const app = await loadTextIntoFreshApp(generatedText, 'generated-wave2-shape');
+  assert.equal(app.state.integration.completionReviewer.modelId, 'opus-5');
+  assert.equal(app.state.integration.completionReviewer.effort, 'high');
+  app.state.integration.completionReviewer.effort = 'max';
+
+  const layout = app.toApiLayout(app.buildLayout());
+  const { text: patchedText } = renderLanesPatch(generatedText, layout);
+  const patchedLines = lanesSectionOf(patchedText).split('\n');
+  assert.equal(patchedLines.length, lines.length, 'a reviewer effort edit must not add or remove any line');
+
+  const patchedReviewersLine = patchedLines[reviewersIndex];
+  const marker = '; independent=';
+  const controllerSegment = patchedReviewersLine.slice('Reviewers: '.length, patchedReviewersLine.indexOf(marker));
+  const independentSegment = patchedReviewersLine.slice(patchedReviewersLine.indexOf(marker) + marker.length);
+
+  assert.equal(
+    controllerSegment,
+    'controller=Claude/Fable 5.1 reads the diff on landing',
+    `expected the coordinator's controller-half sentence to survive byte identical: ${JSON.stringify(controllerSegment)}`,
+  );
+  assert.equal(
+    independentSegment,
+    'Claude/Opus 5 · max',
+    `expected the independent half - where the completion reviewer actually lives here - to carry the edit: ${JSON.stringify(independentSegment)}`,
+  );
+});
+
+test('round 7 finding H1: on a Reviewers line reading "controller=none; independent=<reviewer>", editing the integration lane\'s completion reviewer updates the independent half and leaves "controller=none" untouched', async () => {
+  const fixturePath = path.join(FIXTURES_DIR, 'wave2-plan.md');
+  const originalWave2Text = fs.readFileSync(fixturePath, 'utf8');
+  const oldLane6Line =
+    'Reviewers: controller=Claude/Opus 5 · high completion review with the material definition; independent=Codex/gpt-5.6-terra · high read-only if codex primary is below 100 percent';
+  const newLane6Line = 'Reviewers: controller=none; independent=Claude/Opus 5 · high';
+  assert.ok(
+    originalWave2Text.includes(oldLane6Line),
+    'expected to find Lane 6\'s known Reviewers line in the fixture to rewrite',
+  );
+  const rewrittenText = originalWave2Text.replace(oldLane6Line, newLane6Line);
+
+  const app = await loadTextIntoFreshApp(rewrittenText, 'lane6-controller-none-shape');
+  assert.equal(app.state.integration.completionReviewer.modelId, 'opus-5');
+  assert.equal(app.state.integration.completionReviewer.effort, 'high');
+  app.state.integration.completionReviewer.effort = 'max';
+
+  const layout = app.toApiLayout(app.buildLayout());
+  const { text: patchedText } = renderLanesPatch(rewrittenText, layout);
+
+  const originalLines = lanesSectionOf(rewrittenText).split('\n');
+  const patchedLines = lanesSectionOf(patchedText).split('\n');
+  assert.equal(patchedLines.length, originalLines.length, 'a reviewer effort edit must not add or remove any line');
+
+  const lane6HeaderIndex = originalLines.findIndex((l) => /^### Lane 6:/.test(l));
+  assert.notEqual(lane6HeaderIndex, -1, 'expected to find the "### Lane 6:" header in the rewritten fixture');
+  const lane6ReviewersIndex = originalLines.findIndex((l, i) => i > lane6HeaderIndex && l.startsWith('Reviewers:'));
+  assert.equal(originalLines[lane6ReviewersIndex], newLane6Line);
+
+  const changedIndexes = [];
+  for (let i = 0; i < originalLines.length; i++) {
+    if (originalLines[i] !== patchedLines[i]) changedIndexes.push(i);
+  }
+  assert.deepEqual(changedIndexes, [lane6ReviewersIndex], 'expected only Lane 6\'s Reviewers line to change');
+
+  assert.equal(
+    patchedLines[lane6ReviewersIndex],
+    'Reviewers: controller=none; independent=Claude/Opus 5 · max',
+    `expected "controller=none" to survive untouched and only the independent half to change: ${JSON.stringify(patchedLines[lane6ReviewersIndex])}`,
+  );
+});
+
+test('round 7 finding H1 (second symptom): a writer lane whose controller half happens to say "completion review" but whose real reviewer is the independent one still gets its edit applied to the independent half, not dropped', async () => {
+  // Round 7 completion review finding H1, second symptom: the round 6
+  // fix's defensive `|| /completion review/i.test(controllerSegment)`
+  // fallback made ANY writer lane whose controller text contained those
+  // words take the controller branch, where `lane.completionReviewer` is
+  // always undefined for a writer lane, so controllerSegmentWithReviewer
+  // returned the segment unchanged and the whole edit was dropped with
+  // zero hunks. The fix requires the lane to actually be the integration
+  // lane before ever taking that branch.
+  const writerLane = {
+    id: 'L2',
+    number: '2',
+    title: 'Docs cleanup',
+    role: 'writer',
+    modelId: 'sonnet-5',
+    effort: 'high',
+    fallback: null,
+    runtime: 'Claude',
+    reviewTier: 'controller',
+    worktree: 'own, single writer',
+    dependsOn: [],
+    agents: null,
+    reviewer: { modelId: 'sonnet-5', effort: 'high' },
+    completionReviewer: null,
+    hygiene: null,
+    ownedPaths: ['docs/'],
+    hasWorkOrder: true,
+    unresolved: false,
+    modelText: 'Sonnet 5 (High)',
+    reviewersLine:
+      'controller=Claude/Fable 5.1 completion review notes filed separately; independent=Claude/Sonnet 5 · high at Lane 2',
+    runtimeRows: {},
+  };
+
+  const app = await freshApp();
+  app.state.existingPlanLanes = [{ id: writerLane.id, title: writerLane.title }];
+  app.loadPlanIntoBoard({ title: 'Some plan', lanes: [writerLane] }, '# Some plan\n');
+  app.state.mode = 'update';
+  app.state.targetDocsDir = '/Users/anthony/Projects/docs';
+
+  const slot = app.state.slots.writer.find((s) => s.assigned && s.assigned.title === 'Docs cleanup');
+  assert.ok(slot, 'expected to find the imported "Docs cleanup" writer slot');
+  assert.equal(slot.assigned.reviewer.modelId, 'sonnet-5');
+  assert.equal(slot.assigned.reviewer.effort, 'high');
+  slot.assigned.reviewer.effort = 'max';
+
+  const layout = app.buildLayout();
+  const lane = layout.lanes.find((l) => l.title === 'Docs cleanup');
+  assert.ok(lane, 'expected the built layout to carry the "Docs cleanup" lane');
+
+  assert.equal(
+    lane.reviewersLine,
+    'controller=Claude/Fable 5.1 completion review notes filed separately; independent=Claude/Sonnet 5 · max',
+    `expected the controller half to survive verbatim and only the independent half to carry the edit: ${JSON.stringify(lane.reviewersLine)}`,
   );
 });
 

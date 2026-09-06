@@ -1668,14 +1668,38 @@ function effortSuffixFromLabel(rawLabel) {
 }
 
 /**
+ * Wave 2 round 7 finding H1: whether a Reviewers line's controller
+ * segment is the half that names the integration lane's completion
+ * reviewer, per parsePlanLanes' own rule below - the controller half is
+ * authoritative only when its text carries the "completion review"
+ * wording; otherwise the completion reviewer, when there is one, lives
+ * in the independent half instead (see parsePlanLanes' if/else). This is
+ * the exact boolean parsePlanLanes evaluates, extracted so the page's
+ * own mergedReviewersLine (app.js) can ask the identical question when
+ * deciding which half of an imported line to recompute after an edit to
+ * the integration lane's completion reviewer, instead of assuming the
+ * controller half always owns it.
+ */
+export function controllerCarriesCompletionReview(text) {
+  return typeof text === 'string' && /completion review/i.test(text);
+}
+
+/**
  * Extracts a modelId and effort from a reviewer clause such as:
  * "Claude/Opus 5 · high at Lane 6"
  * "Claude/Opus 5 · high completion review of the cumulative diff"
  * "Codex/gpt-5.6-terra · high · read-only..."
  * "Claude/Sonnet 5 reads the diff on landing"
  * Returns { modelId, effort } or null if none found.
+ *
+ * Wave 2 round 7 finding H1: exported so the page's own
+ * mergedReviewersLine (app.js) can confirm a controller segment that
+ * carries the completion review wording also actually names the current
+ * completion reviewer's model, the same way parsePlanLanes' own
+ * `completionReviewer = extractReviewerModel(ctrlText)` line does,
+ * before treating that segment as the one to rewrite.
  */
-function extractReviewerModel(text) {
+export function extractReviewerModel(text) {
   if (!text || typeof text !== 'string') return null;
   const cleaned = text.trim();
   if (!cleaned || cleaned.toLowerCase().startsWith('none')) return null;
@@ -1985,7 +2009,7 @@ export function parsePlanLanes(planText) {
       ctrlText = ctrlMatch ? ctrlMatch[1].trim() : '';
       const indText = indMatch ? indMatch[1].trim() : '';
 
-      if (ctrlText.toLowerCase().includes('completion review')) {
+      if (controllerCarriesCompletionReview(ctrlText)) {
         completionReviewer = extractReviewerModel(ctrlText);
       } else if (indText && !indText.toLowerCase().startsWith('none')) {
         const indModel = extractReviewerModel(indText);
