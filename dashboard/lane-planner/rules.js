@@ -219,7 +219,10 @@ function pushRoleWarning(warnings, slotId, modelId, role) {
   }
 }
 
-const FANOUT_ROLES = Object.freeze([ROLES.WRITER, ROLES.CRITIC, ROLES.RESEARCHER]);
+// Narrowed on 2026-09-06 (Lane Planner Follow-ups, F6): Opus 5 in a critic
+// slot is the ordinary attacker and no longer warns; writer and researcher
+// slots still do, and Fable anywhere is caught by fable-in-work-slot.
+const FANOUT_ROLES = Object.freeze([ROLES.WRITER, ROLES.RESEARCHER]);
 
 /**
  * Sweeps a Layout JSON object for every routing rule violation, per
@@ -239,7 +242,7 @@ const FANOUT_ROLES = Object.freeze([ROLES.WRITER, ROLES.CRITIC, ROLES.RESEARCHER
  *   unreadable window and notes that the shown percent comes from the
  *   other one.
  * - `fanout-on-opus-or-fable`: Opus 5 or Fable 5.1 is assigned to a
- *   writer, critic, or researcher lane. This does not apply to a
+ *   writer or researcher lane (a critic slot is exempt since 2026-09-06). This does not apply to a
  *   reviewer or completion reviewer slot, where Opus 5 is the ordinary
  *   default.
  * - `writer-grades-self`: a lane's own model matches its reviewer's or

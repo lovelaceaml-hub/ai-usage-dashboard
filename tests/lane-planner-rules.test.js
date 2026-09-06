@@ -411,3 +411,17 @@ test('poolStateFor and checkLayout emit no pool-unknown or partial when both win
   const warnings = checkLayout(layout, status);
   assert.ok(!warnings.some((warning) => warning.slotId === 'L1' && warning.code === 'pool-unknown'));
 });
+
+test('checkLayout does not fire fanout-on-opus-or-fable for Opus 5 in a critic slot (F6, 2026-09-06), but still does for a researcher slot', () => {
+  const layout = {
+    schemaVersion: 1, runner: 'coordinator', coordinator: { modelId: 'fable-5-1' },
+    lanes: [
+      { id: 'L0', role: 'critic', title: 'Attack this plan', modelId: 'opus-5', effort: 'high', readOnly: true, dependsOn: [] },
+      { id: 'L1', role: 'researcher', title: 'Dig', modelId: 'opus-5', effort: 'high', dependsOn: [] },
+    ],
+    overrides: [],
+  };
+  const warnings = checkLayout(layout, { providers: {} });
+  assert.ok(!warnings.some((w) => w.slotId === 'L0' && w.code === 'fanout-on-opus-or-fable'));
+  assert.ok(warnings.some((w) => w.slotId === 'L1' && w.code === 'fanout-on-opus-or-fable'));
+});
