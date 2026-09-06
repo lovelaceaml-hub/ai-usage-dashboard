@@ -50,8 +50,7 @@
 > reproduced a path-traversal write using a crafted id before this landed, and every
 > order and lane-seed path is now also checked against its own directory right before
 > the write as a second, independent layer. A generator built without the
-> `renderWorkOrder` export (the case in this worktree, since the export lands
-> separately) still writes the plan exactly as before, with no orders folder and no
+> `renderWorkOrder` export still writes the plan exactly as before, with no orders folder and no
 > error.
 
 > **Newest first (2026-09-05): a Lane Planner page was added to this dashboard.** It lets

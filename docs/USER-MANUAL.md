@@ -400,9 +400,10 @@ fallback for every writer slot it creates.
 - **Pool unknown**: the page could not read a fresh number for that model's pool (the
   reading is missing, expired, or too old to trust). Unknown is never treated as "probably
   fine."
-- **Opus 5 or Fable in a writer, critic, or researcher slot**: these two models are meant
-  for review, coordination, and attack work, not for grinding out the implementation
-  itself, so putting one in a work slot is flagged.
+- **Opus 5 or Fable in a writer or researcher slot**: these two models are meant for
+  review, coordination, and attack work, not for grinding out the implementation itself,
+  so putting one in a work slot is flagged. A critic slot is exempt: Opus 5 there is the
+  ordinary attacker, not a misplaced model, so it does not warn.
 - **Same model writing and reviewing one lane**: a lane's writer should not also be that
   lane's own reviewer. Nobody should grade their own work.
 - **Fable outside the coordinator slot**: Fable is meant to coordinate a plan, not to sit
