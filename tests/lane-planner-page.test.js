@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
+import { renderLanesPatch } from '../dashboard/lane-planner/generator.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -12,6 +13,7 @@ const ROOT = path.resolve(__dirname, '..');
 const HTML_PATH = path.join(ROOT, 'dashboard/lane-planner/index.html');
 const APP_JS_PATH = path.join(ROOT, 'dashboard/lane-planner/app.js');
 const STYLE_CSS_PATH = path.join(ROOT, 'dashboard/lane-planner/style.css');
+const FIXTURES_DIR = path.join(ROOT, 'tests', 'fixtures', 'lane-planner');
 
 // Unicode escapes on purpose (never the literal character in this file):
 // em dash U+2014, en dash U+2013.
@@ -1315,6 +1317,159 @@ test('buildLayout (update mode): an unresolved import slot still gets a lane ent
   assert.ok(recognizedLane);
   assert.equal(recognizedLane.modelId, 'gpt-5.6-luna');
   assert.equal(recognizedLane.unresolved, undefined);
+});
+
+// =========================================================================
+// Wave 2 round 3 completion review finding H1: the round 2 fix
+// (layoutFromParsedPlan's own worktree/reviewTier/runtime/hygiene/
+// modelText/reviewersLine/runtimeRows carry-through, verified against the
+// real fixtures in tests/lane-planner-generator.test.js) lived only in
+// generator.js. app.js's own board never called it: loadPlanIntoBoard
+// parsed a plan with parsePlanLanes and dropped those fields into slots
+// that carried no room for them, and buildLanesForUpdateMode posted lanes
+// with none of them either, so importing a real plan through the live
+// page and writing it back rewrote every lane's setup block from scratch.
+// These tests exercise the page's own loadPlanIntoBoard/buildLayout path
+// end to end (not generator.js's layoutFromParsedPlan directly, which
+// wave 2's own tests already cover) against the same real wave2-plan.md
+// fixture, feeding the lanes it produces to renderLanesPatch exactly as
+// the Preview/Write flow does.
+// =========================================================================
+
+function lanesSectionOf(text) {
+  const lines = text.split('\n');
+  const start = lines.findIndex((line) => /^## Lanes\s*$/.test(line));
+  assert.notStrictEqual(start, -1, 'expected a "## Lanes" heading in the fixture');
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^## /.test(lines[i])) {
+      end = i;
+      break;
+    }
+  }
+  return lines.slice(start, end).join('\n');
+}
+
+/** Loads `fixtureName` into a fresh app's board exactly as the real "Load
+ * this plan into the board" journey does (parse, stash existingPlanLanes
+ * for update-mode id matching, loadPlanIntoBoard with the raw text so
+ * M1's plan id extraction also runs, then switch to update mode), and
+ * returns the fixture's own text alongside the loaded app. */
+async function loadFixtureIntoFreshApp(fixtureName) {
+  const fixturePath = path.join(FIXTURES_DIR, fixtureName);
+  const originalText = fs.readFileSync(fixturePath, 'utf8');
+  const app = await freshApp();
+  const parsed = app.parsePlanLanes(originalText);
+  assert.deepEqual(parsed.warnings, [], `expected no parse warnings for ${fixtureName}`);
+  app.state.existingPlanPath = `/Users/anthony/Projects/docs/PLAN-${fixtureName.replace(/-plan\.md$/, '')}.md`;
+  app.state.existingPlanLanes = parsed.lanes.map((l) => ({ id: l.id, title: l.title }));
+  app.loadPlanIntoBoard(parsed, originalText);
+  app.state.mode = 'update';
+  app.state.targetDocsDir = '/Users/anthony/Projects/docs';
+  return { app, originalText };
+}
+
+test('finding H1: importing the real wave 2 plan through the page\'s own loadPlanIntoBoard/buildLanesForUpdateMode patches back with zero changed lines in the Lanes section', async () => {
+  const { app, originalText } = await loadFixtureIntoFreshApp('wave2-plan.md');
+
+  const layout = app.toApiLayout(app.buildLayout());
+  const { text: patchedText, report } = renderLanesPatch(originalText, layout);
+
+  assert.strictEqual(
+    lanesSectionOf(patchedText),
+    lanesSectionOf(originalText),
+    'expected zero changed lines in the Lanes section on an unedited page round trip',
+  );
+  assert.deepStrictEqual(report.flaggedMissing, []);
+  assert.deepStrictEqual(report.appended, []);
+  assert.deepStrictEqual(report.unresolved, []);
+});
+
+test('finding H1: importing the real lane planner follow-ups plan through the page\'s own board also patches back with zero changed lines in the Lanes section', async () => {
+  const { app, originalText } = await loadFixtureIntoFreshApp('followups-plan.md');
+
+  const layout = app.toApiLayout(app.buildLayout());
+  const { text: patchedText, report } = renderLanesPatch(originalText, layout);
+
+  assert.strictEqual(
+    lanesSectionOf(patchedText),
+    lanesSectionOf(originalText),
+    'expected zero changed lines in the Lanes section on an unedited page round trip',
+  );
+  assert.deepStrictEqual(report.flaggedMissing, []);
+  assert.deepStrictEqual(report.appended, []);
+  assert.deepStrictEqual(report.unresolved, []);
+});
+
+test('finding H1: editing one imported lane\'s effort on the board changes only that lane\'s Setup line and its own runtime row; every other line in the Lanes section, including every other lane, stays byte identical', async () => {
+  const { app, originalText } = await loadFixtureIntoFreshApp('wave2-plan.md');
+
+  // Lane 1 ("Plan parser"): Setup: Gemini 3.8 Flash (High) · high
+  // (fallback: Sonnet 5 · high) · Lane: Antigravity · Review: controller.
+  const targetSlot = app.state.slots.writer.find((s) => s.assigned && s.assigned.title === 'Plan parser');
+  assert.ok(targetSlot, 'expected to find the imported "Plan parser" writer slot');
+  assert.equal(targetSlot.assigned.modelId, 'gemini-3.8-flash');
+  assert.equal(targetSlot.assigned.effort, 'high');
+  targetSlot.assigned.effort = 'medium';
+
+  const layout = app.toApiLayout(app.buildLayout());
+  const { text: patchedText } = renderLanesPatch(originalText, layout);
+
+  const originalLines = lanesSectionOf(originalText).split('\n');
+  const patchedLines = lanesSectionOf(patchedText).split('\n');
+  assert.equal(patchedLines.length, originalLines.length, 'an effort edit must not add or remove any line');
+
+  const changedIndexes = [];
+  for (let i = 0; i < originalLines.length; i++) {
+    if (originalLines[i] !== patchedLines[i]) changedIndexes.push(i);
+  }
+  assert.ok(changedIndexes.length > 0, 'expected at least the Setup line to change');
+  for (const i of changedIndexes) {
+    assert.match(
+      originalLines[i],
+      /^(Setup:|  Antigravity:)/,
+      `expected only Lane 1's Setup line or its own Antigravity runtime row to change, but this line did: ${JSON.stringify(originalLines[i])}`,
+    );
+  }
+  const patchedSetupLine = patchedLines.find((l) => l.startsWith('Setup: Gemini 3.8 Flash'));
+  assert.ok(patchedSetupLine, 'expected Lane 1\'s Setup line to still name Gemini 3.8 Flash');
+  assert.match(patchedSetupLine, /medium/, 'expected the edited effort to reach the patched Setup line');
+  // Lane 1's own fallback, unaffected by the effort edit, still survives.
+  assert.match(patchedSetupLine, /fallback: Sonnet 5 · high/);
+});
+
+test('finding M1: loadPlanIntoBoard imports the plan id the file\'s own docs/runs reference names, not the id its filename would suggest', async () => {
+  // Round 3 completion review finding M1: PLAN-lane-planner-wave2.md's
+  // own filename suggests plan id "lane-planner-wave2", but its real
+  // record tree (named in every lane's own "Read first" line and the
+  // Kickoff section) is "2026-09-06-lane-planner-wave2" - a different
+  // id, since the run tree is stamped with the date the plan was written.
+  // Writing to the filename-derived id would show a Write dialog pointed
+  // at a record tree that does not exist and create a second, empty one.
+  const wave2Text = fs.readFileSync(path.join(FIXTURES_DIR, 'wave2-plan.md'), 'utf8');
+  const app1 = await freshApp();
+  app1.state.existingPlanPath = '/Users/anthony/Projects/docs/PLAN-lane-planner-wave2.md';
+  app1.loadPlanIntoBoard(app1.parsePlanLanes(wave2Text), wave2Text);
+  assert.equal(app1.state.planId, '2026-09-06-lane-planner-wave2');
+  assert.equal(app1.state.planIdEdited, true);
+
+  // followups-plan.md states its id outright ("Defaulted and immaterial:
+  // plan id 2026-09-06-lane-planner-followups"), which must win the same
+  // way.
+  const followupsText = fs.readFileSync(path.join(FIXTURES_DIR, 'followups-plan.md'), 'utf8');
+  const app2 = await freshApp();
+  app2.state.existingPlanPath = '/Users/anthony/Projects/docs/PLAN-lane-planner-followups.md';
+  app2.loadPlanIntoBoard(app2.parsePlanLanes(followupsText), followupsText);
+  assert.equal(app2.state.planId, '2026-09-06-lane-planner-followups');
+  assert.equal(app2.state.planIdEdited, true);
+});
+
+test('finding M1: loadPlanIntoBoard still falls back to the filename-derived plan id when no planText is passed (back compatible with the existing H-A behavior)', async () => {
+  const app = await freshApp();
+  app.state.existingPlanPath = '/Users/anthony/Projects/docs/PLAN-lane-planner-wave2.md';
+  app.loadPlanIntoBoard({ title: 'Lane Planner', lanes: [] });
+  assert.equal(app.state.planId, 'lane-planner-wave2');
+  assert.equal(app.state.planIdEdited, true);
 });
 
 test('renderSlot source carries a visible "model not recognized" note for an unresolved slot', () => {

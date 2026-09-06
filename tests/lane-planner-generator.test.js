@@ -1546,6 +1546,102 @@ test('renderWorkOrder for an ordinary writer lane keeps the exact worktree-based
 });
 
 // ---------------------------------------------------------------------
+// Wave 1 round 7 finding 1 (2026-09-06 completion review): worktreePathFor
+// now renders an imported lane's own Worktree line verbatim (finding
+// H-A), so a writer lane whose plan names a "shared, single writer
+// (...)" note - real prose, not a shell path - reached
+// whereYouAreLocationLineFor's cd sentence unchanged. cdTargetFor falls
+// back to the project root for that shape, or the standard per-lane
+// worktree path for anything else not already absolute, while the
+// displayed "Working location:" text and the plan's own Worktree: line
+// both keep the verbatim note.
+// ---------------------------------------------------------------------
+
+test('finding 1 (wave 1 round 7): a shared-worktree writer lane imported from the real follow-ups plan (Lane 4) gets an absolute cd target while its Working location text and patched Worktree line stay the verbatim note', () => {
+  const fixturePath = join(FIXTURES_DIR, 'followups-plan.md');
+  const originalText = readFileSync(fixturePath, 'utf8');
+  const parsed = parsePlanLanes(originalText);
+  const layout = layoutFromParsedPlan(parsed, {
+    existingPlanPath: fixturePath,
+    targetDocsDir: '/Users/anthony/Projects/docs',
+  });
+  const lane = layout.lanes.find((l) => l.id === 'L4');
+  assert.ok(lane, 'expected Lane 4 in the follow-ups fixture');
+  assert.equal(lane.role, 'writer');
+  assert.match(lane.worktree, /^shared, single writer\b/, 'expected Lane 4\'s own verbatim shared-writer note');
+
+  const runTreePath = '/Users/anthony/Projects/docs/runs/2026-09-06-lane-planner-followups';
+  const order = renderWorkOrder(layout, lane, '/Users/anthony/Projects/docs/PLAN-lane-planner-followups.md', runTreePath);
+
+  const locationLine = order.split('\n').find((l) => l.startsWith('- Working location:'));
+  assert.ok(locationLine, 'expected a Working location bullet');
+  // The displayed location still names the real, verbatim note.
+  assert.match(locationLine, /^- Working location: shared, single writer \(\/Users\/anthony\/\.claude on main/);
+  // The cd target inside it is a real absolute path, not the prose note.
+  const cdMatch = /`cd (.+?) &&`/.exec(locationLine);
+  assert.ok(cdMatch, 'expected a `cd <path> &&` command in the location line');
+  assert.ok(cdMatch[1].startsWith('/'), `expected an absolute cd target, got: ${cdMatch[1]}`);
+  assert.equal(cdMatch[1], '/Users/anthony/Projects', 'expected the project root as the fallback cd target');
+  assert.ok(!order.includes('cd shared, single writer'), 'the cd target itself must never be the prose note');
+
+  // The plan's own Worktree: line for Lane 4 is untouched by a patch.
+  const { text: patchedText } = renderLanesPatch(originalText, layout);
+  const originalWorktreeLine = originalText
+    .split('\n')
+    .find((l) => l === 'Worktree: shared, single writer (/Users/anthony/.claude on main, claude-config repo; pre-existing dirty settings.json and scheduled-tasks/ left alone)');
+  assert.ok(originalWorktreeLine, 'expected to find Lane 4\'s exact original Worktree line in the fixture');
+  assert.ok(patchedText.includes(originalWorktreeLine), 'expected Lane 4\'s Worktree line to patch back byte identical');
+});
+
+// ---------------------------------------------------------------------
+// Wave 1 round 7 finding 2 (2026-09-06 completion review): workOrderIntroFor
+// used to key its read-only branch on `lane.readOnly` alone, while Hard
+// rule 1 (workOrderPreambleFor) and the In scope line (inScopeLineFor)
+// both key the same distinction on `lane.role`. layoutFromParsedPlan only
+// ever sets `readOnly` for a critic lane (never a researcher), so an
+// imported researcher lane got the plain "implementation writer" intro
+// sitting above its own researcher-worded Hard rule 1 and In scope line.
+// ---------------------------------------------------------------------
+
+test('finding 2 (wave 1 round 7): renderWorkOrder gives a researcher lane the researcher intro even when it carries no readOnly flag, matching Hard rule 1 and the In scope line', () => {
+  // Shaped exactly as layoutFromParsedPlan leaves a reconstructed
+  // researcher lane: role researcher, no readOnly field at all (only a
+  // critic gets that field set - see layoutFromParsedPlan's own note).
+  const layout = {
+    schemaVersion: 1,
+    title: 'Lane Planner',
+    planId: '2026-09-06-test',
+    targetDocsDir: '/Users/anthony/Projects/docs',
+    mode: 'update',
+    existingPlanPath: '/Users/anthony/Projects/docs/PLAN-test.md',
+    runner: 'coordinator',
+    coordinator: { modelId: 'fable-5-1' },
+    lanes: [
+      { id: 'L2', role: 'researcher', title: 'Live pool research', modelId: 'gemini-3.8-flash', effort: 'high', dependsOn: [] },
+    ],
+    overrides: [],
+  };
+  const lane = layout.lanes[0];
+  const runTreePath = '/Users/anthony/Projects/docs/runs/2026-09-06-test';
+
+  const text = renderWorkOrder(layout, lane, '/a/PLAN.md', runTreePath);
+
+  assert.ok(
+    text.includes('You are the researcher for Lane 2. You run as the lane\'s declared researcher. Read this whole order before you begin.'),
+    'expected the researcher intro even though this lane carries no readOnly flag'
+  );
+  assert.ok(!text.includes('implementation writer'), 'must never fall through to the plain writer intro');
+  assert.ok(
+    text.includes(`1. Write only your own ${runTreePath}/lanes/L2.md research notes file. Everything else is protected.`),
+    'expected Hard rule 1 to still name the research notes file'
+  );
+  assert.ok(
+    text.includes(`- In scope: only your own ${runTreePath}/lanes/L2.md research notes file`),
+    'expected the In scope line to name the same research notes file as the intro and Hard rule 1'
+  );
+});
+
+// ---------------------------------------------------------------------
 // Finding B (wave 1 round 5, 2026-09-06 completion review): a critic,
 // researcher, or integration lane renders no allowlist block, so Hard
 // rule 1 and the "In scope" envelope line must not point at one.

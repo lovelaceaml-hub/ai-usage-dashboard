@@ -224,6 +224,19 @@ function dependsOnLineFor(lane) {
  * gets the standard `/Users/anthony/.claude/worktrees/<planId>/<laneId>`
  * path the coordinator creates before launch.
  */
+/**
+ * The standard, coordinator-created worktree path for a lane with no
+ * verbatim Worktree line of its own: `/Users/anthony/.claude/worktrees/
+ * <planId>/<laneId>`. Extracted out of worktreePathFor's own fallback
+ * branch so cdTargetFor below can reuse the exact same computation as
+ * its own last-resort cd target without duplicating the planId
+ * defaulting logic in two places.
+ */
+function computedWorktreePathFor(layout, lane) {
+  const planId = layout && layout.planId ? layout.planId : 'plan';
+  return `/Users/anthony/.claude/worktrees/${planId}/${lane.id}`;
+}
+
 function worktreePathFor(layout, lane) {
   // Wave 2 finding H-A: a lane carried in from layoutFromParsedPlan
   // names its real Worktree line verbatim (a custom "shared, single
@@ -235,8 +248,33 @@ function worktreePathFor(layout, lane) {
   if (lane.worktree) return lane.worktree;
   if (lane.readOnly) return 'none (read-only)';
   if (lane.role === ROLES.INTEGRATION) return 'shared, single writer';
-  const planId = layout && layout.planId ? layout.planId : 'plan';
-  return `/Users/anthony/.claude/worktrees/${planId}/${lane.id}`;
+  return computedWorktreePathFor(layout, lane);
+}
+
+/**
+ * Wave 1 round 7 finding (2026-09-06 completion review): worktreePathFor
+ * now renders a lane's own Worktree line verbatim when the plan names
+ * one (see its own note above), so an ordinary writer lane's hand
+ * written "shared, single writer (...)" note - real prose describing a
+ * live repository, not a shell path - could reach
+ * whereYouAreLocationLineFor as `worktreePath` and get pasted straight
+ * into "cd ... &&", which is not a command any shell can run. The
+ * "Working location: <worktreePath>" text there always keeps that
+ * verbatim note (it is still the accurate answer to "where is this
+ * lane's work"); only the cd target itself falls back to a real
+ * absolute path whenever `worktreePath` is not already one: the
+ * project root for a "shared, single writer" note (an ordinary writer
+ * lane editing a live repository in place, the same fallback the
+ * integration branch in whereYouAreLocationLineFor already uses), or
+ * the standard per-lane worktree path (`computedWorktreePathFor`) for
+ * anything else unrecognized.
+ */
+function cdTargetFor(layout, lane, worktreePath) {
+  if (typeof worktreePath === 'string' && worktreePath.startsWith('/')) return worktreePath;
+  if (typeof worktreePath === 'string' && /^shared, single writer\b/.test(worktreePath)) {
+    return projectRootFor(layout) || computedWorktreePathFor(layout, lane);
+  }
+  return computedWorktreePathFor(layout, lane);
 }
 
 /**
@@ -257,9 +295,23 @@ function readOnlyOutputWordFor(lane) {
  * integration lane is told it is the single writer allowed to merge,
  * commit, and deploy; every other lane keeps the original sentence,
  * unchanged.
+ *
+ * Wave 1 round 7 finding (2026-09-06 completion review): this used to
+ * key the read-only branch on `lane.readOnly` alone, while Hard rule 1
+ * (workOrderPreambleFor's ruleOne) and the In scope line
+ * (inScopeLineFor) both key the same distinction on `lane.role`, and
+ * layoutFromParsedPlan only ever sets `readOnly` for a critic (never for
+ * a researcher). An imported researcher lane therefore had `readOnly`
+ * unset and fell through to the plain "implementation writer" sentence
+ * above its own researcher-worded Hard rule 1 and In scope line - a
+ * mismatched pair of sentences in the same order. Checking `lane.role
+ * === ROLES.RESEARCHER` as well now catches that lane the same way the
+ * other two functions already do, without changing anything for a
+ * freshly built critic lane (which still sets `readOnly` itself) or any
+ * lane this branch already covered correctly.
  */
 function workOrderIntroFor(lane, number) {
-  if (lane.readOnly) {
+  if (lane.readOnly || lane.role === ROLES.RESEARCHER) {
     const roleWord = lane.role === ROLES.CRITIC ? 'critic' : 'researcher';
     return `You are the ${roleWord} for Lane ${number}. You run as the lane's declared ${roleWord}. Read this whole order before you begin.`;
   }
@@ -289,7 +341,8 @@ function whereYouAreLocationLineFor(layout, lane, worktreePath, runTreePath, num
     const projectRoot = projectRootFor(layout) || worktreePath;
     return `- Working location: ${projectRoot}, the project root itself. You are the single writer there for this lane: use absolute paths for every read, write, and edit, and prefix every command with \`cd ${projectRoot} &&\`. You are the one lane allowed to merge, commit, and deploy.`;
   }
-  return `- Working location: ${worktreePath}. Your shell does not start there: use absolute paths for every read, write, and edit, and prefix every command with \`cd ${worktreePath} &&\`.`;
+  const cdTarget = cdTargetFor(layout, lane, worktreePath);
+  return `- Working location: ${worktreePath}. Your shell does not start there: use absolute paths for every read, write, and edit, and prefix every command with \`cd ${cdTarget} &&\`.`;
 }
 
 /**

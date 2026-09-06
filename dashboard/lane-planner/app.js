@@ -77,6 +77,45 @@ function planIdFromPath(pathStr) {
   return match ? match[1] : null;
 }
 
+const PLAN_TEXT_ID_SEGMENT = '[a-z0-9][a-z0-9-]*';
+
+/**
+ * Extracts the plan id a plan file's own text records, so an imported
+ * file's real record tree, not a guess derived from its filename, drives
+ * the Write dialog (finding M1, round 3 completion review: planIdFromPath
+ * derives an id from the file name alone, so a file named
+ * "PLAN-lane-planner-wave2.md" yields "lane-planner-wave2" even when the
+ * plan's real record tree is "2026-09-06-lane-planner-wave2" - a
+ * different id, since the run tree is stamped with the date the plan was
+ * written rather than named after the file). Tries three forms, in order
+ * of directness:
+ *
+ * 1. An explicit "plan id <id>" statement (a Decisions locked or
+ *    Defaulted-and-immaterial line, when the plan states one outright).
+ * 2. A "docs/runs/<id>/INDEX.md" reference: every lane's own "Read
+ *    first" line and the Kickoff section point at this plan's own run
+ *    tree INDEX, always with the same id, even for a plan with no
+ *    explicit statement.
+ * 3. A "docs/runs/<id>/lanes/" Record file reference, the same
+ *    per-lane pointer parsePlanLanes itself never needs to read.
+ *
+ * Returns null when none of the three appear anywhere in `text`, so the
+ * caller falls back to the file's own name (see planIdFromPath) - the
+ * only source for a plan that predates all of these conventions, or a
+ * hand written smoke-test fixture with neither.
+ */
+function planIdFromPlanText(text) {
+  const str = typeof text === 'string' ? text : '';
+  if (!str) return null;
+  const explicit = new RegExp(`plan id (${PLAN_TEXT_ID_SEGMENT})`, 'i').exec(str);
+  if (explicit) return explicit[1];
+  const indexRef = new RegExp(`docs/runs/(${PLAN_TEXT_ID_SEGMENT})/INDEX\\.md`).exec(str);
+  if (indexRef) return indexRef[1];
+  const recordRef = new RegExp(`docs/runs/(${PLAN_TEXT_ID_SEGMENT})/lanes/`).exec(str);
+  if (recordRef) return recordRef[1];
+  return null;
+}
+
 function todayStamp() {
   const d = new Date();
   const mm = String(d.getMonth() + 1).padStart(2, '0');
@@ -822,6 +861,20 @@ function defaultEffortFor(model) {
   return model.efforts.includes('high') ? 'high' : model.efforts[0];
 }
 
+/** The "Lane: <Runtime>" a given model id runs on, matching generator.js's
+ * own runtimeLabelFor exactly (that function is not exported, so this is
+ * kept in step by hand). Used only by attachOptionalFields (finding H1)
+ * to know which runtime row in an imported lane's stashed runtimeRows is
+ * this lane's own - the one row that must recompute fresh, rather than
+ * stay stashed, once a hand edit changes this slot's model or effort. */
+function runtimeLabelForModelId(modelId) {
+  const model = modelById(modelId);
+  if (!model) return 'Claude';
+  if (model.runtime === 'codex-dispatch') return 'Codex';
+  if (model.runtime === 'agy') return 'Antigravity';
+  return 'Claude';
+}
+
 const defaultCoordinator = coordinatorModels()[0] || { id: 'fable-5-1', efforts: ['high'] };
 
 const state = {
@@ -897,6 +950,76 @@ function attachOptionalFields(lane, slot) {
   }
   const agents = String(slot.assigned.agents || '').trim();
   if (agents) lane.agents = agents;
+  // Finding H1 (round 3 completion review): hand the slot's own stashed
+  // verbatim setup-block text back to the layout so a lane nothing has
+  // touched patches back byte identical (see importedSetupFieldsFrom and
+  // loadPlanIntoBoard). Worktree, Review tier, Hygiene, Reviewers line,
+  // and Depends on are independent of which model writes the lane, so
+  // they are copied whenever the slot carries them, whether or not the
+  // model or effort has since changed. modelText/runtime/runtimeRows
+  // encode a specific label and effort on a specific runtime, so they
+  // are copied only while the slot's current modelId and effort still
+  // match what was imported; once either changes, leaving them off lets
+  // setupBlockLines compute the Setup line and runtime rows fresh for
+  // the new model instead of showing stale text next to it.
+  const imported = slot.assigned.imported;
+  if (imported) {
+    if (imported.worktree) lane.worktree = imported.worktree;
+    if (imported.reviewTier) lane.reviewTier = imported.reviewTier;
+    if (imported.hygiene) lane.hygiene = imported.hygiene;
+    if (imported.reviewersLine) lane.reviewersLine = imported.reviewersLine;
+    if (Array.isArray(imported.dependsOn)) lane.dependsOn = [...imported.dependsOn];
+    const modelUnchanged = imported.modelId === slot.assigned.modelId && imported.effort === slot.assigned.effort;
+    if (modelUnchanged) {
+      if (imported.runtime) lane.runtime = imported.runtime;
+      if (imported.modelText) lane.modelText = imported.modelText;
+      if (imported.runtimeRows) lane.runtimeRows = { ...imported.runtimeRows };
+    } else if (imported.runtimeRows) {
+      // The model or effort changed: this lane's own current runtime's
+      // row must recompute fresh (setupBlockLines' own "<label> ·
+      // <effort>" form) rather than show the stale text the file had
+      // for the old model/effort, but every other runtime's row is
+      // independent hand written routing text - a different model's
+      // spill note, an availability caveat - with nothing to do with
+      // this lane's own model or effort, so those still survive
+      // untouched. Dropping only the current runtime's own key here
+      // lets setupBlockLines' per-runtime loop fall through to its
+      // fresh-generated branch for that one row while still preferring
+      // the kept verbatim text for the others.
+      const currentRuntime = runtimeLabelForModelId(slot.assigned.modelId);
+      const otherRows = { ...imported.runtimeRows };
+      delete otherRows[currentRuntime];
+      if (Object.keys(otherRows).length) lane.runtimeRows = otherRows;
+    }
+  }
+  return lane;
+}
+
+/** Finding H1: the integration lane's counterpart to attachOptionalFields.
+ * The board keeps no per-role slot for the integration lane (it lives on
+ * `state.integration` directly), so its own stashed verbatim setup-block
+ * fields (`state.integration.imported`, set by loadPlanIntoBoard) are
+ * handed back here instead, at both call sites that build its lane
+ * object (buildLanesForNewMode and buildLanesForUpdateMode). Worktree
+ * and the Reviewers line are copied whenever stashed, unconditional on
+ * model, the same as an ordinary slot; modelText and the runtime rows
+ * are copied only while the coordinator model this lane still names
+ * matches what was imported, so reassigning the coordinator model does
+ * not leave a stale Setup line label next to it. Hygiene is not
+ * repeated here: it already flows through `state.integration.hygiene`
+ * itself, set the same way at import time. Mutates and returns `lane`.
+ */
+function attachImportedIntegrationFields(lane) {
+  const imported = state.integration.imported;
+  if (!imported) return lane;
+  if (imported.worktree) lane.worktree = imported.worktree;
+  if (imported.reviewTier) lane.reviewTier = imported.reviewTier;
+  if (imported.reviewersLine) lane.reviewersLine = imported.reviewersLine;
+  if (imported.modelId === lane.modelId) {
+    if (imported.runtime) lane.runtime = imported.runtime;
+    if (imported.modelText) lane.modelText = imported.modelText;
+    if (imported.runtimeRows) lane.runtimeRows = { ...imported.runtimeRows };
+  }
   return lane;
 }
 
@@ -979,7 +1102,7 @@ function buildLanesForNewMode() {
 
   const integrationId = nextId();
   const dependsOn = lanes.map((l) => l.id);
-  lanes.push({
+  lanes.push(attachImportedIntegrationFields({
     id: integrationId,
     role: 'integration',
     title: 'Integration',
@@ -988,7 +1111,7 @@ function buildLanesForNewMode() {
     hygiene: state.integration.hygiene,
     dependsOn,
     _slotUid: 'integration',
-  });
+  }));
   return lanes;
 }
 
@@ -1114,7 +1237,7 @@ function buildLanesForUpdateMode() {
     integrationId = allocateNewId();
   }
   const dependsOn = lanes.map((l) => l.id);
-  lanes.push({
+  lanes.push(attachImportedIntegrationFields({
     id: integrationId,
     role: 'integration',
     title: 'Integration',
@@ -1123,7 +1246,7 @@ function buildLanesForUpdateMode() {
     hygiene: state.integration.hygiene,
     dependsOn,
     _slotUid: 'integration',
-  });
+  }));
   return lanes;
 }
 
@@ -1600,6 +1723,14 @@ function assignToSlot(uid, modelId) {
     reviewer: found.role === 'writer'
       ? (prev?.reviewer || { modelId: DEFAULTS.reviewer.modelId, effort: DEFAULTS.reviewer.effort })
       : undefined,
+    // Finding H1: an imported lane's Worktree, Review tier, Hygiene,
+    // Reviewers line, and Depends on text are independent of which model
+    // writes the lane, so reassigning the model here must not silently
+    // discard them (same reasoning as fallback/agents/reviewer above).
+    // attachOptionalFields itself detects the model/effort change against
+    // this carried-forward `imported.modelId`/`imported.effort` and skips
+    // reusing the now-stale modelText/runtime/runtimeRows.
+    imported: prev?.imported,
   };
   // A real model just landed on this slot, so it is no longer an
   // unresolved import (see loadPlanIntoBoard) - clear the flag so its
@@ -2719,7 +2850,42 @@ export function isBoardNotEmpty() {
   return hasCustomTitles;
 }
 
-export function loadPlanIntoBoard(parsed) {
+/**
+ * Wave 2 round 3 finding H1 (2026-09-06 completion review): a parsed
+ * lane's own verbatim Worktree, Review tier, runtime, Hygiene, Setup
+ * line model text, Reviewers line, per-runtime rows, and Depends on
+ * list (everything layoutFromParsedPlan already carries, so a
+ * generator-level round trip reproduces every one of them byte for
+ * byte) used to reach only that function - the board's own slot model
+ * dropped every one of them, so importing a plan through the page and
+ * writing it straight back rewrote every lane's setup block from
+ * scratch even though nothing was edited. Stashing them here, per slot
+ * (see loadPlanIntoBoard) and for the integration lane
+ * (state.integration.imported below), lets attachOptionalFields and
+ * buildLanesFor*Mode's integration entry hand them back to the layout
+ * whenever the slot still carries them, exactly as setupBlockLines,
+ * worktreePathFor, and reviewTierFor already prefer them over a fresh
+ * computation when present. `modelId`/`effort` are carried alongside so
+ * a later hand edit to either can be detected (see attachOptionalFields)
+ * and win over the stashed modelText/runtime/runtimeRows, which encode
+ * the model and effort this lane had when it was imported.
+ */
+function importedSetupFieldsFrom(lane) {
+  return {
+    modelId: lane.modelId || null,
+    effort: lane.effort || null,
+    worktree: lane.worktree || null,
+    reviewTier: lane.reviewTier || null,
+    runtime: lane.runtime || null,
+    hygiene: lane.hygiene || null,
+    modelText: lane.modelText || null,
+    reviewersLine: lane.reviewersLine || null,
+    runtimeRows: lane.runtimeRows && Object.keys(lane.runtimeRows).length ? { ...lane.runtimeRows } : null,
+    dependsOn: Array.isArray(lane.dependsOn) ? [...lane.dependsOn] : null,
+  };
+}
+
+export function loadPlanIntoBoard(parsed, planText) {
   state.slots = { critic: [], writer: [], researcher: [] };
   if (parsed.runner) state.runner = parsed.runner;
   // Wave 2 finding H-A (2026-09-06 completion review): this function
@@ -2728,11 +2894,15 @@ export function loadPlanIntoBoard(parsed) {
   // an earlier plan left behind) - and since buildLayout always sends
   // state.planId to the server as the layout's own planId, Preview then
   // rewrote every lane's Worktree line against that wrong id, pointing
-  // at a run tree that does not exist. Importing it from the file path
-  // the board just loaded (state.existingPlanPath, already set by the
-  // picker before this runs) and marking it edited keeps a later title
-  // edit from silently overwriting it again.
-  const importedPlanId = planIdFromPath(state.existingPlanPath);
+  // at a run tree that does not exist. Round 3 finding M1: a file's own
+  // name only coincidentally matches its real record tree id (a plan
+  // named "PLAN-lane-planner-wave2.md" whose run tree is actually
+  // "2026-09-06-lane-planner-wave2"), so the file's own text (see
+  // planIdFromPlanText) is tried first when it names an id, and the
+  // file name (planIdFromPath) is only the fallback for a plan with
+  // neither statement nor run tree reference. Marking it edited keeps
+  // a later title edit from silently overwriting it again.
+  const importedPlanId = planIdFromPlanText(planText) || planIdFromPath(state.existingPlanPath);
   if (importedPlanId) {
     state.planId = importedPlanId;
     state.planIdEdited = true;
@@ -2759,6 +2929,13 @@ export function loadPlanIntoBoard(parsed) {
       if (lane.modelId && modelById(lane.modelId)) {
         state.coordinatorModelId = lane.modelId;
       }
+      // Finding H1: stash the integration lane's own verbatim setup
+      // fields the same way an ordinary slot does below, so its Worktree,
+      // Reviewers, runtime rows, and Setup line text also round trip
+      // rather than being rebuilt from just modelId/completionReviewer/
+      // hygiene (see buildLanesForNewMode/buildLanesForUpdateMode's
+      // integration entry, which reads this back).
+      state.integration.imported = importedSetupFieldsFrom(lane);
       continue;
     }
 
@@ -2787,6 +2964,13 @@ export function loadPlanIntoBoard(parsed) {
         reviewer: lane.role === 'writer'
           ? (lane.reviewer ? { modelId: lane.reviewer.modelId, effort: lane.reviewer.effort } : { modelId: DEFAULTS.reviewer.modelId, effort: DEFAULTS.reviewer.effort })
           : undefined,
+        // Finding H1: the lane's own verbatim setup-block fields, handed
+        // back to the layout by attachOptionalFields when this slot is
+        // built into a lane again (see buildLanesForNewMode/
+        // buildLanesForUpdateMode), unless a later hand edit to the
+        // model or effort makes the stashed modelText/runtime/
+        // runtimeRows stale.
+        imported: importedSetupFieldsFrom(lane),
       };
     }
     state.slots[lane.role].push(slot);
@@ -3235,7 +3419,7 @@ function initWriteDialog() {
         return;
       }
     }
-    loadPlanIntoBoard(parsed);
+    loadPlanIntoBoard(parsed, markdown);
     // Coordinator ruling (2026-09-06 plan critique, unresolved imports):
     // remember this import's parse warnings so the Write dialog can both
     // show them (already handled below) and require the overwrite

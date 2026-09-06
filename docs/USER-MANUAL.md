@@ -348,7 +348,15 @@ https://anthonys-macbook-pro.tailb0b3c2.ts.net:8990/lane-planner.
 
 **Plan title and plan id:** the page has a Plan title field and a Plan id field. The plan
 id defaults to today's date plus a slug of the title, and you can still edit it by hand if
-you want something different.
+you want something different. Loading an existing plan onto the board fills in its real
+plan id for you: the page first looks for the id the file's own text already names (a
+"plan id ..." statement, or the id in its own `docs/runs/<id>/INDEX.md` reference), and
+only falls back to a guess from the file's name when the file states neither. This matters
+because a plan file is not always named after its own record tree: `PLAN-lane-planner-
+wave2.md`'s file name suggests plan id `lane-planner-wave2`, but that plan's real record
+tree is `2026-09-06-lane-planner-wave2`, since the run tree is stamped with the date the
+plan was written. Writing to the wrong, filename-guessed id would point the Write dialog
+at a record tree that does not exist and create a second, empty one alongside the real one.
 
 **The six steps:**
 
@@ -403,6 +411,14 @@ assigned to it: that empty slot shows a note that the model was not recognized a
 you to drop a new card on it. When an import leaves any lane like this, the write dialog
 lists it as a warning, and you must check the overwrite box before you can confirm the
 write, the same as when you are about to overwrite a file that already exists.
+
+Every other line the plan file already wrote for a lane, such as its Worktree, Review
+tier, Depends on, Reviewers, and Hygiene lines, its per-runtime routing rows, and its
+Setup line's own wording, comes along for the ride too and is written back exactly as
+it was for any lane you leave untouched: previewing or writing an imported plan with
+nothing changed produces no differences at all in that plan's Lanes section. Editing a
+slot's model or effort changes only that lane's Setup line and its own runtime row; the
+rest of that lane's setup block, and every other lane, is unaffected.
 
 **Fallback and Agents fields:** each filled slot also carries a Fallback model and effort
 picker and a free-text Agents field. Fallback is the model that takes over writing that
