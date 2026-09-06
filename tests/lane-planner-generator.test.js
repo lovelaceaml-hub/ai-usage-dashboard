@@ -835,7 +835,11 @@ test('renderLanesPatch preserves a matched lane\'s existing Setup line, runtime 
     'Worktree: /Users/anthony/.claude/worktrees/a-plan/L0',
     'Depends on: none',
     'Agents: one Sonnet 5 read-only Claude subagent',
-    'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=none',
+    // independent names the layout lane's own reviewer (Sonnet 5 ·
+    // high), matching finding D's fix in independentLineFor, so this
+    // Reviewers line is already exactly what a fresh render would
+    // produce and the "nothing needed to change" premise below holds.
+    'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=Claude/Sonnet 5 · high',
     'Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)',
     '',
     'Work order:',
@@ -1430,7 +1434,11 @@ test('renderWorkOrder renders the preamble, the lane block exactly as renderNewP
   assert.ok(text.includes('Setup: Gemini 3.8 Flash · high · Lane: Antigravity · Review: controller'));
   assert.ok(text.includes('  Antigravity: Gemini 3.8 Flash · high'));
   assert.ok(text.includes('Worktree: /Users/anthony/.claude/worktrees/2026-09-05-lane-planner-test/L1'));
-  assert.ok(text.includes('Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=none'));
+  // independent names the lane's own reviewer (Sonnet 5 · high),
+  // per finding D's fix in independentLineFor.
+  assert.ok(
+    text.includes('Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=Claude/Sonnet 5 · high')
+  );
   assert.ok(text.includes('Work order:\n\n(empty work-order stub, fill in before this lane runs)'));
 
   // The allowlist block.
@@ -1533,6 +1541,61 @@ test('renderWorkOrder for an ordinary writer lane keeps the exact worktree-based
     )
   );
   assert.ok(text.includes('2. Never run git commit, push, merge, checkout, stash, reset, worktree, or any deploy or restart command.'));
+  assert.ok(text.includes('1. Create or edit only the files in your allowlist block. Everything else is protected.'));
+  assert.ok(text.includes('- In scope: only the allowlisted files above'));
+});
+
+// ---------------------------------------------------------------------
+// Finding B (wave 1 round 5, 2026-09-06 completion review): a critic,
+// researcher, or integration lane renders no allowlist block, so Hard
+// rule 1 and the "In scope" envelope line must not point at one.
+// ---------------------------------------------------------------------
+
+test('renderWorkOrder for a read-only critic lane: Hard rule 1 and In scope name its own critique file, not the allowlist block', () => {
+  const layout = sampleLayout();
+  const lane = layout.lanes.find((l) => l.id === 'L0');
+  const runTreePath = '/Users/anthony/Projects/docs/runs/2026-09-05-lane-planner-test';
+
+  const text = renderWorkOrder(layout, lane, '/a/PLAN.md', runTreePath);
+
+  assert.ok(
+    text.includes(`1. Write only your own ${runTreePath}/lanes/L0.md critique file. Everything else is protected.`)
+  );
+  assert.ok(text.includes(`- In scope: only your own ${runTreePath}/lanes/L0.md critique file`));
+  assert.ok(!text.includes('1. Create or edit only the files in your allowlist block'));
+  assert.ok(!text.includes('In scope: only the allowlisted files above'));
+});
+
+test('renderWorkOrder for a read-only researcher lane: Hard rule 1 and In scope name its own research notes file', () => {
+  const layout = sampleLayout();
+  const lane = layout.lanes.find((l) => l.id === 'L2');
+  const runTreePath = '/Users/anthony/Projects/docs/runs/2026-09-05-lane-planner-test';
+
+  const text = renderWorkOrder(layout, lane, '/a/PLAN.md', runTreePath);
+
+  assert.ok(
+    text.includes(`1. Write only your own ${runTreePath}/lanes/L2.md research notes file. Everything else is protected.`)
+  );
+  assert.ok(text.includes(`- In scope: only your own ${runTreePath}/lanes/L2.md research notes file`));
+  assert.ok(!text.includes('1. Create or edit only the files in your allowlist block'));
+  assert.ok(!text.includes('In scope: only the allowlisted files above'));
+});
+
+test('renderWorkOrder for the integration lane: Hard rule 1 and In scope name the project root as the single writer merging the lane branches', () => {
+  const layout = sampleLayout();
+  const lane = layout.lanes.find((l) => l.id === 'L9');
+  const runTreePath = '/Users/anthony/Projects/docs/runs/2026-09-05-lane-planner-test';
+
+  const text = renderWorkOrder(layout, lane, '/a/PLAN.md', runTreePath);
+
+  assert.ok(
+    text.includes(
+      "1. You are the single writer in /Users/anthony/Projects, merging every lane's branch there. Everything else is protected."
+    )
+  );
+  assert.ok(text.includes('- In scope: /Users/anthony/Projects, as the single writer merging the lane branches'));
+  assert.ok(!text.includes('1. Create or edit only the files in your allowlist block'));
+  assert.ok(!text.includes('In scope: only the allowlisted files above'));
 });
 
 test('renderWorkOrder is deterministic: the same inputs render the same text on repeated calls', () => {
@@ -2464,6 +2527,62 @@ test('a writer lane with no reviewer and owned paths round-trips through renderN
     '/Users/anthony/Projects/docs/file-a.js',
     '/Users/anthony/Projects/docs/file-b.js',
   ]);
+});
+
+// ---------------------------------------------------------------------
+// Finding D (wave 2 L1, 2026-09-06 completion review): independentLineFor
+// only looked at completionReviewer, so a plan's own agreed independent
+// reviewer (captured into lane.reviewer by parsePlanLanes from the
+// Reviewers line's own independent= field) was silently rewritten to
+// "independent=none" on every re-patch, even though nothing was edited.
+// ---------------------------------------------------------------------
+
+test('parsePlanLanes then layoutFromParsedPlan then renderLanesPatch keeps a writer lane\'s Reviewers line byte identical when nothing was edited (finding D)', () => {
+  const existingText = [
+    '# A Plan',
+    '',
+    '## Lanes',
+    '',
+    'Runner: coordinator',
+    '',
+    '### Lane 0: Writer lane',
+    '',
+    'Setup: Sonnet 5 · high · Lane: Claude · Review: controller',
+    '  Claude: Sonnet 5 · high',
+    '  Codex: (not used for this lane)',
+    '  Antigravity: (not used for this lane)',
+    'Worktree: /Users/anthony/.claude/worktrees/a-plan/L0',
+    'Depends on: none',
+    'Agents: none',
+    'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=Claude/Opus 5 · high',
+    'Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)',
+    '',
+    'Work order:',
+    '1. Do the work.',
+    '',
+  ].join('\n');
+
+  const parsed = parsePlanLanes(existingText);
+  assert.deepStrictEqual(parsed.lanes[0].reviewer, { modelId: 'opus-5', effort: 'high' });
+
+  const layout = layoutFromParsedPlan(parsed, {
+    title: 'A Plan',
+    planId: 'a-plan',
+    targetDocsDir: '/Users/anthony/Projects/docs',
+    existingPlanPath: null,
+  });
+
+  const { text } = renderLanesPatch(existingText, layout);
+
+  // Before the fix this line was rewritten to "independent=none",
+  // dropping the plan's agreed independent reviewer even though
+  // nothing was actually edited.
+  assert.ok(
+    text.includes(
+      'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=Claude/Opus 5 · high'
+    )
+  );
+  assert.strictEqual(text, existingText);
 });
 
 test('parsePlanLanes derives a writer\'s reviewer from DEFAULTS when the controller line names no model and the Review: field says controller', () => {

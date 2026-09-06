@@ -41,7 +41,7 @@ Setup: Sonnet 5 · medium · Lane: Claude · Review: controller
 Worktree: /Users/anthony/.claude/worktrees/2026-09-05-sample-plan/L1
 Depends on: none
 Agents: none
-Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=none
+Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=Claude/Opus 5 · high
 Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)
 
 ```allowlist

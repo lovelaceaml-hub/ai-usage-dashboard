@@ -82,6 +82,19 @@ function projectRootFor(layout) {
  *   `laneRole` is optional and defaults to the ordinary forbidding
  *   text, which keeps `WORK_ORDER_PREAMBLE` below byte identical to
  *   what it has always rendered.
+ * - Hard rule 1 also depends on `laneRole` (wave 1 round 5 finding B,
+ *   2026-09-06 completion review): a critic or researcher lane never
+ *   renders an allowlist block at all (it is read-only, per
+ *   `readOnlyOutputWordFor`), and the integration lane's allowlist is
+ *   the whole project root rather than a fenced list, so telling
+ *   either "create or edit only the files in your allowlist block" is
+ *   a rule with nothing to point at. A critic's own rule 1 names its
+ *   own critique file as the one file it writes; a researcher's names
+ *   its research notes file the same way; the integration lane's
+ *   names the project root itself as what it owns, since it is the
+ *   single writer merging every lane's branch there. Every other lane
+ *   (an ordinary writer) keeps the original allowlist sentence, byte
+ *   identical to before this finding.
  */
 function workOrderPreambleFor(layout, runTreePath, laneId, laneRole) {
   const projectRoot = projectRootFor(layout);
@@ -93,10 +106,18 @@ function workOrderPreambleFor(layout, runTreePath, laneId, laneRole) {
     laneRole === ROLES.INTEGRATION
       ? `You are the one lane allowed to run git commit, push, merge, checkout, stash, reset, worktree, and deploy or restart commands: that is this lane's job, and every other lane is forbidden them.${collectorClause}`
       : `Never run git commit, push, merge, checkout, stash, reset, worktree, or any deploy or restart command.${collectorClause}`;
+  const ruleOne =
+    laneRole === ROLES.CRITIC
+      ? `Write only your own ${runTreePath}/lanes/${laneId}.md critique file. Everything else is protected.`
+      : laneRole === ROLES.RESEARCHER
+        ? `Write only your own ${runTreePath}/lanes/${laneId}.md research notes file. Everything else is protected.`
+        : laneRole === ROLES.INTEGRATION
+          ? `You are the single writer in ${projectRoot}, merging every lane's branch there. Everything else is protected.`
+          : 'Create or edit only the files in your allowlist block. Everything else is protected.';
 
   return generalizeWriterPhrase(`## Hard rules
 
-1. Create or edit only the files in your allowlist block. Everything else is protected.
+1. ${ruleOne}
 2. ${ruleTwo}
 3. Do not edit anything under ${runTreePath} except your own lanes/${laneId}.md record file.
 4. Never write the em dash (U+2014) or en dash (U+2013) into any file; the middle dot (U+00B7) is allowed and required in setup lines.
@@ -264,6 +285,31 @@ function whereYouAreLocationLineFor(layout, lane, worktreePath, runTreePath, num
 }
 
 /**
+ * The execution envelope's "In scope" bullet (wave 1 round 5 finding B,
+ * 2026-09-06 completion review): a critic, researcher, or integration
+ * lane renders no allowlist block (see `allowlistBlockLines` and
+ * `newLaneBlockLines`), so telling it "only the allowlisted files
+ * above" points at nothing. A critic's own scope is its critique file;
+ * a researcher's is its research notes file; the integration lane's is
+ * the project root it is the single writer for, merging the lane
+ * branches there. An ordinary writer lane keeps the original sentence,
+ * byte identical to before this finding.
+ */
+function inScopeLineFor(layout, lane, runTreePath, number) {
+  if (lane.role === ROLES.CRITIC) {
+    return `- In scope: only your own ${runTreePath}/lanes/L${number}.md critique file`;
+  }
+  if (lane.role === ROLES.RESEARCHER) {
+    return `- In scope: only your own ${runTreePath}/lanes/L${number}.md research notes file`;
+  }
+  if (lane.role === ROLES.INTEGRATION) {
+    const projectRoot = projectRootFor(layout);
+    return `- In scope: ${projectRoot}, as the single writer merging the lane branches`;
+  }
+  return '- In scope: only the allowlisted files above';
+}
+
+/**
  * Review: field. "controller + independent" when the lane carries a
  * completion reviewer (this is how the integration lane always
  * qualifies), "controller" when it carries an ordinary reviewer
@@ -285,9 +331,27 @@ function controllerLineFor(lane, layout) {
   return `Claude/${coordinatorLabel} reads the diff on landing`;
 }
 
+/**
+ * Wave 2 finding D (2026-09-06 completion review): parsePlanLanes
+ * captures a writer lane's own agreed independent reviewer as
+ * `lane.reviewer` (parsed from the Reviewers line's own `independent=`
+ * field, when that field names a real model rather than "none"), but
+ * this function used to look only at `lane.completionReviewer`, so
+ * reconstructing a layout from a parsed plan and patching it back in
+ * lost that agreed reviewer, rewriting the line to "independent=none"
+ * even though nothing was actually edited. `lane.completionReviewer`
+ * still wins first (that is how the integration lane's "controller +
+ * independent" tier always renders); `lane.reviewer` is now the
+ * fallback for every other lane that carries one with a real
+ * `modelId`, and "none" remains the result only when neither field
+ * names a model, exactly the prior behavior for that case.
+ */
 function independentLineFor(lane) {
   if (lane.completionReviewer && lane.completionReviewer.modelId) {
     return `Claude/${labelFor(lane.completionReviewer.modelId)} ${DOT} ${lane.completionReviewer.effort || 'high'}`;
+  }
+  if (lane.reviewer && lane.reviewer.modelId) {
+    return `Claude/${labelFor(lane.reviewer.modelId)} ${DOT} ${lane.reviewer.effort || 'high'}`;
   }
   return 'none';
 }
@@ -1335,7 +1399,7 @@ export function renderWorkOrder(layout, lane, planPath, runTreePath, options) {
   parts.push(`- Project / unit: ${title}: Lane ${number}: ${laneTitle}`);
   parts.push(`- Lane: ${runtimeLabel}`);
   parts.push(`- Read first: ${planPath}`);
-  parts.push('- In scope: only the allowlisted files above');
+  parts.push(inScopeLineFor(normalizedLayout, lane, runTreePath, number));
   parts.push(`- Record file: ${runTreePath}/lanes/L${number}.md`);
 
   return parts.join('\n');
