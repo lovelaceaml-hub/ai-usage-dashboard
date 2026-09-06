@@ -30,7 +30,7 @@ try {
 }
 
 export function mountRunView(container, options) {
-  const opts = options || { fetchJson };
+  const opts = options || { fetchJson: runViewFetchJson };
   if (typeof runViewMountFn === 'function') {
     return runViewMountFn(container, opts);
   }
@@ -760,6 +760,28 @@ async function apiFetch(path, opts) {
 export async function fetchJson(path, opts) {
   const res = await apiFetch(path, opts);
   return { ...res, data: res.json };
+}
+
+/**
+ * Adapter for run-view.js, whose fetcher contract is "resolve with the JSON
+ * body, reject on a non-2xx or network failure". The page's own fetchJson
+ * returns an envelope ({ ok, status, json, data, networkError }) instead,
+ * and handing that envelope straight to the run view made every run tree
+ * render as "No lanes found" (integration walkthrough, 2026-09-07).
+ */
+export async function runViewFetchJson(path, opts) {
+  const res = await fetchJson(path, opts);
+  if (res.networkError) {
+    throw new Error('network error');
+  }
+  if (!res.ok) {
+    const msg = (res.data && res.data.error) || `HTTP ${res.status}`;
+    const err = new Error(msg);
+    // @ts-ignore
+    err.status = res.status;
+    throw err;
+  }
+  return res.data;
 }
 
 // ---------------------------------------------------------------------
@@ -3621,7 +3643,7 @@ async function boot() {
   if (runViewContainer) {
     try {
       const defaultRunTreePath = computeDefaultRunTreePath(state.targetDocsDir, state.planId);
-      mountRunView(runViewContainer, { fetchJson, defaultRunTreePath });
+      mountRunView(runViewContainer, { fetchJson: runViewFetchJson, defaultRunTreePath });
     } catch {
       // Graceful isolation
     }

@@ -1318,6 +1318,29 @@ test('mountRunView and fetchJson are callable and exportable', async () => {
   assert.throws(() => app.mountRunView(null), /container element is required/);
 });
 
+test('runViewFetchJson unwraps the page envelope into the run view fetcher contract', async () => {
+  // run-view.js expects fetchJson(url) to resolve with the JSON body and to
+  // reject on a non-2xx response. The page's fetchJson returns an envelope,
+  // so boot() must hand the run view this adapter (walkthrough finding,
+  // 2026-09-07: the envelope made every run tree render as "No lanes found").
+  const app = await freshApp();
+  assert.equal(typeof app.runViewFetchJson, 'function');
+  const realFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ lanes: [{ id: 'L1' }], logs: [] }) });
+    const body = await app.runViewFetchJson('/api/lane-planner/run?path=x');
+    assert.deepEqual(body, { lanes: [{ id: 'L1' }], logs: [] });
+
+    globalThis.fetch = async () => ({ ok: false, status: 404, json: async () => ({ error: 'run tree has no lanes directory' }) });
+    await assert.rejects(() => app.runViewFetchJson('/api/lane-planner/run?path=x'), /run tree has no lanes directory/);
+
+    globalThis.fetch = async () => { throw new Error('boom'); };
+    await assert.rejects(() => app.runViewFetchJson('/api/lane-planner/run?path=x'), /network error/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test('computeDefaultRunTreePath: <targetDocsDir>/runs/<planId> when both are present, else null', async () => {
   // Coordinator ruling (2026-09-06 plan critique, run view mount
   // contract): mountRunView(container, { fetchJson, defaultRunTreePath })
@@ -1340,8 +1363,8 @@ test('boot wires mountRunView with fetchJson and a computeDefaultRunTreePath-der
   const { js } = readAll();
   assert.match(
     js,
-    /mountRunView\(runViewContainer,\s*\{\s*fetchJson,\s*defaultRunTreePath\s*\}\)/,
-    'expected boot() to call mountRunView with { fetchJson, defaultRunTreePath }',
+    /mountRunView\(runViewContainer,\s*\{\s*fetchJson:\s*runViewFetchJson,\s*defaultRunTreePath\s*\}\)/,
+    'expected boot() to call mountRunView with { fetchJson: runViewFetchJson, defaultRunTreePath }',
   );
   assert.match(
     js,
