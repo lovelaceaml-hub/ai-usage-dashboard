@@ -13,8 +13,10 @@ import {
   renderKickoff,
   renderWorkOrder,
   WORK_ORDER_PREAMBLE,
+  parsePlanLanes,
+  layoutFromParsedPlan,
 } from '../dashboard/lane-planner/generator.js';
-import { PRESETS, ROLES } from '../dashboard/lane-planner/catalog.js';
+import { PRESETS, ROLES, DEFAULTS } from '../dashboard/lane-planner/catalog.js';
 
 const FIXTURES_DIR = join(fileURLToPath(new URL('.', import.meta.url)), 'fixtures', 'lane-planner');
 const NEW_RUN_TREE_SCRIPT = '/Users/anthony/.claude/scripts/new-run-tree.sh';
@@ -1438,3 +1440,454 @@ test('PRESETS "Last run shape" gives every writer slot a Sonnet 5 · high fallba
   const integration = preset.lanes.find((lane) => lane.role === ROLES.INTEGRATION);
   assert.strictEqual(integration.fallback, null);
 });
+
+// ---------------------------------------------------------------------
+// parsePlanLanes and layoutFromParsedPlan behavior tests
+// ---------------------------------------------------------------------
+
+test('parsePlanLanes parses the real Lane Planner plan fixture into six lanes with the right roles and no fenced samples', () => {
+  const text = readFileSync(REAL_PLAN_FIXTURE, 'utf8');
+  const parsed = parsePlanLanes(text);
+
+  assert.strictEqual(parsed.title, 'Lane Planner');
+  assert.strictEqual(parsed.runner, 'coordinator');
+  assert.deepStrictEqual(parsed.warnings, []);
+  assert.strictEqual(parsed.lanes.length, 6);
+
+  assert.deepStrictEqual(parsed.lanes.map((l) => l.id), ['L0', 'L1', 'L2', 'L3', 'L4', 'L5']);
+  assert.deepStrictEqual(parsed.lanes.map((l) => l.number), ['0', '1', '2', '3', '4', '5']);
+  assert.deepStrictEqual(
+    parsed.lanes.map((l) => l.role),
+    ['critic', 'writer', 'writer', 'writer', 'writer', 'integration']
+  );
+  assert.deepStrictEqual(
+    parsed.lanes.map((l) => l.modelId),
+    ['opus-5', 'gemini-3.8-flash', 'gemini-3.8-flash', 'gemini-3.8-flash', 'gemini-3.8-flash', 'fable-5-1']
+  );
+
+  // Assert no fenced samples (e.g. L<N>, Lane 7, Lane 9) were parsed
+  const allIds = parsed.lanes.map((l) => l.id);
+  assert.ok(!allIds.includes('L<N>'), 'fenced placeholder L<N> was parsed');
+  assert.ok(!allIds.includes('L7'), 'fenced example L7 was parsed');
+  assert.ok(!allIds.includes('L9'), 'fenced or appendix L9 was parsed');
+
+  // Verify Lane 0 (Critic)
+  const l0 = parsed.lanes[0];
+  assert.strictEqual(l0.id, 'L0');
+  assert.strictEqual(l0.title, 'Attack this plan');
+  assert.strictEqual(l0.role, 'critic');
+  assert.strictEqual(l0.modelId, 'opus-5');
+  assert.strictEqual(l0.effort, 'high');
+  assert.deepStrictEqual(l0.fallback, { modelId: 'opus-5', effort: 'xhigh' });
+  assert.strictEqual(l0.runtime, 'Claude');
+  assert.strictEqual(l0.reviewTier, 'none');
+  assert.strictEqual(l0.worktree, 'none (read-only)');
+  assert.deepStrictEqual(l0.dependsOn, []);
+  assert.strictEqual(l0.reviewer, null);
+  assert.strictEqual(l0.completionReviewer, null);
+  assert.strictEqual(l0.hasWorkOrder, true);
+
+  // Verify Lane 1 (Writer)
+  const l1 = parsed.lanes[1];
+  assert.strictEqual(l1.id, 'L1');
+  assert.strictEqual(l1.title, 'Plan generator and catalog');
+  assert.strictEqual(l1.role, 'writer');
+  assert.strictEqual(l1.modelId, 'gemini-3.8-flash');
+  assert.strictEqual(l1.effort, 'high');
+  assert.deepStrictEqual(l1.fallback, { modelId: 'sonnet-5', effort: 'high' });
+  assert.strictEqual(l1.runtime, 'Antigravity');
+  assert.strictEqual(l1.reviewTier, 'controller');
+  assert.deepStrictEqual(l1.reviewer, { modelId: 'opus-5', effort: 'high' });
+  assert.strictEqual(l1.completionReviewer, null);
+  assert.strictEqual(l1.hasWorkOrder, true);
+  assert.strictEqual(l1.ownedPaths.length, 6);
+  assert.ok(
+    l1.ownedPaths.includes(
+      '/Users/anthony/.claude/worktrees/2026-09-05-lane-planner/L1/dashboard/lane-planner/catalog.js'
+    )
+  );
+
+  // Verify Lane 5 (Integration)
+  const l5 = parsed.lanes[5];
+  assert.strictEqual(l5.id, 'L5');
+  assert.strictEqual(l5.title, 'Integration');
+  assert.strictEqual(l5.role, 'integration');
+  assert.strictEqual(l5.modelId, 'fable-5-1');
+  assert.strictEqual(l5.effort, 'high');
+  assert.deepStrictEqual(l5.fallback, { modelId: 'opus-5', effort: 'high' });
+  assert.strictEqual(l5.runtime, 'Claude');
+  assert.strictEqual(l5.reviewTier, 'controller + independent');
+  assert.deepStrictEqual(l5.completionReviewer, { modelId: 'opus-5', effort: 'high' });
+  assert.strictEqual(l5.reviewer, null);
+  assert.deepStrictEqual(l5.dependsOn, ['L0', 'L1', 'L2', 'L3', 'L4']);
+  assert.strictEqual(l5.hasWorkOrder, true);
+});
+
+test('round trip test: renderNewPlan then parsePlanLanes returns the same lanes (ids, models, efforts, fallbacks, dependsOn, ownedPaths)', () => {
+  const layout = {
+    schemaVersion: 1,
+    title: 'Round Trip Plan',
+    planId: 'round-trip-test',
+    targetDocsDir: '/Users/anthony/Projects/docs',
+    mode: 'new',
+    existingPlanPath: null,
+    runner: 'coordinator',
+    coordinator: { modelId: 'fable-5-1' },
+    lanes: [
+      {
+        id: 'L0',
+        role: 'critic',
+        title: 'Attack this plan',
+        modelId: 'opus-5',
+        effort: 'high',
+        readOnly: true,
+        dependsOn: [],
+        fallback: { modelId: 'sonnet-5', effort: 'high' },
+      },
+      {
+        id: 'L1',
+        role: 'writer',
+        title: 'First writer lane',
+        modelId: 'gemini-3.8-flash',
+        effort: 'high',
+        fallback: { modelId: 'sonnet-5', effort: 'high' },
+        ownedPaths: ['/Users/anthony/Projects/docs/file-a.js', '/Users/anthony/Projects/docs/file-b.js'],
+        reviewer: { modelId: 'sonnet-5', effort: 'high' },
+        dependsOn: [],
+      },
+      {
+        id: 'L2',
+        role: 'writer',
+        title: 'Second writer lane',
+        modelId: 'gpt-5.6-luna',
+        effort: 'high',
+        fallback: null,
+        ownedPaths: [],
+        reviewer: { modelId: 'sonnet-5', effort: 'high' },
+        dependsOn: ['L0'],
+      },
+      {
+        id: 'L3',
+        role: 'integration',
+        title: 'Integration',
+        modelId: 'fable-5-1',
+        effort: 'high',
+        fallback: null,
+        completionReviewer: { modelId: 'opus-5', effort: 'high' },
+        hygiene: 'gemini-3.8-flash-low',
+        dependsOn: ['L0', 'L1', 'L2'],
+      },
+    ],
+    overrides: [],
+  };
+
+  const planText = renderNewPlan(layout);
+  const parsed = parsePlanLanes(planText);
+
+  assert.strictEqual(parsed.title, 'Round Trip Plan');
+  assert.strictEqual(parsed.runner, 'coordinator');
+  assert.deepStrictEqual(parsed.warnings, []);
+  assert.strictEqual(parsed.lanes.length, 4);
+
+  // Exact fields required by acceptance criteria: ids, models, efforts, fallbacks, dependsOn, ownedPaths
+  assert.deepStrictEqual(
+    parsed.lanes.map((l) => l.id),
+    ['L0', 'L1', 'L2', 'L3']
+  );
+  assert.deepStrictEqual(
+    parsed.lanes.map((l) => l.modelId),
+    ['opus-5', 'gemini-3.8-flash', 'gpt-5.6-luna', 'fable-5-1']
+  );
+  assert.deepStrictEqual(
+    parsed.lanes.map((l) => l.effort),
+    ['high', 'high', 'high', 'high']
+  );
+  assert.deepStrictEqual(
+    parsed.lanes.map((l) => l.fallback),
+    [{ modelId: 'sonnet-5', effort: 'high' }, { modelId: 'sonnet-5', effort: 'high' }, null, null]
+  );
+  assert.deepStrictEqual(
+    parsed.lanes.map((l) => l.dependsOn),
+    [[], [], ['L0'], ['L0', 'L1', 'L2']]
+  );
+  assert.deepStrictEqual(
+    parsed.lanes.map((l) => l.ownedPaths),
+    [[], ['/Users/anthony/Projects/docs/file-a.js', '/Users/anthony/Projects/docs/file-b.js'], [], []]
+  );
+});
+
+test('layoutFromParsedPlan creates an update mode Layout JSON object preserving parsed lane ids', () => {
+  const layout = {
+    schemaVersion: 1,
+    title: 'Round Trip Plan',
+    planId: 'round-trip-test',
+    targetDocsDir: '/Users/anthony/Projects/docs',
+    mode: 'new',
+    existingPlanPath: null,
+    runner: 'coordinator',
+    coordinator: { modelId: 'fable-5-1' },
+    lanes: [
+      {
+        id: 'L0',
+        role: 'critic',
+        title: 'Attack this plan',
+        modelId: 'opus-5',
+        effort: 'high',
+        readOnly: true,
+        dependsOn: [],
+        fallback: null,
+      },
+      {
+        id: 'L1',
+        role: 'writer',
+        title: 'Writer lane',
+        modelId: 'gemini-3.8-flash',
+        effort: 'high',
+        fallback: { modelId: 'sonnet-5', effort: 'high' },
+        ownedPaths: ['/Users/anthony/Projects/docs/catalog.js'],
+        reviewer: { modelId: 'sonnet-5', effort: 'high' },
+        dependsOn: [],
+      },
+      {
+        id: 'L2',
+        role: 'integration',
+        title: 'Integration',
+        modelId: 'fable-5-1',
+        effort: 'high',
+        fallback: null,
+        completionReviewer: { modelId: 'opus-5', effort: 'high' },
+        hygiene: 'gemini-3.8-flash-low',
+        dependsOn: ['L0', 'L1'],
+      },
+    ],
+    overrides: [],
+  };
+
+  const planText = renderNewPlan(layout);
+  const parsed = parsePlanLanes(planText);
+
+  const targetPath = '/Users/anthony/Projects/docs/PLAN-round-trip-test.md';
+  const reconstructed = layoutFromParsedPlan(parsed, {
+    title: 'Custom Title',
+    planId: 'round-trip-test',
+    targetDocsDir: '/Users/anthony/Projects/docs',
+    existingPlanPath: targetPath,
+  });
+
+  assert.strictEqual(reconstructed.schemaVersion, 1);
+  assert.strictEqual(reconstructed.mode, 'update');
+  assert.strictEqual(reconstructed.title, 'Custom Title');
+  assert.strictEqual(reconstructed.planId, 'round-trip-test');
+  assert.strictEqual(reconstructed.targetDocsDir, '/Users/anthony/Projects/docs');
+  assert.strictEqual(reconstructed.existingPlanPath, targetPath);
+  assert.strictEqual(reconstructed.runner, 'coordinator');
+  assert.deepStrictEqual(reconstructed.coordinator, { modelId: 'fable-5-1' });
+  assert.deepStrictEqual(reconstructed.overrides, []);
+
+  assert.deepStrictEqual(
+    reconstructed.lanes.map((l) => l.id),
+    ['L0', 'L1', 'L2']
+  );
+  assert.strictEqual(reconstructed.lanes[0].readOnly, true);
+  assert.deepStrictEqual(reconstructed.lanes[1].ownedPaths, ['/Users/anthony/Projects/docs/catalog.js']);
+  assert.deepStrictEqual(reconstructed.lanes[1].fallback, { modelId: 'sonnet-5', effort: 'high' });
+  assert.strictEqual(reconstructed.lanes[2].role, 'integration');
+  assert.deepStrictEqual(reconstructed.lanes[2].completionReviewer, { modelId: 'opus-5', effort: 'high' });
+});
+
+test('parsePlanLanes maps unknown model labels to modelId null and pushes warnings', () => {
+  const planText = [
+    '# Test Unknown Model',
+    '',
+    '## Lanes',
+    '',
+    'Runner: coordinator',
+    '',
+    '### Lane 0: Mystery writer',
+    '',
+    'Setup: Super-Model-X · high · Lane: Claude · Review: controller',
+    '  Claude: Super-Model-X · high',
+    '  Codex: (not used for this lane)',
+    '  Antigravity: (not used for this lane)',
+    'Worktree: /Users/anthony/.claude/worktrees/test/L0',
+    'Depends on: none',
+    'Agents: none',
+    'Reviewers: controller=none; independent=none',
+    'Hygiene: none',
+    '',
+  ].join('\n');
+
+  const parsed = parsePlanLanes(planText);
+  assert.strictEqual(parsed.lanes.length, 1);
+  const lane = parsed.lanes[0];
+  assert.strictEqual(lane.id, 'L0');
+  assert.strictEqual(lane.modelId, null);
+  assert.strictEqual(lane.effort, 'high');
+  assert.strictEqual(lane.title, 'Mystery writer');
+  assert.ok(parsed.warnings.some((w) => w.includes('Super-Model-X')), 'missing warning about Super-Model-X');
+
+  const layout = layoutFromParsedPlan(parsed);
+  assert.strictEqual(layout.lanes[0].modelId, null);
+  assert.strictEqual(layout.lanes[0].title, 'Mystery writer');
+});
+
+test('parsePlanLanes handles unknown fallback models by setting fallback modelId null and warning', () => {
+  const planText = [
+    '# Test Unknown Fallback',
+    '',
+    '## Lanes',
+    '',
+    'Runner: coordinator',
+    '',
+    '### Lane 0: Writer with bad fallback',
+    '',
+    'Setup: Sonnet 5 · high (fallback: Mystery-Model · low) · Lane: Claude · Review: controller',
+    '  Claude: Sonnet 5 · high (fallback: Mystery-Model · low)',
+    '  Codex: (not used for this lane)',
+    '  Antigravity: (not used for this lane)',
+    'Worktree: /Users/anthony/.claude/worktrees/test/L0',
+    'Depends on: none',
+    'Agents: none',
+    'Reviewers: controller=none; independent=none',
+    'Hygiene: none',
+    '',
+  ].join('\n');
+
+  const parsed = parsePlanLanes(planText);
+  assert.strictEqual(parsed.lanes.length, 1);
+  const lane = parsed.lanes[0];
+  assert.strictEqual(lane.modelId, 'sonnet-5');
+  assert.deepStrictEqual(lane.fallback, { modelId: null, effort: 'low' });
+  assert.ok(parsed.warnings.some((w) => w.includes('Mystery-Model')), 'missing warning about Mystery-Model');
+});
+
+test('parsePlanLanes ignores fenced examples and appendix sections outside ## Lanes', () => {
+  const text = readFileSync(join(FIXTURES_DIR, 'fenced-and-appendix-plan.md'), 'utf8');
+  const parsed = parsePlanLanes(text);
+
+  assert.strictEqual(parsed.runner, 'fresh-chats');
+  assert.deepStrictEqual(parsed.lanes.map((l) => l.id), ['L0', 'L1']);
+
+  const allReported = parsed.lanes.map((l) => l.id);
+  assert.ok(!allReported.includes('L<N>'), 'fenced placeholder was parsed');
+  assert.ok(!allReported.includes('L7'), 'fenced example was parsed');
+  assert.ok(!allReported.includes('L9'), 'appendix lane was parsed');
+});
+
+test('parsePlanLanes role inference handles all four combinations correctly', () => {
+  const planText = [
+    '# Roles Test',
+    '',
+    '## Lanes',
+    '',
+    'Runner: coordinator',
+    '',
+    '### Lane 0: Attack this plan',
+    '',
+    'Setup: Opus 5 · high · Lane: Claude · Review: none',
+    'Worktree: /Users/anthony/.claude/worktrees/test/L0',
+    'Depends on: none',
+    '',
+    '### Lane 1: Custom title read-only',
+    '',
+    'Setup: Opus 5 · high · Lane: Claude · Review: none',
+    'Worktree: none (read-only)',
+    'Depends on: none',
+    '',
+    '### Lane 2: Ordinary writer',
+    '',
+    'Setup: Sonnet 5 · high · Lane: Claude · Review: controller',
+    'Worktree: /Users/anthony/.claude/worktrees/test/L2',
+    'Depends on: none',
+    '',
+    '### Lane 3: Integration',
+    '',
+    'Setup: Fable 5.1 · high · Lane: Claude · Review: controller + independent',
+    'Worktree: /Users/anthony/.claude/worktrees/test/L3',
+    'Depends on: L0, L1, L2',
+    '',
+    '### Lane 4: Custom title shared writer',
+    '',
+    'Setup: Fable 5.1 · high · Lane: Claude · Review: controller + independent',
+    'Worktree: shared, single writer',
+    'Depends on: L0, L1, L2, L3',
+    'Reviewers: controller=none; independent=Claude/Opus 5 · high',
+    '',
+  ].join('\n');
+
+  const parsed = parsePlanLanes(planText);
+  assert.strictEqual(parsed.lanes.length, 5);
+  assert.strictEqual(parsed.lanes[0].role, 'critic');
+  assert.strictEqual(parsed.lanes[1].role, 'critic');
+  assert.strictEqual(parsed.lanes[2].role, 'writer');
+  assert.strictEqual(parsed.lanes[3].role, 'integration');
+  assert.strictEqual(parsed.lanes[4].role, 'integration');
+});
+
+test('parsePlanLanes correctly detects hasWorkOrder false for empty stubs and true for real orders', () => {
+  const planText = [
+    '# Work Order Check',
+    '',
+    '## Lanes',
+    '',
+    'Runner: coordinator',
+    '',
+    '### Lane 0: Empty stub lane',
+    '',
+    'Setup: Sonnet 5 · high · Lane: Claude · Review: controller',
+    'Worktree: none (read-only)',
+    'Depends on: none',
+    '',
+    'Work order:',
+    '',
+    '(empty work-order stub, fill in before this lane runs)',
+    '',
+    '### Lane 1: Real order lane',
+    '',
+    'Setup: Sonnet 5 · high · Lane: Claude · Review: controller',
+    'Worktree: /Users/anthony/.claude/worktrees/test/L1',
+    'Depends on: none',
+    '',
+    'Work order:',
+    '1. Do the real work.',
+    '',
+    '### Lane 2: No work order section',
+    '',
+    'Setup: Sonnet 5 · high · Lane: Claude · Review: controller',
+    'Worktree: /Users/anthony/.claude/worktrees/test/L2',
+    'Depends on: none',
+    '',
+  ].join('\n');
+
+  const parsed = parsePlanLanes(planText);
+  assert.strictEqual(parsed.lanes[0].hasWorkOrder, false);
+  assert.strictEqual(parsed.lanes[1].hasWorkOrder, true);
+  assert.strictEqual(parsed.lanes[2].hasWorkOrder, false);
+});
+
+test('parsePlanLanes handles empty text and missing sections gracefully', () => {
+  const emptyParsed = parsePlanLanes('');
+  assert.strictEqual(emptyParsed.lanes.length, 0);
+  assert.strictEqual(emptyParsed.runner, null);
+  assert.ok(emptyParsed.warnings.length > 0);
+
+  const noLanesParsed = parsePlanLanes('# Just Title\n\nNo lanes here.');
+  assert.strictEqual(noLanesParsed.lanes.length, 0);
+  assert.strictEqual(noLanesParsed.runner, null);
+  assert.ok(noLanesParsed.warnings.some((w) => w.includes('No "## Lanes" section found')));
+});
+
+test('parsePlanLanes and layoutFromParsedPlan output never contains an em dash or an en dash', () => {
+  const text = readFileSync(REAL_PLAN_FIXTURE, 'utf8');
+  const parsed = parsePlanLanes(text);
+  assertNoEmOrEnDash(JSON.stringify(parsed), 'parsePlanLanes real plan JSON output');
+
+  const layout = layoutFromParsedPlan(parsed, {
+    title: 'Lane Planner',
+    planId: '2026-09-05-lane-planner',
+    targetDocsDir: '/Users/anthony/Projects/docs',
+    existingPlanPath: '/Users/anthony/Projects/docs/PLAN-lane-planner.md',
+  });
+  assertNoEmOrEnDash(JSON.stringify(layout), 'layoutFromParsedPlan JSON output');
+});
+
