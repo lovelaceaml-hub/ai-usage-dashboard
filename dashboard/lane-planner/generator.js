@@ -225,6 +225,14 @@ function dependsOnLineFor(lane) {
  * path the coordinator creates before launch.
  */
 function worktreePathFor(layout, lane) {
+  // Wave 2 finding H-A: a lane carried in from layoutFromParsedPlan
+  // names its real Worktree line verbatim (a custom "shared, single
+  // writer (...)" note, an exact worktree path already keyed to the
+  // plan it was written under, or the "none (read-only)" text), which
+  // is always the right answer for a lane nothing has edited - render
+  // it exactly rather than recomputing a path from the current
+  // layout's planId, which is only a guess for an imported lane.
+  if (lane.worktree) return lane.worktree;
   if (lane.readOnly) return 'none (read-only)';
   if (lane.role === ROLES.INTEGRATION) return 'shared, single writer';
   const planId = layout && layout.planId ? layout.planId : 'plan';
@@ -310,13 +318,26 @@ function inScopeLineFor(layout, lane, runTreePath, number) {
 }
 
 /**
- * Review: field. "controller + independent" when the lane carries a
- * completion reviewer (this is how the integration lane always
- * qualifies), "controller" when it carries an ordinary reviewer
- * (every writer lane, by Decisions locked item 5), and "none" for a
- * lane with neither (a read only critic or researcher).
+ * Review: field. A lane carried in from layoutFromParsedPlan names its
+ * real Review: text verbatim (`lane.reviewTier`) and that always wins,
+ * since it is what the file already says and nothing has necessarily
+ * changed just because a completion reviewer or reviewer object also
+ * happens to be attached (wave 2 finding H-A and M-B: two lanes in the
+ * real plan carry the same kind of independent-reviewer note yet one
+ * reads "controller" and the other "controller + independent" - a real
+ * authored distinction a derived tier can never recover, and is exactly
+ * what left a patched plan reading "Review: controller" above
+ * "independent=Claude/Opus 5 · high" before this field was carried
+ * through). Absent that (an ordinary lane built fresh on the board,
+ * never imported, where `lane.reviewer` is Decisions locked item 5's
+ * plain default single reviewer, not an independent one), the tier is
+ * derived exactly as before: "controller + independent" only when the
+ * lane carries a completion reviewer, "controller" when it carries an
+ * ordinary reviewer, and "none" for a lane with neither (a read only
+ * critic or researcher).
  */
 function reviewTierFor(lane) {
+  if (lane.reviewTier) return lane.reviewTier;
   if (lane.completionReviewer && lane.completionReviewer.modelId) return 'controller + independent';
   if (lane.reviewer && lane.reviewer.modelId) return 'controller';
   return 'none';
@@ -409,18 +430,33 @@ function setupBlockLines(lane, layout) {
   const model = findModel(lane.modelId);
   const label = model ? model.label : String(lane.modelId);
   const effort = lane.effort || 'high';
-  const runtimeLabel = runtimeLabelFor(model);
+  // Wave 2 finding H-A: a lane carried in from layoutFromParsedPlan
+  // names its own real "Lane:" runtime verbatim; preferring it over a
+  // fresh catalog lookup keeps a round trip byte identical even for a
+  // lane whose modelId maps to a runtime the file's own Setup line
+  // never disagreed with in the first place.
+  const runtimeLabel = lane.runtime || runtimeLabelFor(model);
   const reviewTier = reviewTierFor(lane);
   const fallbackSegment = fallbackSegmentFor(lane.fallback);
   const agentsText =
     lane.agents !== undefined && lane.agents !== null && lane.agents !== '' ? String(lane.agents) : 'none';
+  // A lane carried in from layoutFromParsedPlan also names the exact
+  // "<label> · <effort>" text its Setup line's primary model segment
+  // was written with; preferring it over a freshly relabeled
+  // "<catalog label> · <effort>" keeps a label alias (e.g. "Gemini 3.8
+  // Flash (High)") from being silently renormalized on every patch.
+  const mainSegment = lane.modelText || `${label} ${DOT} ${effort}`;
 
   const lines = [];
-  lines.push(
-    `Setup: ${label} ${DOT} ${effort}${fallbackSegment} ${DOT} Lane: ${runtimeLabel} ${DOT} Review: ${reviewTier}`
-  );
+  lines.push(`Setup: ${mainSegment}${fallbackSegment} ${DOT} Lane: ${runtimeLabel} ${DOT} Review: ${reviewTier}`);
   for (const runtime of ['Claude', 'Codex', 'Antigravity']) {
-    if (runtime === runtimeLabel) {
+    if (lane.runtimeRows && lane.runtimeRows[runtime] !== undefined) {
+      // The file's own raw row for this runtime (a per-runtime spill
+      // note, a packed alias id, or its own independent fallback) -
+      // never reproducible from the generic "label · effort" form
+      // below, so it is kept verbatim rather than regenerated.
+      lines.push(`  ${runtime}: ${lane.runtimeRows[runtime]}`);
+    } else if (runtime === runtimeLabel) {
       lines.push(`  ${runtime}: ${label} ${DOT} ${effort}${fallbackSegment}`);
     } else {
       lines.push(`  ${runtime}: (not used for this lane)`);
@@ -429,7 +465,14 @@ function setupBlockLines(lane, layout) {
   lines.push(`Worktree: ${worktreePathFor(layout, lane)}`);
   lines.push(`Depends on: ${dependsOnLineFor(lane)}`);
   lines.push(`Agents: ${agentsText}`);
-  lines.push(`Reviewers: controller=${controllerLineFor(lane, layout)}; independent=${independentLineFor(lane)}`);
+  // A lane carried in from layoutFromParsedPlan also names its exact
+  // "Reviewers:" line verbatim (controllerLineFor/independentLineFor
+  // synthesize only a generic sentence from a bare model id, never the
+  // qualifiers - "read-only on landing", "at Lane 6" - a hand written
+  // clause actually carries), so it is preferred when present.
+  const reviewersText =
+    lane.reviewersLine || `controller=${controllerLineFor(lane, layout)}; independent=${independentLineFor(lane)}`;
+  lines.push(`Reviewers: ${reviewersText}`);
   lines.push(`Hygiene: ${hygieneLineFor(lane)}`);
   return lines;
 }
@@ -691,7 +734,7 @@ function mergeSetupBlock(existingLines, lane, layout) {
   const { runtimeRows, keyedLines, extras } = parseExistingSetupRows(existingLines);
   const model = findModel(lane.modelId);
   const newLabel = model ? model.label : String(lane.modelId);
-  const ownRuntimeLabel = runtimeLabelFor(model);
+  const ownRuntimeLabel = lane.runtime || runtimeLabelFor(model);
 
   const existingRuntimeLabel = extractRuntimeLabelFromSetupLine(existingLines[0]);
   const runtimeSwitched = existingRuntimeLabel !== null && existingRuntimeLabel !== ownRuntimeLabel;
@@ -718,6 +761,13 @@ function mergeSetupBlock(existingLines, lane, layout) {
       return generatedRuntimeByLabel[runtime];
     }
     if (runtime === ownRuntimeLabel) {
+      if (lane.runtimeRows && lane.runtimeRows[runtime] !== undefined) {
+        // setupBlockLines already rendered this row from the lane's own
+        // carried raw text (see generatedRuntimeByLabel above), fallback
+        // segment included where the file had one; grafting again here
+        // would append it a second time.
+        return generatedRuntimeByLabel[runtime];
+      }
       const rowSegment = extractFallbackSegmentFromRuntimeRow(existingRow);
       return graftFallbackSegment(generatedRuntimeByLabel[runtime], rowSegment, false);
     }
@@ -1673,6 +1723,16 @@ export function parsePlanLanes(planText) {
     let runtime = null;
     let reviewTier = null;
     let unresolved = false;
+    // Wave 2 finding H-A (2026-09-06 completion review): the exact
+    // "<label> · <effort>" text the Setup line's primary model segment
+    // was written with (before the fallback parenthetical, before it is
+    // split into modelId/effort), captured so a round trip through
+    // layoutFromParsedPlan and back through setupBlockLines can render
+    // the Setup line and its own runtime row byte identical when
+    // nothing was edited, even for a label alias (e.g. "Gemini 3.8
+    // Flash (High)") that normalizes to a plainer canonical label on a
+    // freshly generated lane.
+    let modelText = null;
 
     if (setupIndex !== -1) {
       const setupContent = lines[setupIndex].replace(/^Setup:\s*/, '').trim();
@@ -1715,6 +1775,7 @@ export function parsePlanLanes(planText) {
           fallback = { modelId: fbId, effort: fbLabelEffort || fbEffortStr || 'high' };
         }
       }
+      modelText = mainModelText;
 
       // Parse main model and effort
       const lastDot = mainModelText.lastIndexOf(DOT) !== -1 ? mainModelText.lastIndexOf(DOT) : mainModelText.search(/[·•]/);
@@ -1746,6 +1807,13 @@ export function parsePlanLanes(planText) {
     let agents = null;
     let reviewersLine = null;
     let hygiene = null;
+    // Wave 2 finding H-A: the three indented runtime rows' own raw text
+    // (everything after "  <Runtime>: "), captured the same
+    // first-occurrence-wins way parseExistingSetupRows already does at
+    // merge time, so a round trip can render each row byte identical
+    // even when it carries a per-runtime spill note or fallback that
+    // setupBlockLines' own generated placeholder never reproduces.
+    const runtimeRowsRaw = {};
 
     for (let i = header.index + 1; i < boundary; i++) {
       if (fenced[i]) continue;
@@ -1765,6 +1833,11 @@ export function parsePlanLanes(planText) {
         reviewersLine = /^Reviewers:\s*(.*)$/.exec(line)[1].trim();
       } else if (/^Hygiene:\s*(.*)$/.test(line)) {
         hygiene = /^Hygiene:\s*(.*)$/.exec(line)[1].trim();
+      } else {
+        const rtMatch = /^\s+(Claude|Codex|Antigravity):\s*(.*)$/.exec(line);
+        if (rtMatch && !(rtMatch[1] in runtimeRowsRaw)) {
+          runtimeRowsRaw[rtMatch[1]] = rtMatch[2];
+        }
       }
     }
 
@@ -1892,6 +1965,9 @@ export function parsePlanLanes(planText) {
       ownedPaths,
       hasWorkOrder,
       unresolved,
+      modelText,
+      reviewersLine,
+      runtimeRows: runtimeRowsRaw,
     });
   }
 
@@ -1937,6 +2013,30 @@ export function layoutFromParsedPlan(
     if (lane.reviewer) {
       l.reviewer = { ...lane.reviewer };
     }
+    // Wave 2 finding H-A (2026-09-06 completion review): parsePlanLanes
+    // already captures a lane's worktree, review tier, runtime, and
+    // hygiene sentence correctly (see parsePlanLanes above), but this
+    // hand-off used to drop all four, so patching a layout built from
+    // this function back into the file rewrote every one of them from
+    // scratch - a fresh, computed "shouldn't have changed" value in
+    // place of what the file actually said. Carrying the raw parsed
+    // text forward here, for every role (not only integration), lets
+    // worktreePathFor, reviewTierFor, hygieneLineFor, and
+    // setupBlockLines below prefer it verbatim when present, so a round
+    // trip with nothing edited reproduces the original lines exactly.
+    // modelText and the raw runtimeRows/reviewersLine text are carried
+    // the same way and for the same reason: setupBlockLines' own
+    // generated forms (a canonical model label with no per-runtime
+    // spill note, a Reviewers line synthesized from just the reviewer
+    // model ids) never reproduce a hand written label alias, a
+    // per-runtime fallback, or a reviewer clause's own qualifiers.
+    l.worktree = lane.worktree || null;
+    l.reviewTier = lane.reviewTier || null;
+    l.runtime = lane.runtime || null;
+    l.hygiene = lane.hygiene || null;
+    l.modelText = lane.modelText || null;
+    l.reviewersLine = lane.reviewersLine || null;
+    l.runtimeRows = lane.runtimeRows && Object.keys(lane.runtimeRows).length ? { ...lane.runtimeRows } : null;
     if (lane.role === ROLES.CRITIC) {
       l.readOnly = true;
     } else if (lane.role === ROLES.INTEGRATION) {
@@ -1945,7 +2045,7 @@ export function layoutFromParsedPlan(
       } else {
         l.completionReviewer = { ...DEFAULTS.completionReviewer };
       }
-      l.hygiene = lane.hygiene || DEFAULTS.hygiene;
+      if (!l.hygiene) l.hygiene = DEFAULTS.hygiene;
     }
     if (lane.agents && lane.agents !== 'none') {
       l.agents = lane.agents;

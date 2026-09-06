@@ -63,6 +63,20 @@ function basenameOf(pathStr) {
   return parts[parts.length - 1] || String(pathStr || '');
 }
 
+/**
+ * Extracts the plan id a `PLAN-<id>.md` path's own filename carries
+ * ("lane-planner-wave2" from ".../PLAN-lane-planner-wave2.md"), or null
+ * when `pathStr` does not end in that exact filename shape. Used by
+ * loadPlanIntoBoard (wave 2 finding H-A, 2026-09-06 completion review)
+ * to import the real plan id a loaded file was named with, rather than
+ * leaving state.planId at whatever untouched default the session
+ * started with.
+ */
+function planIdFromPath(pathStr) {
+  const match = /^PLAN-(.+)\.md$/.exec(basenameOf(pathStr));
+  return match ? match[1] : null;
+}
+
 function todayStamp() {
   const d = new Date();
   const mm = String(d.getMonth() + 1).padStart(2, '0');
@@ -2708,6 +2722,24 @@ export function isBoardNotEmpty() {
 export function loadPlanIntoBoard(parsed) {
   state.slots = { critic: [], writer: [], researcher: [] };
   if (parsed.runner) state.runner = parsed.runner;
+  // Wave 2 finding H-A (2026-09-06 completion review): this function
+  // never imported the plan id at all, so state.planId stayed at
+  // whatever untouched default the session started with (or whatever
+  // an earlier plan left behind) - and since buildLayout always sends
+  // state.planId to the server as the layout's own planId, Preview then
+  // rewrote every lane's Worktree line against that wrong id, pointing
+  // at a run tree that does not exist. Importing it from the file path
+  // the board just loaded (state.existingPlanPath, already set by the
+  // picker before this runs) and marking it edited keeps a later title
+  // edit from silently overwriting it again.
+  const importedPlanId = planIdFromPath(state.existingPlanPath);
+  if (importedPlanId) {
+    state.planId = importedPlanId;
+    state.planIdEdited = true;
+    const idInput = /** @type {HTMLInputElement} */ (document.getElementById('plan-id-input'));
+    if (idInput) idInput.value = state.planId;
+    if (typeof syncPlanIdValidity === 'function') syncPlanIdValidity();
+  }
   if (parsed.title) {
     state.title = parsed.title;
     const titleInput = /** @type {HTMLInputElement} */ (document.getElementById('plan-title-input'));

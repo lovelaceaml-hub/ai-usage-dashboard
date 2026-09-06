@@ -2291,6 +2291,103 @@ test('parsePlanLanes and layoutFromParsedPlan output never contains an em dash o
 });
 
 // ---------------------------------------------------------------------
+// Wave 2 completion review findings H-A and M-B (2026-09-06): parsing a
+// real, fully written plan, turning it into a Layout JSON object with
+// layoutFromParsedPlan, and patching it straight back with
+// renderLanesPatch used to rewrite every lane's Worktree, Setup line,
+// runtime rows, Reviewers line, and Hygiene line from scratch, even
+// though nothing was edited - because layoutFromParsedPlan dropped the
+// worktree, reviewTier, runtime, and hygiene text parsePlanLanes had
+// already captured. These two real plan fixtures (copied verbatim from
+// /Users/anthony/Projects/docs) are the actual plans that surfaced the
+// bug: every lane in both carries its own Setup-line fallback, a
+// per-runtime routing row for all three runtimes, and a Reviewers line
+// with hand written qualifiers, so a naive fix that only patches the
+// four named fields without also preserving the model label, the
+// runtime rows, and the Reviewers line text would still show a diff
+// here.
+// ---------------------------------------------------------------------
+
+function lanesSectionOf(text) {
+  const lines = text.split('\n');
+  const start = lines.findIndex((line) => /^## Lanes\s*$/.test(line));
+  assert.notStrictEqual(start, -1, 'expected a "## Lanes" heading in the fixture');
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^## /.test(lines[i])) {
+      end = i;
+      break;
+    }
+  }
+  return lines.slice(start, end).join('\n');
+}
+
+function assertRoundTripsLanesSectionByteIdentical(fixturePath) {
+  const originalText = readFileSync(fixturePath, 'utf8');
+  const parsed = parsePlanLanes(originalText);
+  assert.deepStrictEqual(parsed.warnings, [], `expected no parse warnings for ${fixturePath}`);
+
+  const layout = layoutFromParsedPlan(parsed, {
+    existingPlanPath: fixturePath,
+    targetDocsDir: '/Users/anthony/Projects/docs',
+    // Deliberately not the plan's own real planId, and deliberately not
+    // matching any lane's actual Worktree path: a round trip with
+    // nothing edited must reproduce every Worktree, Setup, runtime row,
+    // Reviewers, and Hygiene line from the carried parsed text, never
+    // from a freshly computed path keyed to this planId.
+    planId: 'not-the-real-plan-id',
+  });
+
+  const { text: patchedText, report } = renderLanesPatch(originalText, layout);
+
+  const originalLanesSection = lanesSectionOf(originalText);
+  const patchedLanesSection = lanesSectionOf(patchedText);
+  assert.strictEqual(
+    patchedLanesSection,
+    originalLanesSection,
+    `expected zero changed lines in the Lanes section of ${fixturePath}`
+  );
+  assert.deepStrictEqual(report.flaggedMissing, []);
+  assert.deepStrictEqual(report.appended, []);
+  assert.deepStrictEqual(report.unresolved, []);
+  return { parsed, layout, patchedText };
+}
+
+test('renderLanesPatch round trip: the real wave 2 plan patches back with zero changed lines in the Lanes section', () => {
+  assertRoundTripsLanesSectionByteIdentical(join(FIXTURES_DIR, 'wave2-plan.md'));
+});
+
+test('renderLanesPatch round trip: the real lane planner follow-ups plan patches back with zero changed lines in the Lanes section', () => {
+  assertRoundTripsLanesSectionByteIdentical(join(FIXTURES_DIR, 'followups-plan.md'));
+});
+
+test('finding M-B: a lane\'s Review: tier is carried from the parsed reviewTier, not recomputed from its reviewer, so Lane 2 reads "controller + independent" and Lane 4 reads "controller" exactly as authored', () => {
+  const { layout } = (() => {
+    const fixturePath = join(FIXTURES_DIR, 'wave2-plan.md');
+    const originalText = readFileSync(fixturePath, 'utf8');
+    const parsed = parsePlanLanes(originalText);
+    const layout = layoutFromParsedPlan(parsed, { existingPlanPath: fixturePath, targetDocsDir: '/Users/anthony/Projects/docs' });
+    return { layout };
+  })();
+
+  const lane2 = layout.lanes.find((l) => l.id === 'L2');
+  const lane4 = layout.lanes.find((l) => l.id === 'L4');
+  assert.ok(lane2, 'expected Lane 2 in the parsed wave 2 plan');
+  assert.ok(lane4, 'expected Lane 4 in the parsed wave 2 plan');
+
+  // Both lanes carry an agreed independent reviewer (lane.reviewer), the
+  // exact shape that, before this fix, made reviewTierFor derive
+  // "controller" for every lane regardless of what the file's own
+  // Setup line actually said.
+  assert.ok(lane2.reviewer && lane2.reviewer.modelId, 'expected Lane 2 to carry an independent reviewer');
+  assert.strictEqual(lane2.reviewTier, 'controller + independent');
+
+  const { text: patched } = renderLanesPatch(readFileSync(join(FIXTURES_DIR, 'wave2-plan.md'), 'utf8'), layout);
+  assert.match(patched, /### Lane 2:[\s\S]*?\nSetup:[^\n]*Review: controller \+ independent\n/);
+  assert.match(patched, /### Lane 4:[\s\S]*?\nSetup:[^\n]*Review: controller\n/);
+});
+
+// ---------------------------------------------------------------------
 // Completion review round 2 corrections: label aliases (ruling 3),
 // unresolved model lanes (ruling 4), role inference (ruling 22), and
 // ownedPaths fence scanning (ruling 27).

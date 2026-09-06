@@ -124,7 +124,7 @@ const STYLES = `
 .lp-run-card__row { display: flex; gap: 0.35rem; font-size: 0.8rem; }
 .lp-run-card__row dt { font-weight: 600; margin: 0; }
 .lp-run-card__row dd { margin: 0; }
-.lp-run-card__warning { color: #B23B3B; font-size: 0.8rem; margin: 0.35rem 0 0; }
+.lp-run-card__warning { color: var(--danger); font-size: 0.8rem; margin: 0.35rem 0 0; }
 .lp-run-logs__heading { margin: 0 0 0.35rem; font-size: 0.9rem; }
 .lp-run-logs__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.25rem; }
 .lp-run-log__item { display: flex; gap: 0.5rem; align-items: baseline; font-size: 0.85rem; flex-wrap: wrap; }

@@ -531,6 +531,25 @@ test('accessibility: input, button, and error STYLES rules use shared theme toke
     assert.match(block, /\bcolor:\s*var\(--[\w-]+\)/, `${name} rule must set color from a var(--token)`);
     assert.ok(!/#[0-9A-Fa-f]{3,8}\b/.test(block), `${name} rule must not hard-code a hex color`);
   }
+
+  // Finding M-A, 2026-09-06 completion review: .lp-run-card__warning's
+  // own color was a plain #B23B3B - the light theme's own --danger
+  // value hard-coded, so it read at 3.04:1 against a dark page instead
+  // of following the theme like the error box's `color: var(--danger)`
+  // does. Rather than re-litigating that one rule by name whenever a
+  // future rule adds the same mistake, this scans the entire STYLES
+  // template literal (not just the three rules named above) for any
+  // hex color literal at all, in any color-ish declaration.
+  const stylesMatch = RUN_VIEW_SOURCE.match(/const STYLES = `([\s\S]*?)`;/);
+  assert.ok(stylesMatch, 'expected a STYLES template literal in run-view.js');
+  const colorDeclarations =
+    stylesMatch[1].match(/(?:^|[;{])\s*(?:color|background|border(?:-color)?)\s*:[^;}]*/gi) || [];
+  for (const declaration of colorDeclarations) {
+    assert.ok(
+      !/#[0-9A-Fa-f]{3,8}\b/.test(declaration),
+      `STYLES must not hard-code a hex color: "${declaration.trim()}"`
+    );
+  }
 });
 
 test('hygiene: run-view.js contains no em dash or en dash', () => {

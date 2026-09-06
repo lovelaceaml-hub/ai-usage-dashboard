@@ -325,9 +325,18 @@ a { color: var(--accent); }
 .lp-card__pool-pct {
   font-weight: 600;
 }
+/* Finding H-B (2026-09-06 completion review): opacity: 0.85 on top of
+   an already-small 0.65rem size measured as low as 3.50:1 against the
+   pool badge's own background (e.g. the 100 percent badge's danger
+   text on danger-soft in the light theme, at 3.59:1) - opacity fades
+   the inherited color toward the background it sits on, which a plain
+   font-size change cannot fix. Dropping the opacity so the countdown
+   renders in the badge's own full-strength color, and raising the size
+   off its smallest reading, restores every pool level (ok, high, full,
+   unknown) to at least 4.51:1 in both themes - verified with a
+   standalone contrast script, not by eye. */
 .lp-card__pool-countdown {
-  font-size: 0.65rem;
-  opacity: 0.85;
+  font-size: 0.72rem;
 }
 .lp-card__pool[data-level="full"] { background: var(--danger-soft); color: var(--danger); }
 .lp-card__pool[data-level="unknown"] { background: var(--surface-2); color: var(--ink-muted); font-style: italic; }

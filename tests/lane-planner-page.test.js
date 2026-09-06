@@ -311,6 +311,23 @@ test('style.css restores --on-accent to #241207 in both dark blocks (not the low
   assert.match(dataThemeDarkBlock[0], /--on-accent:\s*#241207/i, 'expected --on-accent: #241207 inside the [data-theme="dark"] block');
 });
 
+test('style.css: .lp-card__pool-countdown declares no opacity', () => {
+  // Completion review finding H-B, 2026-09-06: opacity: 0.85 fades the
+  // countdown's inherited pool-badge color toward the badge's own
+  // background, dropping the 100 percent badge (danger on danger-soft,
+  // light theme) to 3.59:1 and the ok level to 3.50:1 - both under the
+  // 4.5:1 small-text minimum. Removing the opacity (and raising the
+  // font size off its smallest reading) restores every pool level to
+  // at least 4.51:1 in both themes; a source check for the opacity
+  // declaration itself is the direct regression guard, since a
+  // contrast ratio cannot be read back out of rendered text in this
+  // suite's jsdom environment.
+  const { css } = readAll();
+  const countdownBlock = css.match(/\.lp-card__pool-countdown\s*\{([\s\S]*?)\}/);
+  assert.ok(countdownBlock, 'expected a .lp-card__pool-countdown rule in style.css');
+  assert.doesNotMatch(countdownBlock[1], /opacity\s*:/, 'expected .lp-card__pool-countdown to declare no opacity');
+});
+
 test('the 80-99% pool badge no longer shares --on-accent with the primary button, and both meet 4.5:1 in both themes', () => {
   const { css } = readAll();
   // The badge must not reuse --on-accent (that coupling is exactly the
@@ -1230,6 +1247,31 @@ test('loadPlanIntoBoard: loads parsed lanes into board and keeps title for unkno
   assert.equal(emptySlot.assigned.modelId, 'gpt-5.6-luna');
   assert.equal(emptySlot.assigned.title, 'Unknown Model Writer Lane');
   assert.equal(emptySlot.unresolved, false);
+});
+
+test('loadPlanIntoBoard: imports the plan id from the existing plan path it was loaded from (finding H-A)', async () => {
+  // Completion review finding H-A, 2026-09-06: loadPlanIntoBoard never
+  // touched state.planId at all, so it stayed at whatever untouched
+  // default the session started with; buildLayout then sent that wrong
+  // id to the server as the layout's own planId, which rewrote every
+  // lane's Worktree line to a run tree that does not exist. Importing
+  // the id from the file's own "PLAN-<id>.md" name and marking it
+  // edited (so a later title edit never silently overwrites it again)
+  // fixes that.
+  const app = await freshApp();
+  app.state.existingPlanPath = '/Users/anthony/Projects/docs/PLAN-lane-planner-wave2.md';
+  app.loadPlanIntoBoard({ title: 'Lane Planner', lanes: [] });
+  assert.equal(app.state.planId, 'lane-planner-wave2');
+  assert.equal(app.state.planIdEdited, true);
+});
+
+test('loadPlanIntoBoard: leaves state.planId untouched when there is no existing plan path to import from', async () => {
+  const app = await freshApp();
+  const before = app.state.planId;
+  const beforeEdited = app.state.planIdEdited;
+  app.loadPlanIntoBoard({ title: 'Lane Planner', lanes: [] });
+  assert.equal(app.state.planId, before);
+  assert.equal(app.state.planIdEdited, beforeEdited);
 });
 
 test('buildLayout (update mode): an unresolved import slot still gets a lane entry with a null modelId and unresolved: true', async () => {
