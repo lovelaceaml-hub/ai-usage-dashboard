@@ -7,8 +7,17 @@ import os from 'node:os';
 import http from 'node:http';
 import { EventEmitter } from 'node:events';
 import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { openDb, setMeta } from '../collector/lib/db.js';
 import { startServer } from '../collector/lib/http-server.js';
+import {
+  stripQuotes,
+  parseLaneFrontMatter,
+  parseLogFileName,
+  extractBoardUrl,
+} from '../collector/lib/lane-planner-api.js';
+
+const FIXTURES_DIR = join(fileURLToPath(new URL('.', import.meta.url)), 'fixtures', 'lane-planner');
 
 function sha256(text) {
   return createHash('sha256').update(text, 'utf8').digest('hex');
@@ -1580,7 +1589,9 @@ test('run route: valid run tree parses lanes, logs, board, and derived planPath'
 
   fs.writeFileSync(
     join(runDir, 'INDEX.md'),
-    '# Run Index\n\nLane board: https://claude.ai/code/artifact/sample-board-id\n',
+    // The real bulleted form the coordinator republishes, note and all
+    // (see /Users/anthony/Projects/docs/runs/2026-09-06-lane-planner-followups/INDEX.md).
+    '# Run Index\n\n- Lane board: https://claude.ai/code/artifact/sample-board-id (source: board/lane-board.html, regenerated at each lane event)\n',
     'utf8'
   );
 
@@ -1664,12 +1675,17 @@ test('run route: valid run tree parses lanes, logs, board, and derived planPath'
     assert.strictEqual(res.json.logs[0].file, '2026-09-06T05-00Z-L1-launch.md');
     assert.strictEqual(res.json.logs[0].stamp, '2026-09-06T05-00Z');
     assert.strictEqual(res.json.logs[0].laneId, 'L1');
-    assert.strictEqual(res.json.logs[0].title, 'launch');
+    // Title comes from the file's own first heading ("# Launch log"), not
+    // the filename-derived fallback ("launch"), since the file was read.
+    assert.strictEqual(res.json.logs[0].title, 'Launch log');
 
     assert.strictEqual(res.json.logs[1].file, '2026-09-06T05-10Z-coordinator-review-round-1.md');
     assert.strictEqual(res.json.logs[1].stamp, '2026-09-06T05-10Z');
-    assert.strictEqual(res.json.logs[1].laneId, 'coordinator');
-    assert.strictEqual(res.json.logs[1].title, 'review-round-1');
+    // "coordinator" is not a lane id (does not match ^L[0-9]+$): laneId is
+    // null, not the first hyphen-delimited word.
+    assert.strictEqual(res.json.logs[1].laneId, null);
+    assert.strictEqual(res.json.logs[1].title, 'Review log');
+    assert.strictEqual(res.json.truncated, false);
   } finally {
     await cleanup();
     rmSync(fenceRoot, { recursive: true, force: true });
@@ -1722,6 +1738,461 @@ test('run route: parses plan path from INDEX.md when specified', async () => {
     const res = await call('GET', `/api/lane-planner/run?path=${encodeURIComponent(runDir)}`);
     assert.strictEqual(res.status, 200);
     assert.strictEqual(res.json.planPath, customPlan);
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Landing review corrections: board link, front matter parity, read safety,
+// log entries (parseLogFileName / extractBoardUrl / stripQuotes unit tests,
+// plus HTTP-level coverage through the real route).
+// ---------------------------------------------------------------------------
+
+test('extractBoardUrl: parses the plain "Lane board: <url>" form', () => {
+  const content = '# Run\n\nLane board: https://claude.ai/code/artifact/plain-form\n';
+  assert.strictEqual(extractBoardUrl(content), 'https://claude.ai/code/artifact/plain-form');
+});
+
+test('extractBoardUrl: parses the real bulleted "- Lane board: <url> (note)" form', () => {
+  // Exactly the shape new-run-tree.sh seeds and the coordinator republishes,
+  // e.g. /Users/anthony/Projects/docs/runs/2026-09-06-lane-planner-followups/INDEX.md.
+  const content =
+    '## Artifacts\n\n- Rule diagram: pending\n' +
+    '- Lane board: https://claude.ai/code/artifact/15dbce12-2843-4bf0-b078-f40a77656fa7 (source: board/lane-board.html, regenerated at each lane event)\n';
+  assert.strictEqual(
+    extractBoardUrl(content),
+    'https://claude.ai/code/artifact/15dbce12-2843-4bf0-b078-f40a77656fa7'
+  );
+});
+
+test('extractBoardUrl: "pending" (no URL token) yields null', () => {
+  assert.strictEqual(extractBoardUrl('- Lane board: pending\n'), null);
+});
+
+test('extractBoardUrl: a non-https token yields null', () => {
+  assert.strictEqual(extractBoardUrl('- Lane board: http://example.com/insecure\n'), null);
+  assert.strictEqual(extractBoardUrl('- Lane board: not-a-url\n'), null);
+});
+
+test('extractBoardUrl: no "Lane board:" line at all yields null', () => {
+  assert.strictEqual(extractBoardUrl('# Run\n\nnothing here\n'), null);
+});
+
+test('stripQuotes: strips one outer pair of double quotes only, matching lane-board.mjs', () => {
+  assert.strictEqual(stripQuotes('"Writer lane"'), 'Writer lane');
+  // A single-quoted value is left untouched (single quote is not a
+  // delimiter in lane-board.mjs either): the quotes are part of the value.
+  assert.strictEqual(stripQuotes("'Writer lane'"), "'Writer lane'");
+  assert.strictEqual(stripQuotes('unquoted'), 'unquoted');
+});
+
+test('parseLaneFrontMatter: reads only the lane: key for id, and normalizes state case-insensitively', () => {
+  const content = [
+    '---',
+    'id: should-be-ignored',
+    'lane: L4',
+    "title: 'Single quoted title'",
+    'state: Running',
+    '---',
+    '',
+    'body',
+  ].join('\n');
+  const { attrs } = parseLaneFrontMatter(content);
+  assert.strictEqual(attrs.lane, 'L4');
+  assert.strictEqual(attrs.id, 'should-be-ignored', 'id: key is parsed but the route must never read it for lane id');
+  // title kept single-quoted, verbatim (parity with lane-board.mjs stripQuotes)
+  assert.strictEqual(attrs.title, "'Single quoted title'");
+  assert.strictEqual(attrs.state, 'Running', 'raw attrs keep the file case; normalization happens in the route');
+});
+
+test('run route: front matter parity - lane: key wins over an id: key, state is normalized to lowercase', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const runDir = join(fenceRoot, 'runs', 'parity-run');
+  const lanesDir = join(runDir, 'lanes');
+  fs.mkdirSync(lanesDir, { recursive: true });
+
+  fs.writeFileSync(
+    join(lanesDir, 'whatever.md'),
+    ['---', 'id: not-the-lane-id', 'lane: L4', 'title: Case Test', 'state: Running', '---', ''].join('\n'),
+    'utf8'
+  );
+
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] } });
+  try {
+    const res = await call('GET', `/api/lane-planner/run?path=${encodeURIComponent(runDir)}`);
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.json.lanes.length, 1);
+    assert.strictEqual(res.json.lanes[0].id, 'L4', 'id comes from lane:, never id:');
+    assert.strictEqual(res.json.lanes[0].state, 'running', 'state is reported lowercase');
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+test('run route: front matter parity - a single-quoted state value never matches a known state', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const runDir = join(fenceRoot, 'runs', 'single-quote-run');
+  const lanesDir = join(runDir, 'lanes');
+  fs.mkdirSync(lanesDir, { recursive: true });
+
+  fs.writeFileSync(
+    join(lanesDir, 'L5.md'),
+    ['---', 'lane: L5', "state: 'landed'", '---', ''].join('\n'),
+    'utf8'
+  );
+
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] } });
+  try {
+    const res = await call('GET', `/api/lane-planner/run?path=${encodeURIComponent(runDir)}`);
+    assert.strictEqual(res.status, 200);
+    // "'landed'" (quotes intact) is not in KNOWN_STATES, matching
+    // lane-board.mjs's own single-quote-is-not-a-delimiter behavior.
+    assert.strictEqual(res.json.lanes[0].state, 'unknown');
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+test('run route: caps lane files at 50 and reports truncated: true', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const runDir = join(fenceRoot, 'runs', 'many-lanes-run');
+  const lanesDir = join(runDir, 'lanes');
+  fs.mkdirSync(lanesDir, { recursive: true });
+  for (let i = 0; i < 55; i++) {
+    fs.writeFileSync(join(lanesDir, `L${i}.md`), `---\nlane: L${i}\nstate: planned\n---\n`, 'utf8');
+  }
+
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] } });
+  try {
+    const res = await call('GET', `/api/lane-planner/run?path=${encodeURIComponent(runDir)}`);
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.json.lanes.length, 50);
+    assert.strictEqual(res.json.truncated, true);
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+test('run route: caps log files at 200 and reports truncated: true', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const runDir = join(fenceRoot, 'runs', 'many-logs-run');
+  const lanesDir = join(runDir, 'lanes');
+  const logsDir = join(runDir, 'logs');
+  fs.mkdirSync(lanesDir, { recursive: true });
+  fs.mkdirSync(logsDir, { recursive: true });
+  for (let i = 0; i < 205; i++) {
+    const n = String(i).padStart(3, '0');
+    fs.writeFileSync(join(logsDir, `2026-09-06T00-${n}Z-note.md`), `# Note ${n}\n`, 'utf8');
+  }
+
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] } });
+  try {
+    const res = await call('GET', `/api/lane-planner/run?path=${encodeURIComponent(runDir)}`);
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.json.logs.length, 200);
+    assert.strictEqual(res.json.truncated, true);
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+test('run route: caps bytes read per lane file at 256 KB and reports truncated: true', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const runDir = join(fenceRoot, 'runs', 'big-lane-file-run');
+  const lanesDir = join(runDir, 'lanes');
+  fs.mkdirSync(lanesDir, { recursive: true });
+
+  const padding = 'x'.repeat(300 * 1024); // 300 KB, over the 256 KB cap
+  fs.writeFileSync(
+    join(lanesDir, 'L1.md'),
+    `---\nlane: L1\nstate: running\n---\n\n${padding}\n`,
+    'utf8'
+  );
+
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] } });
+  try {
+    const res = await call('GET', `/api/lane-planner/run?path=${encodeURIComponent(runDir)}`);
+    assert.strictEqual(res.status, 200);
+    // Front matter sits at the very start of the file, well inside the
+    // cap, so it still parses correctly even though the tail was cut off.
+    assert.strictEqual(res.json.lanes[0].id, 'L1');
+    assert.strictEqual(res.json.lanes[0].state, 'running');
+    assert.strictEqual(res.json.truncated, true);
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+test('run route: only *.md files are read from lanes/ and logs/', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const runDir = join(fenceRoot, 'runs', 'non-md-run');
+  const lanesDir = join(runDir, 'lanes');
+  const logsDir = join(runDir, 'logs');
+  fs.mkdirSync(lanesDir, { recursive: true });
+  fs.mkdirSync(logsDir, { recursive: true });
+  fs.writeFileSync(join(lanesDir, 'L1.md'), '---\nlane: L1\nstate: planned\n---\n', 'utf8');
+  fs.writeFileSync(join(lanesDir, 'notes.txt'), 'not a lane file', 'utf8');
+  fs.writeFileSync(join(logsDir, '2026-09-06T00-00Z-note.md'), '# A note\n', 'utf8');
+  fs.writeFileSync(join(logsDir, '.hidden'), 'dotfile', 'utf8');
+  fs.writeFileSync(join(logsDir, 'readme.txt'), 'not a log', 'utf8');
+
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] } });
+  try {
+    const res = await call('GET', `/api/lane-planner/run?path=${encodeURIComponent(runDir)}`);
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.json.lanes.length, 1);
+    assert.strictEqual(res.json.logs.length, 1);
+    assert.strictEqual(res.json.logs[0].file, '2026-09-06T00-00Z-note.md');
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Log entries against a fixture copy of a real run tree's logs/ folder
+// (tests/fixtures/lane-planner/runs/run-tree-sample/, copied read-only from
+// /Users/anthony/Projects/docs/runs/2026-09-06-lane-planner-followups/logs/).
+// ---------------------------------------------------------------------------
+
+test('parseLogFileName: real coordinator log filenames never get a made-up lane id', () => {
+  const coordinatorLaunch = parseLogFileName('2026-09-06T07-45Z-coordinator-launch.md');
+  assert.strictEqual(coordinatorLaunch.laneId, null);
+  assert.strictEqual(coordinatorLaunch.stamp, '2026-09-06T07-45Z');
+
+  const l6Merge = parseLogFileName('2026-09-06T15-20Z-L6-merge-L2-L3.md');
+  assert.strictEqual(l6Merge.laneId, 'L6');
+  assert.strictEqual(l6Merge.stamp, '2026-09-06T15-20Z');
+});
+
+test('run route: fixture run tree reads log titles from each file\'s first heading', async () => {
+  const res = await withReadOnlyFixtureRunTree(async (runDir, fenceRoot) => {
+    const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] } });
+    try {
+      return await call('GET', `/api/lane-planner/run?path=${encodeURIComponent(runDir)}`);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  assert.strictEqual(res.status, 200);
+  assert.strictEqual(res.json.lanes.length, 1);
+  assert.strictEqual(res.json.lanes[0].id, 'L6');
+
+  const byFile = Object.fromEntries(res.json.logs.map((l) => [l.file, l]));
+
+  const coordinatorLog = byFile['2026-09-06T07-45Z-coordinator-launch.md'];
+  assert.ok(coordinatorLog, 'coordinator launch log present');
+  assert.strictEqual(coordinatorLog.laneId, null);
+  assert.strictEqual(coordinatorLog.title, '2026-09-06T07:45Z coordinator: launch');
+
+  const mergeLog = byFile['2026-09-06T15-20Z-L6-merge-L2-L3.md'];
+  assert.ok(mergeLog, 'L6 merge log present');
+  assert.strictEqual(mergeLog.laneId, 'L6');
+  assert.strictEqual(mergeLog.title, '2026-09-06T15:20Z L6: merged L2 and L3');
+
+  const correctionsLog = byFile['2026-09-06T21-50Z-L6-round-1-corrections-landed.md'];
+  assert.ok(correctionsLog, 'L6 corrections log present');
+  assert.strictEqual(correctionsLog.laneId, 'L6');
+  assert.strictEqual(correctionsLog.title, '2026-09-06T21:50Z L6: round 1 corrections landed');
+});
+
+/**
+ * Copies the checked-in read-only fixture run tree
+ * (tests/fixtures/lane-planner/runs/run-tree-sample/) into a fresh temp
+ * fence root, calls fn(runDir, fenceRoot), and cleans up. The fixture
+ * itself is never written to.
+ */
+async function withReadOnlyFixtureRunTree(fn) {
+  const fenceRoot = tmpFenceRoot();
+  const runDir = join(fenceRoot, 'runs', 'run-tree-sample');
+  fs.cpSync(join(FIXTURES_DIR, 'runs', 'run-tree-sample'), runDir, { recursive: true });
+  try {
+    return await fn(runDir, fenceRoot);
+  } finally {
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Second landing review: symlink escapes. isInsideDir alone is a lexical
+// path-string check; it cannot see that a path lexically inside the run
+// tree is actually a symlink whose target lives outside it. Every file the
+// run route reads (INDEX.md, lanes/*.md, logs/*.md) must refuse a symlink
+// outright (lstat, never stat) and independently verify the real path via
+// fs.realpathSync.native before reading; directory listings must apply the
+// same lstat-based check to every entry.
+// ---------------------------------------------------------------------------
+
+test('run route: a symlinked INDEX.md pointing outside the run tree leaks nothing', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const outsideDir = tmpFenceRoot('lane-planner-symlink-outside-');
+  const runDir = join(fenceRoot, 'runs', 'symlink-index-run');
+  const lanesDir = join(runDir, 'lanes');
+  fs.mkdirSync(lanesDir, { recursive: true });
+
+  const secretIndexPath = join(outsideDir, 'SECRET-INDEX.md');
+  const secretText =
+    '# Run\n\n- Lane board: https://claude.ai/code/artifact/leaked-secret-board (note)\n\nPlan: /some/leaked/PLAN-secret.md\n';
+  fs.writeFileSync(secretIndexPath, secretText, 'utf8');
+  fs.symlinkSync(secretIndexPath, join(runDir, 'INDEX.md'));
+
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] } });
+  try {
+    const res = await call('GET', `/api/lane-planner/run?path=${encodeURIComponent(runDir)}`);
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.json.board, null, 'no board leaked through the symlink');
+    assert.strictEqual(res.json.planPath, null, 'no plan path leaked through the symlink');
+    assert.ok(Array.isArray(res.json.warnings) && res.json.warnings.length >= 1, 'a warning is reported');
+    assert.ok(
+      res.json.warnings.some((w) => w.includes('INDEX.md') && w.toLowerCase().includes('symlink')),
+      'the warning names INDEX.md and calls out the symlink'
+    );
+    const raw = JSON.stringify(res.json);
+    assert.ok(!raw.includes('leaked-secret-board'), 'the secret board URL never appears anywhere in the response');
+    assert.ok(!raw.includes('leaked/PLAN-secret'), 'the secret plan path never appears anywhere in the response');
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+    rmSync(outsideDir, { recursive: true, force: true });
+  }
+});
+
+test('run route: a symlinked lane file is skipped with a warning, never read', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const outsideDir = tmpFenceRoot('lane-planner-symlink-outside-');
+  const runDir = join(fenceRoot, 'runs', 'symlink-lane-run');
+  const lanesDir = join(runDir, 'lanes');
+  fs.mkdirSync(lanesDir, { recursive: true });
+
+  const secretLanePath = join(outsideDir, 'SECRET-LANE.md');
+  fs.writeFileSync(secretLanePath, '---\nlane: L9\ntitle: Secret Lane\nstate: running\n---\n', 'utf8');
+  fs.symlinkSync(secretLanePath, join(lanesDir, 'L1.md'));
+  // A normal lane file alongside it must still parse fully.
+  fs.writeFileSync(join(lanesDir, 'L2.md'), '---\nlane: L2\ntitle: Real Lane\nstate: landed\n---\n', 'utf8');
+
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] } });
+  try {
+    const res = await call('GET', `/api/lane-planner/run?path=${encodeURIComponent(runDir)}`);
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.json.lanes.length, 1, 'only the real lane file is parsed');
+    assert.strictEqual(res.json.lanes[0].id, 'L2');
+    assert.ok(
+      res.json.warnings.some((w) => w.includes('lanes/L1.md') && w.toLowerCase().includes('symlink')),
+      'a warning names the skipped symlinked lane file'
+    );
+    const raw = JSON.stringify(res.json);
+    assert.ok(!raw.includes('Secret Lane'), 'the symlink target content never appears in the response');
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+    rmSync(outsideDir, { recursive: true, force: true });
+  }
+});
+
+test('run route: a symlinked log file is skipped with a warning, never read', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const outsideDir = tmpFenceRoot('lane-planner-symlink-outside-');
+  const runDir = join(fenceRoot, 'runs', 'symlink-log-run');
+  const lanesDir = join(runDir, 'lanes');
+  const logsDir = join(runDir, 'logs');
+  fs.mkdirSync(lanesDir, { recursive: true });
+  fs.mkdirSync(logsDir, { recursive: true });
+  fs.writeFileSync(join(lanesDir, 'L1.md'), '---\nlane: L1\nstate: planned\n---\n', 'utf8');
+
+  const secretLogPath = join(outsideDir, 'SECRET-LOG.md');
+  fs.writeFileSync(secretLogPath, '# Secret heading\n', 'utf8');
+  fs.symlinkSync(secretLogPath, join(logsDir, '2026-09-06T00-00Z-note.md'));
+  // A normal log file alongside it must still parse fully.
+  fs.writeFileSync(join(logsDir, '2026-09-06T00-01Z-real-note.md'), '# Real heading\n', 'utf8');
+
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] } });
+  try {
+    const res = await call('GET', `/api/lane-planner/run?path=${encodeURIComponent(runDir)}`);
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.json.logs.length, 1, 'only the real log file is parsed');
+    assert.strictEqual(res.json.logs[0].file, '2026-09-06T00-01Z-real-note.md');
+    assert.strictEqual(res.json.logs[0].title, 'Real heading');
+    assert.ok(
+      res.json.warnings.some(
+        (w) => w.includes('logs/2026-09-06T00-00Z-note.md') && w.toLowerCase().includes('symlink')
+      ),
+      'a warning names the skipped symlinked log file'
+    );
+    const raw = JSON.stringify(res.json);
+    assert.ok(!raw.includes('Secret heading'), 'the symlink target content never appears in the response');
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+    rmSync(outsideDir, { recursive: true, force: true });
+  }
+});
+
+test('run route: a symlinked directory dropped into lanes/ is skipped with a warning, not traversed', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const outsideDir = tmpFenceRoot('lane-planner-symlink-outside-');
+  const runDir = join(fenceRoot, 'runs', 'symlink-dir-run');
+  const lanesDir = join(runDir, 'lanes');
+  fs.mkdirSync(lanesDir, { recursive: true });
+
+  const secretDir = join(outsideDir, 'secret-dir');
+  fs.mkdirSync(secretDir, { recursive: true });
+  fs.writeFileSync(join(secretDir, 'hidden.md'), '---\nlane: L8\nstate: running\n---\n', 'utf8');
+  // A directory symlink named with a .md-like folder is an edge case; the
+  // realistic one is a plain symlinked directory sitting in lanes/.
+  fs.symlinkSync(secretDir, join(lanesDir, 'decoy.md'));
+  fs.writeFileSync(join(lanesDir, 'L1.md'), '---\nlane: L1\nstate: planned\n---\n', 'utf8');
+
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] } });
+  try {
+    const res = await call('GET', `/api/lane-planner/run?path=${encodeURIComponent(runDir)}`);
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.json.lanes.length, 1);
+    assert.strictEqual(res.json.lanes[0].id, 'L1');
+    assert.ok(
+      res.json.warnings.some((w) => w.includes('lanes/decoy.md') && w.toLowerCase().includes('symlink')),
+      'the symlinked directory entry is called out by name'
+    );
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+    rmSync(outsideDir, { recursive: true, force: true });
+  }
+});
+
+test('run route: a regular run tree with no symlinks still parses fully with no warnings', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const runDir = join(fenceRoot, 'runs', 'no-symlinks-run');
+  const lanesDir = join(runDir, 'lanes');
+  const logsDir = join(runDir, 'logs');
+  fs.mkdirSync(lanesDir, { recursive: true });
+  fs.mkdirSync(logsDir, { recursive: true });
+  fs.writeFileSync(
+    join(runDir, 'INDEX.md'),
+    '# Run\n\n- Lane board: https://claude.ai/code/artifact/real-board (note)\n',
+    'utf8'
+  );
+  fs.writeFileSync(join(lanesDir, 'L1.md'), '---\nlane: L1\ntitle: Real\nstate: running\n---\n', 'utf8');
+  fs.writeFileSync(join(logsDir, '2026-09-06T00-00Z-note.md'), '# A real note\n', 'utf8');
+
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] } });
+  try {
+    const res = await call('GET', `/api/lane-planner/run?path=${encodeURIComponent(runDir)}`);
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.json.board, 'https://claude.ai/code/artifact/real-board');
+    assert.strictEqual(res.json.lanes.length, 1);
+    assert.strictEqual(res.json.lanes[0].id, 'L1');
+    assert.strictEqual(res.json.logs.length, 1);
+    assert.strictEqual(res.json.logs[0].title, 'A real note');
+    assert.deepStrictEqual(res.json.warnings, []);
+    assert.strictEqual(res.json.truncated, false);
   } finally {
     await cleanup();
     rmSync(fenceRoot, { recursive: true, force: true });

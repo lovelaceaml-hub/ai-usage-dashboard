@@ -8,34 +8,177 @@ import { fileURLToPath } from 'node:url';
 import {
   KNOWN_STATES,
   STATE_STYLES,
-  escapeHtml,
   stateStyle,
   formatRunTreePath,
-  renderLaneCardHtml,
-  renderLaneStripHtml,
-  renderLogsHtml,
-  renderBoardLinkHtml,
-  renderRunViewHtml,
+  getDefaultRunTreePath,
+  buildLaneCard,
+  buildLaneStrip,
+  buildLogsSection,
+  buildBoardLink,
   mountRunView,
 } from '../dashboard/lane-planner/run-view.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const RUN_VIEW_JS_PATH = path.resolve(__dirname, '..', 'dashboard', 'lane-planner', 'run-view.js');
+const RUN_VIEW_SOURCE = fs.readFileSync(RUN_VIEW_JS_PATH, 'utf8');
 
 // Unicode escapes to ensure no literal glyphs in test file:
 const EM_DASH = '\u2014';
 const EN_DASH = '\u2013';
 
 // ---------------------------------------------------------------------------
-// Plain Node formatting helpers (DOM free)
+// Minimal fake DOM (createElement / appendChild / textContent / classList /
+// dataset / addEventListener / querySelector by #id or .class or tag name).
+// Enough surface for run-view.js's DOM-building code, nothing more.
 // ---------------------------------------------------------------------------
 
-test('formatting helpers: escapeHtml escapes dangerous characters', () => {
-  assert.strictEqual(escapeHtml('<script>"hello" & \'world\'</script>'), '&lt;script&gt;&quot;hello&quot; &amp; &#39;world&#39;&lt;/script&gt;');
-  assert.strictEqual(escapeHtml(null), '');
-  assert.strictEqual(escapeHtml(undefined), '');
-  assert.strictEqual(escapeHtml(123), '123');
-});
+function classListFor(el) {
+  return {
+    add(...names) {
+      const set = new Set((el.className || '').split(/\s+/).filter(Boolean));
+      names.forEach((n) => set.add(n));
+      el.className = Array.from(set).join(' ');
+    },
+    remove(...names) {
+      const set = new Set((el.className || '').split(/\s+/).filter(Boolean));
+      names.forEach((n) => set.delete(n));
+      el.className = Array.from(set).join(' ');
+    },
+    contains(name) {
+      return (el.className || '').split(/\s+/).includes(name);
+    },
+  };
+}
+
+function matchesSelector(el, selector) {
+  if (selector.startsWith('#')) return el.id === selector.slice(1);
+  if (selector.startsWith('.')) return (el.className || '').split(/\s+/).includes(selector.slice(1));
+  if (selector.startsWith('[role="alert"]')) return el.getAttribute && el.getAttribute('role') === 'alert';
+  return String(el.tagName || '').toLowerCase() === selector.toLowerCase();
+}
+
+function findDescendant(node, selector) {
+  for (const child of node.children) {
+    if (matchesSelector(child, selector)) return child;
+    const found = findDescendant(child, selector);
+    if (found) return found;
+  }
+  return null;
+}
+
+function findAllDescendants(node, selector, out = []) {
+  for (const child of node.children) {
+    if (matchesSelector(child, selector)) out.push(child);
+    findAllDescendants(child, selector, out);
+  }
+  return out;
+}
+
+class FakeElement {
+  constructor(ownerDocument, tagName) {
+    this.ownerDocument = ownerDocument;
+    this.tagName = tagName;
+    this.children = [];
+    this.parentNode = null;
+    this.attributes = {};
+    this.style = {};
+    this.dataset = {};
+    this.className = '';
+    this.id = '';
+    this.value = '';
+    this.hidden = false;
+    this._text = '';
+    this._listeners = {};
+  }
+
+  get classList() {
+    return classListFor(this);
+  }
+
+  setAttribute(name, val) {
+    this.attributes[name] = String(val);
+    if (name === 'id') this.id = String(val);
+  }
+
+  getAttribute(name) {
+    return Object.prototype.hasOwnProperty.call(this.attributes, name) ? this.attributes[name] : null;
+  }
+
+  appendChild(child) {
+    child.parentNode = this;
+    this.children.push(child);
+    return child;
+  }
+
+  removeChild(child) {
+    const idx = this.children.indexOf(child);
+    if (idx !== -1) this.children.splice(idx, 1);
+    child.parentNode = null;
+    return child;
+  }
+
+  get firstChild() {
+    return this.children[0] || null;
+  }
+
+  set textContent(val) {
+    this._text = val == null ? '' : String(val);
+    this.children = [];
+  }
+
+  get textContent() {
+    if (this.children.length === 0) return this._text;
+    return this.children.map((c) => (c.textContent !== undefined ? c.textContent : '')).join('');
+  }
+
+  addEventListener(type, fn) {
+    (this._listeners[type] = this._listeners[type] || []).push(fn);
+  }
+
+  removeEventListener(type, fn) {
+    if (!this._listeners[type]) return;
+    this._listeners[type] = this._listeners[type].filter((f) => f !== fn);
+  }
+
+  trigger(type, evt = {}) {
+    for (const fn of this._listeners[type] || []) fn(evt);
+  }
+
+  querySelector(selector) {
+    return findDescendant(this, selector);
+  }
+
+  querySelectorAll(selector) {
+    return findAllDescendants(this, selector);
+  }
+}
+
+class FakeDocument {
+  constructor() {
+    this.head = new FakeElement(this, 'head');
+    this.body = new FakeElement(this, 'body');
+    this.hidden = false;
+  }
+
+  createElement(tag) {
+    return new FakeElement(this, String(tag || 'div').toLowerCase());
+  }
+
+  getElementById(id) {
+    return findDescendant(this.head, `#${id}`) || findDescendant(this.body, `#${id}`);
+  }
+}
+
+function makeContainer() {
+  const doc = new FakeDocument();
+  const container = doc.createElement('section');
+  doc.body.appendChild(container);
+  return { doc, container };
+}
+
+// ---------------------------------------------------------------------------
+// Pure, DOM-free helpers
+// ---------------------------------------------------------------------------
 
 test('formatting helpers: stateStyle returns styles for all known states and unknown fallback', () => {
   for (const st of KNOWN_STATES) {
@@ -55,54 +198,90 @@ test('formatting helpers: formatRunTreePath constructs targetDocsDir/runs/planId
   assert.strictEqual(formatRunTreePath('/Users/anthony/Projects/docs', ''), '/Users/anthony/Projects/docs');
 });
 
-test('formatting helpers: renderLaneCardHtml renders id, title, state, model, review, and updated', () => {
-  const lane = {
+test('getDefaultRunTreePath: empty when the doc has no plan-id-input value', () => {
+  const { doc } = makeContainer();
+  assert.strictEqual(getDefaultRunTreePath(doc), '');
+});
+
+test('getDefaultRunTreePath: builds targetDocsDir/runs/planId from page inputs', () => {
+  const { doc } = makeContainer();
+  const dirSelect = doc.createElement('select');
+  dirSelect.id = 'target-dir-select';
+  dirSelect.value = '/Users/anthony/Projects/docs';
+  doc.body.appendChild(dirSelect);
+  const idInput = doc.createElement('input');
+  idInput.id = 'plan-id-input';
+  idInput.value = '2026-09-06-lane-planner-wave2';
+  doc.body.appendChild(idInput);
+
+  assert.strictEqual(
+    getDefaultRunTreePath(doc),
+    '/Users/anthony/Projects/docs/runs/2026-09-06-lane-planner-wave2'
+  );
+});
+
+// ---------------------------------------------------------------------------
+// DOM-builder functions (against the fake DOM)
+// ---------------------------------------------------------------------------
+
+test('buildLaneCard: renders id, title, state, model, review, and updated as textContent', () => {
+  const { doc } = makeContainer();
+  const card = buildLaneCard(doc, {
     id: 'L1',
     title: 'Writer lane',
     state: 'running',
     model: 'gemini-3.8-flash',
     review: 'pending',
     updated: '2026-09-06T05:00:00Z',
-  };
-  const html = renderLaneCardHtml(lane);
-  assert.ok(html.includes('data-lane-id="L1"'), 'includes data-lane-id');
-  assert.ok(html.includes('Writer lane'), 'includes title');
-  assert.ok(html.includes('running'), 'includes state');
-  assert.ok(html.includes('gemini-3.8-flash'), 'includes model');
-  assert.ok(html.includes('pending'), 'includes review');
-  assert.ok(html.includes('2026-09-06T05:00:00Z'), 'includes updated');
-  assert.ok(html.includes('tabindex="0"'), 'is keyboard focusable');
+  });
+  assert.strictEqual(card.dataset.laneId, 'L1');
+  assert.strictEqual(card.getAttribute('tabindex'), '0');
+  assert.ok(card.textContent.includes('Writer lane'));
+  assert.ok(card.textContent.includes('running'));
+  assert.ok(card.textContent.includes('gemini-3.8-flash'));
+  assert.ok(card.textContent.includes('pending'));
+  assert.ok(card.textContent.includes('2026-09-06T05:00:00Z'));
 });
 
-test('formatting helpers: renderLaneCardHtml includes warning when present', () => {
-  const lane = {
-    id: 'L2',
-    title: '',
-    state: 'unknown',
-    warning: 'malformed front matter',
-  };
-  const html = renderLaneCardHtml(lane);
-  assert.ok(html.includes('malformed front matter'), 'warning rendered');
+test('buildLaneCard: includes warning text when present', () => {
+  const { doc } = makeContainer();
+  const card = buildLaneCard(doc, { id: 'L2', title: '', state: 'unknown', warning: 'malformed front matter' });
+  assert.ok(card.textContent.includes('malformed front matter'));
 });
 
-test('formatting helpers: renderLaneStripHtml handles empty and populated lists', () => {
-  const empty = renderLaneStripHtml([]);
-  assert.ok(empty.includes('No lanes found'), 'empty message shown');
+test('buildLaneCard: a script tag in the lane title renders as inert text, never as a <script> element', () => {
+  const { doc } = makeContainer();
+  const malicious = '<script>window.__pwned = true;</script>';
+  const card = buildLaneCard(doc, { id: 'L3', title: malicious, state: 'running' });
 
-  const populated = renderLaneStripHtml([
+  // Renders verbatim as text somewhere in the card...
+  assert.ok(card.textContent.includes(malicious), 'malicious title text is present verbatim');
+  // ...and never becomes an actual element of its own (no injected node).
+  const scriptEls = findAllDescendants(card, 'script');
+  assert.strictEqual(scriptEls.length, 0, 'no <script> element was created from the title');
+});
+
+test('buildLaneStrip: handles empty and populated lists', () => {
+  const { doc } = makeContainer();
+  const empty = buildLaneStrip(doc, []);
+  assert.ok(empty.textContent.includes('No lanes found'));
+
+  const populated = buildLaneStrip(doc, [
     { id: 'L1', state: 'running' },
     { id: 'L2', state: 'landed' },
   ]);
-  assert.ok(populated.includes('role="list"'), 'has list role');
-  assert.ok(populated.includes('data-lane-id="L1"'), 'includes L1 card');
-  assert.ok(populated.includes('data-lane-id="L2"'), 'includes L2 card');
+  assert.strictEqual(populated.getAttribute('role'), 'list');
+  const cards = findAllDescendants(populated, 'article');
+  assert.strictEqual(cards.length, 2);
+  assert.strictEqual(cards[0].dataset.laneId, 'L1');
+  assert.strictEqual(cards[1].dataset.laneId, 'L2');
 });
 
-test('formatting helpers: renderLogsHtml renders the last 10 log titles, newest first', () => {
-  const empty = renderLogsHtml([]);
-  assert.ok(empty.includes('No log entries found'), 'empty logs message shown');
+test('buildLogsSection: renders the last 10 log titles, newest first', () => {
+  const { doc } = makeContainer();
+  const empty = buildLogsSection(doc, []);
+  assert.ok(empty.textContent.includes('No log entries found'));
 
-  // Create 15 logs
   const logs = [];
   for (let i = 1; i <= 15; i++) {
     logs.push({
@@ -113,100 +292,38 @@ test('formatting helpers: renderLogsHtml renders the last 10 log titles, newest 
     });
   }
 
-  const html = renderLogsHtml(logs);
-  assert.ok(html.includes('step-15'), 'includes newest log step-15');
-  assert.ok(html.includes('step-6'), 'includes 10th most recent log step-6');
-  assert.ok(!html.includes('step-5'), 'excludes 11th oldest log step-5');
-  assert.ok(!html.includes('step-1<'), 'excludes oldest log step-1');
-
-  // Confirm step-15 appears before step-6 in the HTML (newest first)
-  const idx15 = html.indexOf('step-15');
-  const idx6 = html.indexOf('step-6');
-  assert.ok(idx15 < idx6, 'step-15 appears before step-6 (newest first)');
+  const section = buildLogsSection(doc, logs);
+  const items = findAllDescendants(section, 'li');
+  assert.strictEqual(items.length, 10);
+  assert.ok(items[0].textContent.includes('step-15'), 'newest first');
+  assert.ok(items[9].textContent.includes('step-6'));
+  assert.ok(!section.textContent.includes('step-5'));
 });
 
-test('formatting helpers: renderBoardLinkHtml renders link when board URL is present, or not published message', () => {
-  const none = renderBoardLinkHtml(null);
-  assert.ok(none.includes('Not published'), 'not published message rendered');
+test('buildBoardLink: creates a clickable link only for an https URL', () => {
+  const { doc } = makeContainer();
 
-  const withBoard = renderBoardLinkHtml('https://claude.ai/code/artifact/test-board-123');
-  assert.ok(withBoard.includes('https://claude.ai/code/artifact/test-board-123'), 'board URL rendered');
-  assert.ok(withBoard.includes('href="https://claude.ai/code/artifact/test-board-123"'), 'link href attribute rendered');
-  assert.ok(withBoard.includes('target="_blank"'), 'target _blank attribute rendered');
-});
+  const none = buildBoardLink(doc, null);
+  assert.ok(none.textContent.includes('Not published'));
+  assert.strictEqual(findAllDescendants(none, 'a').length, 0);
 
-test('formatting helpers: renderRunViewHtml produces complete markup with error when provided', () => {
-  const data = {
-    runTreePath: '/Users/anthony/Projects/docs/runs/plan-1',
-    board: 'https://claude.ai/code/artifact/test-board',
-    lanes: [{ id: 'L1', state: 'running' }],
-    logs: [{ file: '2026-09-06-log.md', title: 'log-1' }],
-  };
-  const normalHtml = renderRunViewHtml(data);
-  assert.ok(normalHtml.includes('Run status'), 'heading rendered');
-  assert.ok(normalHtml.includes('role="search"'), 'picker search role rendered');
-  assert.ok(normalHtml.includes('data-lane-id="L1"'), 'lane card rendered');
-  assert.ok(normalHtml.includes('log-1'), 'log rendered');
+  const httpsBoard = buildBoardLink(doc, 'https://claude.ai/code/artifact/test-board-123');
+  const links = findAllDescendants(httpsBoard, 'a');
+  assert.strictEqual(links.length, 1);
+  assert.strictEqual(links[0].href, 'https://claude.ai/code/artifact/test-board-123');
+  assert.strictEqual(links[0].target, '_blank');
 
-  const errorHtml = renderRunViewHtml(null, { error: 'Network failure' });
-  assert.ok(errorHtml.includes('role="alert"'), 'alert role rendered for error');
-  assert.ok(errorHtml.includes('Network failure'), 'error message rendered');
+  const httpBoard = buildBoardLink(doc, 'http://example.com/insecure');
+  assert.strictEqual(findAllDescendants(httpBoard, 'a').length, 0, 'plain http is never a clickable link');
+  assert.ok(httpBoard.textContent.includes('http://example.com/insecure'), 'shown as plain text instead');
 });
 
 // ---------------------------------------------------------------------------
-// mountRunView behavior on minimal DOM shim
+// mountRunView behavior on the fake DOM
 // ---------------------------------------------------------------------------
 
-class MinimalShimElement {
-  constructor(tagName = 'div') {
-    this.tagName = tagName;
-    this.listeners = {};
-    this._innerHTML = '';
-    this.value = '';
-    this.textContent = '';
-  }
-
-  get innerHTML() {
-    return this._innerHTML;
-  }
-
-  set innerHTML(val) {
-    this._innerHTML = String(val);
-  }
-
-  addEventListener(event, fn) {
-    this.listeners[event] = this.listeners[event] || [];
-    this.listeners[event].push(fn);
-  }
-
-  trigger(event, eventObj = {}) {
-    for (const fn of this.listeners[event] || []) {
-      fn(eventObj);
-    }
-  }
-
-  querySelector(selector) {
-    // Minimal selector matcher for unit test
-    if (selector === '#run-view-refresh-btn') {
-      const btn = new MinimalShimElement('button');
-      btn.textContent = 'Refresh';
-      this._refreshBtn = this._refreshBtn || btn;
-      return this._refreshBtn;
-    }
-    if (selector === '#run-tree-path-input') {
-      const input = new MinimalShimElement('input');
-      // Extract value from innerHTML if present
-      const m = /id="run-tree-path-input"[^>]*value="([^"]*)"/.exec(this._innerHTML);
-      input.value = m ? m[1] : '';
-      this._pathInput = this._pathInput || input;
-      return this._pathInput;
-    }
-    return null;
-  }
-}
-
-test('mountRunView: initializes with defaultPath and fetches run data', async () => {
-  const container = new MinimalShimElement('section');
+test('mountRunView: initializes with defaultRunTreePath and fetches run data', async () => {
+  const { container } = makeContainer();
   const fetchedUrls = [];
 
   const fakeFetchJson = async (url) => {
@@ -220,28 +337,45 @@ test('mountRunView: initializes with defaultPath and fetches run data', async ()
   };
 
   const instance = mountRunView(container, {
-    defaultPath: '/Users/anthony/Projects/docs/runs/my-plan',
+    defaultRunTreePath: '/Users/anthony/Projects/docs/runs/my-plan',
     fetchJson: fakeFetchJson,
-    autoRefreshIntervalMs: 0, // disable interval in this test
+    autoRefreshIntervalMs: 0,
   });
 
-  // Give microtasks a turn to run fetchJson
   await new Promise((resolve) => setTimeout(resolve, 10));
 
   assert.strictEqual(fetchedUrls.length, 1);
   assert.ok(fetchedUrls[0].includes(encodeURIComponent('/Users/anthony/Projects/docs/runs/my-plan')));
-  assert.ok(container.innerHTML.includes('Task 1'), 'renders lane Task 1');
-  assert.ok(container.innerHTML.includes('landed'), 'renders state landed');
-  assert.ok(container.innerHTML.includes('my-board'), 'renders board url');
-  assert.ok(container.innerHTML.includes('init'), 'renders log title');
+  assert.ok(container.textContent.includes('Task 1'), 'renders lane Task 1');
+  assert.ok(container.textContent.includes('landed'), 'renders state landed');
+  assert.ok(container.textContent.includes('my-board'), 'renders board url');
+  assert.ok(container.textContent.includes('init'), 'renders log title');
   assert.strictEqual(instance.getPath(), '/Users/anthony/Projects/docs/runs/my-plan');
 
   instance.unmount();
-  assert.strictEqual(container.innerHTML, '');
+  assert.strictEqual(container.children.length, 0);
 });
 
-test('mountRunView: clicking refresh button re-fetches and updates HTML', async () => {
-  const container = new MinimalShimElement('section');
+test('mountRunView: defaultRunTreePath of null falls back to getDefaultRunTreePath', async () => {
+  const { doc, container } = makeContainer();
+  const idInput = doc.createElement('input');
+  idInput.id = 'plan-id-input';
+  idInput.value = 'fallback-plan';
+  doc.body.appendChild(idInput);
+
+  const instance = mountRunView(container, {
+    defaultRunTreePath: null,
+    fetchJson: async () => ({ lanes: [], logs: [], board: null }),
+    autoRefreshIntervalMs: 0,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  assert.strictEqual(instance.getPath(), '/Users/anthony/Projects/docs/runs/fallback-plan');
+  instance.unmount();
+});
+
+test('mountRunView: clicking refresh re-fetches and updates the rendered content', async () => {
+  const { container } = makeContainer();
   let callCount = 0;
 
   const fakeFetchJson = async () => {
@@ -255,48 +389,82 @@ test('mountRunView: clicking refresh button re-fetches and updates HTML', async 
   };
 
   const instance = mountRunView(container, {
-    defaultPath: '/Users/anthony/Projects/docs/runs/test-plan',
+    defaultRunTreePath: '/Users/anthony/Projects/docs/runs/test-plan',
     fetchJson: fakeFetchJson,
     autoRefreshIntervalMs: 0,
   });
 
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.strictEqual(callCount, 1);
-  assert.ok(container.innerHTML.includes('Run #1'));
+  assert.ok(container.textContent.includes('Run #1'));
 
-  // Trigger refresh via the button
   const btn = container.querySelector('#run-view-refresh-btn');
+  assert.ok(btn, 'refresh button is reachable by id');
   btn.trigger('click');
 
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.strictEqual(callCount, 2);
-  assert.ok(container.innerHTML.includes('Run #2'));
+  assert.ok(container.textContent.includes('Run #2'));
 
   instance.unmount();
 });
 
-test('mountRunView: handles fetch error gracefully and shows error alert', async () => {
-  const container = new MinimalShimElement('section');
+test('mountRunView: handles fetch error gracefully and shows an alert', async () => {
+  const { container } = makeContainer();
 
   const failingFetchJson = async () => {
     throw new Error('run tree has no lanes directory');
   };
 
   const instance = mountRunView(container, {
-    defaultPath: '/Users/anthony/Projects/docs/runs/missing',
+    defaultRunTreePath: '/Users/anthony/Projects/docs/runs/missing',
     fetchJson: failingFetchJson,
     autoRefreshIntervalMs: 0,
   });
 
   await new Promise((resolve) => setTimeout(resolve, 10));
-  assert.ok(container.innerHTML.includes('role="alert"'), 'error alert container rendered');
-  assert.ok(container.innerHTML.includes('run tree has no lanes directory'), 'error message displayed');
+  const alertEl = findDescendant(container, '.lp-run-view__error');
+  assert.ok(alertEl, 'error alert element rendered');
+  assert.strictEqual(alertEl.getAttribute('role'), 'alert');
+  assert.strictEqual(alertEl.hidden, false);
+  assert.ok(alertEl.textContent.includes('run tree has no lanes directory'), 'error message displayed');
+
+  instance.unmount();
+});
+
+test('mountRunView: a malicious lane title from fetched data renders as text, not as an element', async () => {
+  const { container } = makeContainer();
+  const malicious = '<img src=x onerror=alert(1)>';
+
+  const instance = mountRunView(container, {
+    defaultRunTreePath: '/Users/anthony/Projects/docs/runs/xss-plan',
+    fetchJson: async () => ({
+      lanes: [{ id: 'L1', title: malicious, state: 'running' }],
+      logs: [],
+      board: null,
+    }),
+    autoRefreshIntervalMs: 0,
+  });
+
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.ok(container.textContent.includes(malicious), 'malicious title renders verbatim as text');
+  assert.strictEqual(findAllDescendants(container, 'img').length, 0, 'no <img> element was created from the title');
 
   instance.unmount();
 });
 
 test('hygiene: run-view.js contains no em dash or en dash', () => {
-  const content = fs.readFileSync(RUN_VIEW_JS_PATH, 'utf8');
-  assert.ok(!content.includes(EM_DASH), 'run-view.js contains an em dash (U+2014)');
-  assert.ok(!content.includes(EN_DASH), 'run-view.js contains an en dash (U+2013)');
+  assert.ok(!RUN_VIEW_SOURCE.includes(EM_DASH), 'run-view.js contains an em dash (U+2014)');
+  assert.ok(!RUN_VIEW_SOURCE.includes(EN_DASH), 'run-view.js contains an en dash (U+2013)');
+});
+
+test('safety: run-view.js never assigns a dynamic value to .innerHTML', () => {
+  // No .innerHTML assignment of any kind appears in the module: every
+  // dynamic value (lane title, model, log title, board URL, error text)
+  // is written through textContent/property assignment on elements built
+  // with document.createElement instead.
+  assert.ok(
+    !/\.innerHTML\s*=/.test(RUN_VIEW_SOURCE),
+    'run-view.js must never assign to .innerHTML (textContent only)'
+  );
 });
