@@ -14,7 +14,7 @@
 // the literal middle dot character (U+00B7), which is the one
 // non-ASCII punctuation mark the project's own convention allows.
 
-import { ROLES, findModel, DEFAULTS } from './catalog.js';
+import { ROLES, findModel, DEFAULTS, MODELS } from './catalog.js';
 
 const DOT = '·';
 
@@ -122,7 +122,16 @@ export const WORK_ORDER_PREAMBLE = workOrderPreambleFor(
  * defensively rather than rendering a broken header or setup block.
  */
 function isUsableLane(lane) {
-  return !!(lane && lane.id != null && lane.id !== '' && lane.modelId != null && lane.modelId !== '');
+  if (!lane || lane.id == null || lane.id === '') return false;
+  // An unresolved lane (its label matched no known model, or its
+  // Setup line was missing entirely) still keeps its place: it is not
+  // dropped from the layout, and it still counts toward the
+  // integration lane's Depends on line, even though it carries no
+  // modelId. renderLanesPatch special-cases it to leave the existing
+  // setup block untouched rather than trying to render one from a
+  // null model.
+  if (lane.unresolved) return true;
+  return lane.modelId != null && lane.modelId !== '';
 }
 
 /**
@@ -859,7 +868,7 @@ export function renderLanesPatch(existingPlanText, layout) {
   }
 
   const headerRegex = LANE_HEADER_RE;
-  const report = { updated: [], appended: [], flaggedMissing: [], titleDiffers: [] };
+  const report = { updated: [], appended: [], flaggedMissing: [], titleDiffers: [], unresolved: [] };
   const editRanges = [];
 
   const lanesHeadingIndex = lines.findIndex((line, i) => !fenced[i] && /^## Lanes\s*$/.test(line));
@@ -903,6 +912,19 @@ export function renderLanesPatch(existingPlanText, layout) {
       }
       if (lane.title !== header.title) {
         report.titleDiffers.push(lane.id);
+      }
+
+      if (lane.unresolved) {
+        // The label never resolved to a known model (or the Setup
+        // line was missing when this lane was parsed): there is
+        // nothing safe to regenerate, so the existing setup block is
+        // left completely untouched, byte for byte, rather than
+        // risking a rewrite built from a null model. It is still
+        // reported, distinctly from "updated", and it still counted
+        // toward the integration lane's Depends on line above via
+        // isUsableLane/normalizeIntegrationDependsOn.
+        report.unresolved.push(lane.id);
+        return;
       }
 
       const boundary = h + 1 < headers.length ? headers[h + 1].index : lanesRegionEnd;
@@ -974,7 +996,9 @@ export function renderLanesPatch(existingPlanText, layout) {
       editRanges.push({ start: regionStart, end: regionStart, replacementLines: ['', `Runner: ${normalizedLayout.runner}`] });
     }
 
-    const newLanes = layoutLanes.filter((lane) => !headers.some((header) => header.number === laneNumber(lane.id)));
+    const newLanes = layoutLanes.filter(
+      (lane) => !lane.unresolved && !headers.some((header) => header.number === laneNumber(lane.id))
+    );
     if (newLanes.length > 0) {
       const appendedBlockLines = [];
       for (const lane of newLanes) {
@@ -1254,4 +1278,569 @@ export function renderWorkOrder(layout, lane, planPath, runTreePath, options) {
   parts.push(`- Record file: ${runTreePath}/lanes/L${number}.md`);
 
   return parts.join('\n');
+}
+
+// ---------------------------------------------------------------------
+// Plan parsing and layout reconstruction exports.
+// ---------------------------------------------------------------------
+
+/**
+ * Maps a model display label or identifier string to its canonical
+ * catalog modelId from MODELS. Handles exact label or id matches,
+ * case-insensitive matching, and stripping of parenthetical effort
+ * notes (e.g. "Gemini 3.8 Flash (High)") or hyphenated effort suffixes
+ * (e.g. "gemini-3.8-flash-high"). Returns null if unmapped.
+ */
+function modelIdFromLabel(rawLabel) {
+  if (!rawLabel || typeof rawLabel !== 'string') return null;
+  const trimmed = rawLabel.trim();
+  if (!trimmed) return null;
+
+  const lower = trimmed.toLowerCase();
+  for (const m of MODELS) {
+    if (m.label.toLowerCase() === lower || m.id.toLowerCase() === lower) {
+      return m.id;
+    }
+  }
+
+  // Strip trailing parenthetical note, e.g. " (High)", " (Low)"
+  const parenStripped = trimmed.replace(/\s*\([^)]*\)\s*$/, '').trim();
+  if (parenStripped && parenStripped !== trimmed) {
+    const lowerParen = parenStripped.toLowerCase();
+    for (const m of MODELS) {
+      if (m.label.toLowerCase() === lowerParen || m.id.toLowerCase() === lowerParen) {
+        return m.id;
+      }
+    }
+  }
+
+  // Strip trailing hyphenated effort, e.g. "-high", "-low", "-medium"
+  const suffixStripped = trimmed.replace(/-(?:low|medium|high|xhigh|max)$/i, '').trim();
+  if (suffixStripped && suffixStripped !== trimmed) {
+    const lowerSuffix = suffixStripped.toLowerCase();
+    for (const m of MODELS) {
+      if (m.id.toLowerCase() === lowerSuffix || m.label.toLowerCase() === lowerSuffix) {
+        return m.id;
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Extracts an effort embedded in a label or id string, either as a
+ * trailing parenthetical note (e.g. "Gemini 3.8 Flash (High)") or as
+ * an agy-style hyphenated suffix (e.g. "gemini-3.8-flash-high").
+ * Returns the lowercased effort ("low", "medium", "high", "xhigh", or
+ * "max"), or null if the string carries no such embedded effort. This
+ * embedded effort takes priority over any effort stated separately on
+ * the Setup line, since it is part of the alias itself.
+ */
+function effortSuffixFromLabel(rawLabel) {
+  if (!rawLabel || typeof rawLabel !== 'string') return null;
+  const trimmed = rawLabel.trim();
+  if (!trimmed) return null;
+
+  const parenMatch = /\(([^)]*)\)\s*$/.exec(trimmed);
+  if (parenMatch) {
+    const inner = parenMatch[1].trim().toLowerCase();
+    if (/^(?:low|medium|high|xhigh|max)$/.test(inner)) {
+      return inner;
+    }
+  }
+
+  const suffixMatch = /-(low|medium|high|xhigh|max)$/i.exec(trimmed);
+  if (suffixMatch) {
+    return suffixMatch[1].toLowerCase();
+  }
+
+  return null;
+}
+
+/**
+ * Extracts a modelId and effort from a reviewer clause such as:
+ * "Claude/Opus 5 · high at Lane 6"
+ * "Claude/Opus 5 · high completion review of the cumulative diff"
+ * "Codex/gpt-5.6-terra · high · read-only..."
+ * "Claude/Sonnet 5 reads the diff on landing"
+ * Returns { modelId, effort } or null if none found.
+ */
+function extractReviewerModel(text) {
+  if (!text || typeof text !== 'string') return null;
+  const cleaned = text.trim();
+  if (!cleaned || cleaned.toLowerCase().startsWith('none')) return null;
+
+  // Strip runtime prefix like "Claude/", "Codex/", "Antigravity/"
+  const withoutRuntime = cleaned.replace(/^(?:Claude|Codex|Antigravity)\//i, '').trim();
+
+  // Sort MODELS by label length descending so longer labels match first
+  const sortedModels = [...MODELS].sort((a, b) => b.label.length - a.label.length);
+
+  for (const m of sortedModels) {
+    const labelLower = m.label.toLowerCase();
+    const idLower = m.id.toLowerCase();
+    const targetLower = withoutRuntime.toLowerCase();
+
+    let matchLength = 0;
+    if (targetLower.startsWith(labelLower)) {
+      matchLength = labelLower.length;
+    } else if (targetLower.startsWith(idLower)) {
+      matchLength = idLower.length;
+    }
+
+    if (matchLength > 0) {
+      const remainder = withoutRuntime.slice(matchLength).trim();
+      // Look for effort in the remainder, e.g. "· high" or "· xhigh"
+      const effortMatch = /[·•]\s*(low|medium|high|xhigh|max)\b/i.exec(remainder);
+      const effort = effortMatch ? effortMatch[1].toLowerCase() : 'high';
+      return { modelId: m.id, effort };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Parses plan markdown text and extracts its runner, lane list, and any
+ * warnings. Scans only inside the `## Lanes` section outside fenced code
+ * blocks.
+ *
+ * Each lane in `lanes` has the shape:
+ * {
+ *   id: string,
+ *   number: string,
+ *   title: string,
+ *   role: 'critic' | 'writer' | 'integration' | string,
+ *   modelId: string | null,
+ *   effort: string | null,
+ *   fallback: { modelId: string | null, effort: string } | null,
+ *   runtime: string | null,
+ *   reviewTier: string | null,
+ *   worktree: string | null,
+ *   dependsOn: string[],
+ *   agents: string | null,
+ *   reviewer: { modelId: string, effort: string } | null,
+ *   completionReviewer: { modelId: string, effort: string } | null,
+ *   hygiene: string | null,
+ *   ownedPaths: string[],
+ *   hasWorkOrder: boolean,
+ * }
+ *
+ * Role is inferred:
+ * - title "Attack this plan" or a read-only worktree gives critic;
+ * - title "Integration" or "shared, single writer" with a completion reviewer gives integration;
+ * - otherwise writer;
+ * - a Reviewers line naming an independent reviewer at another lane populates reviewer.
+ *
+ * Model ids map from catalog labels; an unknown label yields modelId null plus a warning.
+ *
+ * Returns { title, runner, lanes, warnings }.
+ */
+export function parsePlanLanes(planText) {
+  const warnings = [];
+  if (typeof planText !== 'string' || !planText.trim()) {
+    warnings.push('Plan text is empty');
+    return { title: '', runner: null, lanes: [], warnings };
+  }
+
+  const rawLines = planText.split('\n');
+  const lines = planText.endsWith('\n') ? rawLines.slice(0, -1) : rawLines.slice();
+
+  // Fence tracking across the file
+  const fenced = new Array(lines.length).fill(false);
+  {
+    let inFence = false;
+    for (let i = 0; i < lines.length; i++) {
+      if (/^```/.test(lines[i])) {
+        inFence = !inFence;
+        fenced[i] = true;
+        continue;
+      }
+      fenced[i] = inFence;
+    }
+  }
+
+  // Extract H1 title if present
+  let planTitle = '';
+  for (let i = 0; i < lines.length; i++) {
+    if (!fenced[i] && /^#\s+(.+)$/.test(lines[i])) {
+      const m = /^#\s+(.+)$/.exec(lines[i]);
+      if (m) {
+        planTitle = m[1].trim();
+        break;
+      }
+    }
+  }
+
+  const isTopHeading = (i) => !fenced[i] && /^## /.test(lines[i]);
+  const nextTopHeadingAfter = (start) => {
+    for (let i = start; i < lines.length; i++) {
+      if (isTopHeading(i)) return i;
+    }
+    return lines.length;
+  };
+
+  const lanesHeadingIndex = lines.findIndex((line, i) => !fenced[i] && /^## Lanes\s*$/.test(line));
+  if (lanesHeadingIndex === -1) {
+    warnings.push('No "## Lanes" section found');
+    return { title: planTitle, runner: null, lanes: [], warnings };
+  }
+
+  const regionStart = lanesHeadingIndex + 1;
+  const lanesRegionEnd = nextTopHeadingAfter(regionStart);
+
+  // Scan runner line in ## Lanes section
+  let runner = null;
+  for (let i = regionStart; i < lanesRegionEnd; i++) {
+    if (!fenced[i] && /^Runner:\s*(.+)$/.test(lines[i])) {
+      const match = /^Runner:\s*(.+)$/.exec(lines[i]);
+      if (match) {
+        const rawRunner = match[1].trim();
+        if (rawRunner.startsWith('coordinator')) {
+          runner = 'coordinator';
+        } else if (rawRunner.startsWith('fresh-chats')) {
+          runner = 'fresh-chats';
+        } else {
+          runner = rawRunner;
+        }
+        break;
+      }
+    }
+  }
+  if (!runner) {
+    warnings.push('Missing Runner line in ## Lanes section');
+  }
+
+  // Scan lane headers inside ## Lanes section and outside fences
+  const headerRegex = /^### Lane (\S+):(?:\s*(.*))?$/;
+  const headers = [];
+  for (let i = regionStart; i < lanesRegionEnd; i++) {
+    if (fenced[i]) continue;
+    const match = headerRegex.exec(lines[i]);
+    if (match) {
+      headers.push({ index: i, number: match[1], title: (match[2] || '').trim() });
+    }
+  }
+
+  const lanes = [];
+
+  for (let h = 0; h < headers.length; h++) {
+    const header = headers[h];
+    const boundary = h + 1 < headers.length ? headers[h + 1].index : lanesRegionEnd;
+    const numStr = header.number.replace(/^L/i, '');
+    const laneId = `L${numStr}`;
+    const laneTitle = header.title;
+
+    // Locate Setup line
+    let setupIndex = -1;
+    for (let i = header.index + 1; i < boundary; i++) {
+      if (fenced[i]) continue;
+      if (/^Setup:/.test(lines[i])) {
+        setupIndex = i;
+        break;
+      }
+    }
+
+    let modelId = null;
+    let effort = null;
+    let fallback = null;
+    let runtime = null;
+    let reviewTier = null;
+    let unresolved = false;
+
+    if (setupIndex !== -1) {
+      const setupContent = lines[setupIndex].replace(/^Setup:\s*/, '').trim();
+
+      // Parse review tier
+      let contentBeforeReview = setupContent;
+      const reviewIdx = setupContent.search(/\s+[·•]\s+Review:\s*/i);
+      if (reviewIdx !== -1) {
+        reviewTier = setupContent.slice(reviewIdx).replace(/^\s+[·•]\s+Review:\s*/i, '').trim();
+        contentBeforeReview = setupContent.slice(0, reviewIdx).trim();
+      }
+
+      // Parse runtime
+      let modelSegment = contentBeforeReview;
+      const laneIdx = contentBeforeReview.search(/\s+[·•]\s+Lane:\s*/i);
+      if (laneIdx !== -1) {
+        runtime = contentBeforeReview.slice(laneIdx).replace(/^\s+[·•]\s+Lane:\s*/i, '').trim();
+        modelSegment = contentBeforeReview.slice(0, laneIdx).trim();
+      }
+
+      // Parse fallback inside model segment
+      const fbMatch = /\s*\(fallback:\s*([^)]*)\)\s*$/i.exec(modelSegment);
+      let mainModelText = modelSegment;
+      if (fbMatch) {
+        const fbContent = fbMatch[1].trim();
+        mainModelText = modelSegment.slice(0, fbMatch.index).trim();
+        if (fbContent && !fbContent.toLowerCase().startsWith('none')) {
+          const lastFbDot = fbContent.lastIndexOf(DOT) !== -1 ? fbContent.lastIndexOf(DOT) : fbContent.search(/[·•]/);
+          let fbModelStr = fbContent;
+          let fbEffortStr = 'high';
+          if (lastFbDot !== -1) {
+            fbModelStr = fbContent.slice(0, lastFbDot).trim();
+            fbEffortStr = fbContent.slice(lastFbDot + 1).trim();
+          }
+          const fbId = modelIdFromLabel(fbModelStr);
+          if (!fbId) {
+            warnings.push(`Lane ${laneId}: unknown fallback model label "${fbModelStr}"`);
+          }
+          const fbLabelEffort = effortSuffixFromLabel(fbModelStr);
+          fallback = { modelId: fbId, effort: fbLabelEffort || fbEffortStr || 'high' };
+        }
+      }
+
+      // Parse main model and effort
+      const lastDot = mainModelText.lastIndexOf(DOT) !== -1 ? mainModelText.lastIndexOf(DOT) : mainModelText.search(/[·•]/);
+      let modelLabel = mainModelText;
+      if (lastDot !== -1) {
+        modelLabel = mainModelText.slice(0, lastDot).trim();
+        effort = mainModelText.slice(lastDot + 1).trim();
+      }
+      modelId = modelIdFromLabel(modelLabel);
+      if (!modelId) {
+        warnings.push(`Lane ${laneId}: unknown model label "${modelLabel}"`);
+        unresolved = true;
+      }
+      // An effort embedded in the label itself (a parenthetical note or
+      // an agy-style hyphenated suffix) wins over an effort stated
+      // separately on the Setup line.
+      const labelEffort = effortSuffixFromLabel(modelLabel);
+      if (labelEffort) {
+        effort = labelEffort;
+      }
+    } else {
+      warnings.push(`Lane ${laneId}: missing Setup line`);
+      unresolved = true;
+    }
+
+    // Locate keyed setup block lines: Worktree, Depends on, Agents, Reviewers, Hygiene
+    let worktree = null;
+    let dependsOn = [];
+    let agents = null;
+    let reviewersLine = null;
+    let hygiene = null;
+
+    for (let i = header.index + 1; i < boundary; i++) {
+      if (fenced[i]) continue;
+      const line = lines[i];
+      if (/^Worktree:\s*(.*)$/.test(line)) {
+        worktree = /^Worktree:\s*(.*)$/.exec(line)[1].trim();
+      } else if (/^Depends on:\s*(.*)$/.test(line)) {
+        const val = /^Depends on:\s*(.*)$/.exec(line)[1].trim();
+        if (val && val.toLowerCase() !== 'none') {
+          dependsOn = val.split(',').map((s) => s.trim()).filter(Boolean);
+        } else {
+          dependsOn = [];
+        }
+      } else if (/^Agents:\s*(.*)$/.test(line)) {
+        agents = /^Agents:\s*(.*)$/.exec(line)[1].trim();
+      } else if (/^Reviewers:\s*(.*)$/.test(line)) {
+        reviewersLine = /^Reviewers:\s*(.*)$/.exec(line)[1].trim();
+      } else if (/^Hygiene:\s*(.*)$/.test(line)) {
+        hygiene = /^Hygiene:\s*(.*)$/.exec(line)[1].trim();
+      }
+    }
+
+    // Parse Reviewers line
+    let reviewer = null;
+    let completionReviewer = null;
+    let ctrlText = '';
+    if (reviewersLine) {
+      const ctrlMatch = /controller=([^;]+)/i.exec(reviewersLine);
+      const indMatch = /independent=([^;]+)/i.exec(reviewersLine);
+      ctrlText = ctrlMatch ? ctrlMatch[1].trim() : '';
+      const indText = indMatch ? indMatch[1].trim() : '';
+
+      if (ctrlText.toLowerCase().includes('completion review')) {
+        completionReviewer = extractReviewerModel(ctrlText);
+      } else if (indText && !indText.toLowerCase().startsWith('none')) {
+        const indModel = extractReviewerModel(indText);
+        if (indModel) {
+          reviewer = indModel;
+        }
+      }
+    }
+
+    // The controller line's job is to name the coordinator model that
+    // reads the diff on landing, not this lane's own reviewer; but
+    // when it names no model at all (no Reviewers line, or an empty
+    // controller field) and the Setup line's own Review: field still
+    // says "controller", the plan's cues say this lane does get a
+    // controller-level review even though nobody wrote its reviewer
+    // down, so the reviewer is derived from DEFAULTS rather than left
+    // null (which would silently downgrade the review tier to "none"
+    // on the next render).
+    if (!reviewer && !completionReviewer && reviewTier === 'controller') {
+      const ctrlModel = ctrlText ? extractReviewerModel(ctrlText) : null;
+      if (!ctrlModel) {
+        reviewer = { ...DEFAULTS.reviewer };
+      }
+    }
+
+    // Infer role
+    const isReadOnly = worktree ? /read-only/i.test(worktree) : false;
+    const isAttackTitle = /^attack this plan$/i.test(laneTitle);
+    const isIntegrationTitle = /^integration$/i.test(laneTitle);
+    const isSharedWorktree = worktree ? /shared,\s*single writer/i.test(worktree) : false;
+    // The researcher signal must be explicit: a title naming research,
+    // or a Reviewers line that mentions research (e.g. a note that
+    // this lane's work is a research spike). A review tier of "none"
+    // or a missing independent reviewer is not this signal on its own
+    // - a real writer lane can carry either (see the Documentation
+    // lane in the real plan fixture, whose Review: field is
+    // "controller" with independent=none; and nothing rules out a
+    // writer lane whose Setup line reads Review: none). Everything
+    // that is not critic or integration, and does not carry this
+    // explicit research signal, is a writer.
+    const isResearchTitle = /research/i.test(laneTitle);
+    const isResearchReviewers = reviewersLine ? /research/i.test(reviewersLine) : false;
+
+    let role;
+    if (isAttackTitle || isReadOnly) {
+      role = ROLES.CRITIC;
+    } else if (isIntegrationTitle || (isSharedWorktree && (completionReviewer || reviewer))) {
+      role = ROLES.INTEGRATION;
+      if (!completionReviewer && reviewer) {
+        completionReviewer = reviewer;
+        reviewer = null;
+      }
+    } else if (isResearchTitle || isResearchReviewers) {
+      role = ROLES.RESEARCHER;
+    } else {
+      role = ROLES.WRITER;
+    }
+
+    // Parse allowlist block
+    const ownedPaths = [];
+    for (let i = header.index + 1; i < boundary; i++) {
+      if (/^```allowlist\s*$/.test(lines[i])) {
+        for (let j = i + 1; j < boundary; j++) {
+          if (/^```/.test(lines[j])) break;
+          const trimmed = lines[j].trim();
+          if (trimmed && !trimmed.startsWith('#')) {
+            ownedPaths.push(trimmed);
+          }
+        }
+      }
+    }
+
+    // Check hasWorkOrder
+    let hasWorkOrder = false;
+    let workOrderIndex = -1;
+    for (let i = header.index + 1; i < boundary; i++) {
+      if (!fenced[i] && /^Work order.*?:/i.test(lines[i])) {
+        workOrderIndex = i;
+        break;
+      }
+    }
+    if (workOrderIndex !== -1) {
+      for (let i = workOrderIndex + 1; i < boundary; i++) {
+        if (fenced[i] || /^```/.test(lines[i])) continue;
+        const trimmed = lines[i].trim();
+        if (trimmed) {
+          if (trimmed !== '(empty work-order stub, fill in before this lane runs)') {
+            hasWorkOrder = true;
+          }
+          break;
+        }
+      }
+    }
+
+    lanes.push({
+      id: laneId,
+      number: numStr,
+      title: laneTitle,
+      role,
+      modelId,
+      effort,
+      fallback,
+      runtime,
+      reviewTier,
+      worktree,
+      dependsOn,
+      agents,
+      reviewer: role === ROLES.INTEGRATION || role === ROLES.CRITIC ? null : reviewer,
+      completionReviewer: role === ROLES.INTEGRATION ? completionReviewer : null,
+      hygiene,
+      ownedPaths,
+      hasWorkOrder,
+      unresolved,
+    });
+  }
+
+  return {
+    title: planTitle,
+    runner,
+    lanes,
+    warnings,
+  };
+}
+
+/**
+ * Turns a parsed plan result into a Layout JSON object in update mode.
+ *
+ * @param {Object} parsed Return value of parsePlanLanes
+ * @param {Object} options Options object with title, planId, targetDocsDir, existingPlanPath
+ * @returns {Object} Layout JSON object in update mode
+ */
+export function layoutFromParsedPlan(
+  parsed,
+  { title = '', planId = '', targetDocsDir = '', existingPlanPath = null } = {}
+) {
+  const lanes = (parsed && Array.isArray(parsed.lanes) ? parsed.lanes : []).map((lane) => {
+    const l = {
+      id: lane.id,
+      role: lane.role,
+      title: lane.title || '',
+      modelId: lane.modelId,
+      effort: lane.effort,
+      dependsOn: Array.isArray(lane.dependsOn) ? [...lane.dependsOn] : [],
+    };
+    if (lane.fallback !== undefined && lane.fallback !== null) {
+      l.fallback = { ...lane.fallback };
+    } else {
+      l.fallback = null;
+    }
+    // ownedPaths and reviewer are carried for every role, never only
+    // for writers: a role never loses parsed data it happened to
+    // carry (a researcher lane may own paths too, and a critic or
+    // integration lane's reviewer, if the file named one, is kept
+    // rather than silently dropped on round trip).
+    l.ownedPaths = Array.isArray(lane.ownedPaths) ? [...lane.ownedPaths] : [];
+    if (lane.reviewer) {
+      l.reviewer = { ...lane.reviewer };
+    }
+    if (lane.role === ROLES.CRITIC) {
+      l.readOnly = true;
+    } else if (lane.role === ROLES.INTEGRATION) {
+      if (lane.completionReviewer) {
+        l.completionReviewer = { ...lane.completionReviewer };
+      } else {
+        l.completionReviewer = { ...DEFAULTS.completionReviewer };
+      }
+      l.hygiene = lane.hygiene || DEFAULTS.hygiene;
+    }
+    if (lane.agents && lane.agents !== 'none') {
+      l.agents = lane.agents;
+    }
+    if (lane.unresolved) {
+      l.unresolved = true;
+    }
+    return l;
+  });
+
+  return {
+    schemaVersion: 1,
+    title: title || (parsed && parsed.title ? parsed.title : ''),
+    planId: planId || '',
+    targetDocsDir: targetDocsDir || '',
+    mode: 'update',
+    existingPlanPath: existingPlanPath || null,
+    runner: (parsed && parsed.runner) || 'coordinator',
+    coordinator: { modelId: 'fable-5-1' },
+    lanes,
+    overrides: [],
+  };
 }
