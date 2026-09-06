@@ -354,7 +354,7 @@ history, not code — losing it would only cost history, not functionality.
 
 ### `tests/`
 
-Test files under `tests/*.test.js` (429 tests total as of the latest verified run — up from
+Test files under `tests/*.test.js` (429 tests total as of the latest verified run, up from
 184 after adding independent catalog, performance, backfill, API, and menu-bar coverage)
 cover the providers, the database layer, the
 status-writer's honesty logic, the statusline hook, the advisor, and the dashboard's
