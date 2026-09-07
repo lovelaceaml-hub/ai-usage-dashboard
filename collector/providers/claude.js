@@ -124,10 +124,21 @@ let lastKeychainSweepAt = null;
 let lastSweepFoundMidRefresh = false;
 
 /**
+ * Remembers the last sweep's timed-out verdict the same way lastSweepFoundMidRefresh
+ * remembers the mid-refresh one, so a call made inside the retry window (which skips
+ * sweeping) still throws the "over 60 minutes" auth error instead of quietly falling
+ * back to the generic "no usable login" one, which would wrongly clear authFailed.
+ */
+let lastSweepMidRefreshTimedOut = false;
+
+/**
  * Epoch ms of the first sweep that found the login present but mid refresh, or null
- * when no such streak is currently in progress. Reset to null whenever a sweep finds a
- * usable login. Bounds how long loginPresentButMidRefresh may keep suppressing the
- * ordinary "sign-in expired" alert; see KEYCHAIN_MID_REFRESH_MAX_MS.
+ * when no such streak is currently in progress. Reset to null ONLY when a sweep finds a
+ * usable login (or the test hook below), never on timeout, so a login that is still
+ * stuck on the next sweep is recognized as still past the bound rather than getting a
+ * fresh KEYCHAIN_MID_REFRESH_MAX_MS grace period. Bounds how long
+ * loginPresentButMidRefresh may keep suppressing the ordinary "sign-in expired" alert;
+ * see KEYCHAIN_MID_REFRESH_MAX_MS.
  * @type {number|null}
  */
 let midRefreshFirstSeenAt = null;
@@ -144,6 +155,7 @@ export function resetKeychainResolution() {
   resolvedKeychainEntry = null;
   lastKeychainSweepAt = null;
   lastSweepFoundMidRefresh = false;
+  lastSweepMidRefreshTimedOut = false;
   midRefreshFirstSeenAt = null;
 }
 
@@ -299,6 +311,7 @@ async function resolveOauth(ctx) {
     if (oauth) {
       resolvedKeychainEntry = cand;
       lastSweepFoundMidRefresh = false;
+      lastSweepMidRefreshTimedOut = false;
       midRefreshFirstSeenAt = null;
       return { oauth, sawOauthBlock: true, loginPresentButMidRefresh: false };
     }
@@ -327,10 +340,15 @@ async function resolveOauth(ctx) {
     // Skipping the sweep also skips recomputing the mid-refresh verdict, so a call that
     // lands inside the window carries forward whatever the last sweep found rather than
     // silently reverting to the plain "no usable login" wording until the next sweep.
+    // The same goes for a timed-out verdict: without carrying it forward here, a poll
+    // that lands between sweeps would fall back to the generic "no usable login" auth
+    // error instead of the "over 60 minutes" one, which reports credentialsUnreadable
+    // and wrongly clears authFailed for a login that is actually still dead.
     return {
       oauth: null,
       sawOauthBlock,
-      loginPresentButMidRefresh: withinRetryWindow ? lastSweepFoundMidRefresh : false
+      loginPresentButMidRefresh: withinRetryWindow ? lastSweepFoundMidRefresh : false,
+      midRefreshTimedOut: withinRetryWindow ? lastSweepMidRefreshTimedOut : false
     };
   }
   lastKeychainSweepAt = nowMs;
@@ -373,6 +391,7 @@ async function resolveOauth(ctx) {
     if (oauth) {
       resolvedKeychainEntry = cand;
       lastSweepFoundMidRefresh = false;
+      lastSweepMidRefreshTimedOut = false;
       midRefreshFirstSeenAt = null;
       ctx.log?.(
         "info",
@@ -394,13 +413,22 @@ async function resolveOauth(ctx) {
   if (loginPresentButMidRefresh) {
     if (midRefreshFirstSeenAt === null) {
       midRefreshFirstSeenAt = nowMs;
-    } else if (nowMs - midRefreshFirstSeenAt >= KEYCHAIN_MID_REFRESH_MAX_MS) {
+    }
+    // Unconditional, not an else-if paired with the assignment above: a login that is
+    // still stuck on this sweep must be checked against the bound every time, not only
+    // on the sweep that first set the stamp. midRefreshFirstSeenAt is deliberately left
+    // alone here (it resets only when a usable login turns up, see resolveOauth()'s two
+    // success paths, or via the test hook), so a dead login stays over-bound on every
+    // later sweep instead of getting a fresh KEYCHAIN_MID_REFRESH_MAX_MS grace period.
+    if (nowMs - midRefreshFirstSeenAt >= KEYCHAIN_MID_REFRESH_MAX_MS) {
       midRefreshTimedOut = true;
       loginPresentButMidRefresh = false;
       lastSweepFoundMidRefresh = false;
-      midRefreshFirstSeenAt = null;
     }
   }
+  // Cache this sweep's timed-out verdict the same way lastSweepFoundMidRefresh caches
+  // the mid-refresh one, for a call landing in the retry window to carry forward.
+  lastSweepMidRefreshTimedOut = midRefreshTimedOut;
 
   if (loginPresentButMidRefresh) {
     ctx.log?.(

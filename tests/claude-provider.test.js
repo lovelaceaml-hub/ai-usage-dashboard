@@ -928,16 +928,23 @@ test('claude: a mid-refresh login that outlasts the 60-minute bound flips back t
   const dataDir = mkdtempSync(join(os.tmpdir(), 'claude-auth-test-'));
   resetKeychainResolution();
   const me = os.userInfo().username;
+  const START_MS = 1_700_000_000_000; // arbitrary fixed instant
 
-  let clockMs = 1_700_000_000_000; // arbitrary fixed instant
+  let clockMs = START_MS;
   setKeychainSweepClockForTest(() => clockMs);
+
+  let loginIsUsable = false;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => OAUTH_BODY });
 
   try {
     const ctx = tokenlessCtx(dataDir, null);
-    ctx.secrets.readKeychain = (service, account) =>
-      account === me
-        ? Promise.resolve(JSON.stringify({ claudeAiOauth: {} })) // present, no accessToken
-        : Promise.reject(new Error('not found'));
+    ctx.secrets.readKeychain = (service, account) => {
+      if (account !== me) return Promise.reject(new Error('not found'));
+      return Promise.resolve(
+        JSON.stringify(loginIsUsable ? liveEntry : { claudeAiOauth: {} }) // present, no accessToken until loginIsUsable flips
+      );
+    };
     ctx.secrets.listKeychainEntries = () =>
       Promise.resolve([{ service: 'Claude Code-credentials', account: me }]);
 
@@ -949,7 +956,7 @@ test('claude: a mid-refresh login that outlasts the 60-minute bound flips back t
     // A fresh sweep (past the 15-minute retry window) that still finds the very same
     // stuck entry, now more than 60 minutes after the streak started, must stop excusing
     // it: Claude Code did not finish refreshing it, so this is a real failure again.
-    clockMs += 61 * 60 * 1000;
+    clockMs = START_MS + 61 * 60 * 1000;
     res = await collectLimits(ctx);
 
     assert.strictEqual(res.meta.authFailed, true, 'the bound expired, so the real alert fires');
@@ -959,7 +966,37 @@ test('claude: a mid-refresh login that outlasts the 60-minute bound flips back t
       'no longer reported as mid refresh once the bound has passed'
     );
     assert.match(res.meta.authError, /over 60 minutes/);
+
+    // The dead login must not get a fresh 60-minute grace on the next sweep that still
+    // finds it stuck, and a poll landing inside the 15-minute retry window between
+    // sweeps (which skips sweeping entirely) must carry the same verdict forward rather
+    // than quietly reverting to the generic "no usable login" wording. Minutes 62 and
+    // 187 land inside a retry window (no new sweep); 77 and 107 land past one (a fresh
+    // sweep still finds the same dead entry). Every one of them must stay a real alert.
+    for (const minute of [62, 77, 107, 187]) {
+      clockMs = START_MS + minute * 60 * 1000;
+      res = await collectLimits(ctx);
+      assert.strictEqual(res.meta.authFailed, true, `authFailed still true at minute ${minute}`);
+      assert.notStrictEqual(
+        res.meta.loginPresentButMidRefresh,
+        true,
+        `loginPresentButMidRefresh still false at minute ${minute}`
+      );
+      assert.match(
+        res.meta.authError,
+        /over 60 minutes/,
+        `still the timed-out message at minute ${minute}`
+      );
+    }
+
+    // A usable login appearing afterwards clears the stuck streak: the next sweep past
+    // the retry window finds it and reports success, not a lingering alert.
+    loginIsUsable = true;
+    clockMs = START_MS + 210 * 60 * 1000;
+    res = await collectLimits(ctx);
+    assert.strictEqual(res.source, 'oauth_api', 'a usable login clears the timed-out streak');
   } finally {
+    globalThis.fetch = originalFetch;
     setKeychainSweepClockForTest(null);
     resetKeychainResolution();
     rmSync(dataDir, { recursive: true, force: true });
