@@ -638,6 +638,38 @@ test('checkLayout fires partial pool-unknown for missing companion window while 
   assert.ok(!lane1Warnings.some((w) => w.code === 'pool-full'));
 });
 
+test('poolStateFor keeps lapsed true when a live sibling window wins the reduce on percent (Pool Reset Rule correction, Finding 2)', () => {
+  const status = {
+    generatedAt: '2026-09-07T12:00:00.000Z',
+    providers: {
+      antigravity: {
+        stale: false,
+        lastSuccessAt: '2026-09-07T11:58:00.000Z',
+        windows: [
+          { key: 'gemini_bucket', utilization: 0, expired: true, resetsAt: '2026-09-07T10:00:00.000Z' },
+          { key: 'gemini_weekly_bucket', utilization: 5, resetsAt: '2026-09-10T10:00:00.000Z' },
+        ],
+      },
+    },
+  };
+  const state = poolStateFor('gemini-3.8-flash', status);
+  assert.strictEqual(state.percent, 5);
+  assert.strictEqual(state.unknown, false);
+  assert.strictEqual(state.partial, false);
+  assert.strictEqual(state.lapsed, true);
+
+  const layout = {
+    lanes: [
+      { id: 'L0', role: 'critic', modelId: 'opus-5', readOnly: true },
+      { id: 'L1', role: 'writer', modelId: 'gemini-3.8-flash' },
+    ],
+  };
+  const warnings = checkLayout(layout, status);
+  const laneWarnings = warnings.filter((w) => w.slotId === 'L1');
+  assert.ok(!laneWarnings.some((w) => w.code === 'pool-unknown'));
+  assert.ok(!laneWarnings.some((w) => w.code === 'pool-full'));
+});
+
 test('poolStateFor falls back to current clock when status.generatedAt is missing or unparseable', () => {
   const now = Date.now();
   const freshIso = new Date(now - 60 * 1000).toISOString();

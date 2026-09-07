@@ -154,6 +154,17 @@ function resolveWindow(providerStatus, key, generatedAt) {
  * every configured window is readable, whenever only one window is
  * configured at all, and whenever `unknown` is `true` (every window
  * unreadable is the `unknown` case, not the `partial` case).
+ *
+ * `lapsed` is sticky, not tied to which window the reduce below picks
+ * for `percent`/`resetsAt`: it is `true` whenever any known window is
+ * lapsed, even when a live sibling window reports the same or a higher
+ * percent and therefore wins that reduce. Without this, a lapsed window
+ * (percent 0) sitting next to a live sibling reading 0 percent or more
+ * would have its lapsed marker silently dropped, and the result would
+ * read like a fully confirmed live reading. The reduce's own tie-break
+ * (prefer a live candidate over a lapsed one at an equal percent) still
+ * only decides which window's `resetsAt`/`resetsFriendly`/
+ * `resetsCountdown` gets carried; it never decides the `lapsed` flag.
  */
 export function poolStateFor(modelId, status) {
   const model = findModel(modelId);
@@ -212,7 +223,7 @@ export function poolStateFor(modelId, status) {
     percent: worst.percent,
     resetsAt: worst.resetsAt,
     unknown: false,
-    lapsed: Boolean(worst.lapsed),
+    lapsed: known.some((candidate) => candidate.lapsed),
     reason: null,
     resetsFriendly: worst.resetsFriendly ?? null,
     resetsCountdown: worst.resetsCountdown ?? null,
