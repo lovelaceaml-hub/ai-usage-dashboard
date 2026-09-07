@@ -7,52 +7,111 @@
 
 import { ROLES, findModel } from './catalog.js';
 
+// 10 minute staleness guard per the steps skill's "Live usage advice".
+const STALENESS_GUARD_MS = 10 * 60 * 1000;
+
+function isProviderFresh(providerStatus, generatedAt) {
+  if (!providerStatus || providerStatus.stale === true) {
+    return false;
+  }
+  if (!providerStatus.lastSuccessAt) {
+    return false;
+  }
+  const lastSuccessTime = Date.parse(providerStatus.lastSuccessAt);
+  if (Number.isNaN(lastSuccessTime)) {
+    return false;
+  }
+  const genTime = generatedAt ? Date.parse(generatedAt) : NaN;
+  const referenceTime = Number.isNaN(genTime) ? Date.now() : genTime;
+  const age = referenceTime - lastSuccessTime;
+  return age <= STALENESS_GUARD_MS;
+}
+
 /**
  * Reads one window (by key) off a provider entry from a status.json
- * shaped object and returns whether it is usable.
+ * shaped object and resolves it into one of three states:
  *
- * A window is unknown, never a confident 0 percent, when:
- * - the key itself is null (this model has no such window at all), or
- * - the provider entry is missing from `status.providers`, or
- * - the provider entry has `stale: true`, or
- * - the window itself is missing from the provider's `windows` array,
- *   or
- * - the window carries `expired: true`, or
- * - the window carries `suspect: true`, or
- * - the window's `utilization` is not a finite number.
+ * 1. Live (known):
+ *    The window has a valid numeric utilization, is not marked expired
+ *    or suspect, and its provider is present and not stale.
+ *    Returns `{ key, known: true, lapsed: false, percent, resetsAt, ... }`.
  *
- * This mirrors the routing table's rule 3: "Missing, expired, or stale
- * is unknown, never 0." Per the status contract, `suspect: true` gets
- * the exact same treatment as `expired: true`: "no consumer may present
- * the number as current, same as expired."
+ * 2. Reset (lapsed):
+ *    The window carries `expired: true`, is not marked suspect, does not
+ *    carry `limitReached: true`, and belongs to a fresh provider
+ *    (`stale !== true` and `lastSuccessAt` parses and is no older than
+ *    the 10 minute staleness guard).
+ *    This represents a window that lapsed on a provider entry read moments
+ *    ago; the 0 is not a confirmed live reading.
+ *    It carries `percent: 0` and `lapsed: true`, and raises no warning,
+ *    recorded as a lapsed window rather than a confirmed live reading.
+ *    Returns `{ key, known: true, lapsed: true, percent: 0, resetsAt, ... }`.
+ *
+ * 3. Unknown:
+ *    Every other case is unmeasurable and cannot be trusted as 0 percent:
+ *    - the key itself is null (this model has no such window at all), or
+ *    - the provider entry is missing from `status.providers`, or
+ *    - the provider entry has `stale: true`, or
+ *    - the window itself is missing from the provider's `windows` array, or
+ *    - the window carries `suspect: true` (frozen reading), or
+ *    - the window carries `expired: true` on a stale provider or without
+ *      a fresh `lastSuccessAt` inside the staleness guard, or
+ *    - the window carries `expired: true` and `limitReached: true`, even
+ *      on a fresh provider (the provider still reports the limit reached), or
+ *    - the window's `utilization` is not a finite number.
+ *    Returns `{ key, known: false, lapsed: false, reason: '...' }`.
+ *
+ * This mirrors the routing table's amended rule 3: lapsed windows on fresh
+ * providers count as reset to 0 percent headroom, while missing, suspect,
+ * stale, or unconfirmed expired windows remain unknown, never 0.
  */
-function resolveWindow(providerStatus, key) {
+function resolveWindow(providerStatus, key, generatedAt) {
   if (key == null) {
-    return { key, known: false, reason: 'this model has no window for this pool slot' };
+    return { key, known: false, lapsed: false, reason: 'this model has no window for this pool slot' };
   }
   if (!providerStatus) {
-    return { key, known: false, reason: 'provider is missing from status.json' };
+    return { key, known: false, lapsed: false, reason: 'provider is missing from status.json' };
   }
   if (providerStatus.stale === true) {
-    return { key, known: false, reason: 'status.json marks this provider stale' };
+    return { key, known: false, lapsed: false, reason: 'status.json marks this provider stale' };
   }
   const windows = Array.isArray(providerStatus.windows) ? providerStatus.windows : [];
   const window = windows.find((candidate) => candidate && candidate.key === key);
   if (!window) {
-    return { key, known: false, reason: `window "${key}" is missing from status.json` };
-  }
-  if (window.expired === true) {
-    return { key, known: false, reason: `window "${key}" is expired` };
+    return { key, known: false, lapsed: false, reason: `window "${key}" is missing from status.json` };
   }
   if (window.suspect === true) {
-    return { key, known: false, reason: `window "${key}" is marked suspect (its number looks frozen)` };
+    return { key, known: false, lapsed: false, reason: `window "${key}" is marked suspect (its number looks frozen)` };
+  }
+  if (window.expired === true) {
+    if (isProviderFresh(providerStatus, generatedAt)) {
+      if (window.limitReached === true) {
+        return {
+          key,
+          known: false,
+          lapsed: false,
+          reason: `window "${key}" is expired and its provider reports the limit reached`,
+        };
+      }
+      return {
+        key,
+        known: true,
+        lapsed: true,
+        percent: 0,
+        resetsAt: window.resetsAt ?? null,
+        resetsFriendly: window.resetsFriendly ?? null,
+        resetsCountdown: window.resetsCountdown ?? null,
+      };
+    }
+    return { key, known: false, lapsed: false, reason: `window "${key}" is expired` };
   }
   if (typeof window.utilization !== 'number' || !Number.isFinite(window.utilization)) {
-    return { key, known: false, reason: `window "${key}" has no numeric utilization` };
+    return { key, known: false, lapsed: false, reason: `window "${key}" has no numeric utilization` };
   }
   return {
     key,
     known: true,
+    lapsed: false,
     percent: window.utilization,
     resetsAt: window.resetsAt ?? null,
     resetsFriendly: window.resetsFriendly ?? null,
@@ -63,10 +122,11 @@ function resolveWindow(providerStatus, key) {
 /**
  * Resolves a model's pool state against a status.json shaped object.
  *
- * Returns `{ percent, resetsAt, unknown, reason, resetsFriendly,
+ * Returns `{ percent, resetsAt, unknown, lapsed, reason, resetsFriendly,
  * resetsCountdown, partial, partialWindowKey, partialReason }`.
  * `percent` and `resetsAt` are `null` whenever `unknown` is true;
- * `unknown` is never used to paper over a real number, and a real
+ * in the reset case, `percent` is 0, `unknown` is false, and `lapsed` is
+ * true. `unknown` is never used to paper over a real number, and a real
  * number is never defaulted to 0 when a window cannot be read.
  * `resetsFriendly` and `resetsCountdown` are the same precomputed
  * phrasing carried straight off the winning window (per the status
@@ -77,12 +137,11 @@ function resolveWindow(providerStatus, key) {
  * Design choice, since the routing table's "worst of its two windows"
  * language does not say how to combine one known and one unknown
  * window: if at least one of the model's two windows reports a real
- * number, that worst known number is what the card shows, so a window
- * that is genuinely at 100 percent is never hidden behind an unrelated
- * stale or missing second window. Only when every window this model
- * has is unmeasurable does the whole card read as unknown. This still
- * satisfies "unknown is never zero": a missing or expired window never
- * contributes a 0 to the comparison, it is simply excluded from it.
+ * number (or is reset/lapsed), that worst known number is what the card shows,
+ * so a window that is genuinely at 100 percent is never hidden behind
+ * an unrelated stale or missing second window. Only when every window
+ * this model has is unmeasurable does the whole card read as unknown.
+ * A lapsed window counts as readable for the partial logic.
  *
  * `partial` names the other half of that same design choice: showing
  * the worst known number must never let a bad gating window hide
@@ -90,7 +149,7 @@ function resolveWindow(providerStatus, key) {
  * configured windows and exactly one of them cannot be read, `partial`
  * is `true`, `partialWindowKey` names the unreadable window's key, and
  * `partialReason` carries its reason, even though `unknown` stays
- * `false` and `percent` still shows the other window's real number.
+ * `false` and `percent` still shows the other window's number.
  * `partial` is `false` (and both companion fields `null`) whenever
  * every configured window is readable, whenever only one window is
  * configured at all, and whenever `unknown` is `true` (every window
@@ -103,6 +162,7 @@ export function poolStateFor(modelId, status) {
       percent: null,
       resetsAt: null,
       unknown: true,
+      lapsed: false,
       reason: `unknown model id "${modelId}"`,
       resetsFriendly: null,
       resetsCountdown: null,
@@ -114,8 +174,8 @@ export function poolStateFor(modelId, status) {
 
   const providerStatus = status && status.providers ? status.providers[model.provider] : null;
   const [primaryKey, secondaryKey] = model.poolKeys;
-  const primary = resolveWindow(providerStatus, primaryKey);
-  const secondary = secondaryKey == null ? null : resolveWindow(providerStatus, secondaryKey);
+  const primary = resolveWindow(providerStatus, primaryKey, status?.generatedAt);
+  const secondary = secondaryKey == null ? null : resolveWindow(providerStatus, secondaryKey, status?.generatedAt);
 
   const candidates = [primary, secondary].filter(Boolean);
   const known = candidates.filter((candidate) => candidate.known);
@@ -128,6 +188,7 @@ export function poolStateFor(modelId, status) {
       percent: null,
       resetsAt: null,
       unknown: true,
+      lapsed: false,
       reason,
       resetsFriendly: null,
       resetsCountdown: null,
@@ -137,12 +198,21 @@ export function poolStateFor(modelId, status) {
     };
   }
 
-  const worst = known.reduce((worstSoFar, candidate) => (candidate.percent > worstSoFar.percent ? candidate : worstSoFar));
+  const worst = known.reduce((worstSoFar, candidate) => {
+    if (candidate.percent > worstSoFar.percent) {
+      return candidate;
+    }
+    if (candidate.percent === worstSoFar.percent && worstSoFar.lapsed && !candidate.lapsed) {
+      return candidate;
+    }
+    return worstSoFar;
+  });
   const partialCandidate = unreadable.length > 0 ? unreadable[0] : null;
   return {
     percent: worst.percent,
     resetsAt: worst.resetsAt,
     unknown: false,
+    lapsed: Boolean(worst.lapsed),
     reason: null,
     resetsFriendly: worst.resetsFriendly ?? null,
     resetsCountdown: worst.resetsCountdown ?? null,
@@ -236,7 +306,7 @@ const FANOUT_ROLES = Object.freeze([ROLES.WRITER, ROLES.RESEARCHER]);
  * Warning codes:
  * - `pool-full`: the assigned model's gating pool reads 100 percent.
  * - `pool-unknown`: the assigned model's gating pool cannot be read
- *   (missing, expired, or stale window), or the model has two
+ *   (missing, suspect, unconfirmed expired, or stale window), or the model has two
  *   configured windows and only one of them can be read (`partial` in
  *   `poolStateFor`'s return), in which case the message names the
  *   unreadable window and notes that the shown percent comes from the
