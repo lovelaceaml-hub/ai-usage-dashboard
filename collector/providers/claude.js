@@ -420,8 +420,8 @@ async function resolveOauth(ctx) {
     ctx.log?.(
       "warn",
       sawOauthBlock
-        ? "claude: no Keychain entry holds a usable login — open Terminal, run claude, then type /login"
-        : "claude: no Keychain entry contains a Claude login at all — Claude Code keeps it somewhere this app cannot read, so the official percentages are unavailable and the local snapshot is the source"
+        ? "claude: no Keychain entry holds a usable login: open Terminal, run claude, then type /login"
+        : "claude: no Keychain entry contains a Claude login at all: Claude Code keeps it somewhere this app cannot read, so the official percentages are unavailable and the local snapshot is the source"
     );
   }
   return { oauth: null, sawOauthBlock, loginPresentButMidRefresh, midRefreshTimedOut };
