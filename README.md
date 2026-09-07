@@ -16,7 +16,7 @@
   - [Active plan](docs/PLAN-2026-08-USAGE-ACCURACY-REVIEW.md) — current accuracy repair, whole-app review, and Build log
   - [Lane Planner plan](file:///Users/anthony/Projects/docs/PLAN-lane-planner.md): the plan behind the Lane Planner page below
   - [Lane Planner follow-up plan](file:///Users/anthony/Projects/docs/PLAN-lane-planner-followups.md) and [wave 2 plan](file:///Users/anthony/Projects/docs/PLAN-lane-planner-wave2.md): the two waves that added work orders, plan import, the lane countdown, the fallback swap, and the run view
-  - [Lane Planner wave 3 plan](file:///Users/anthony/Projects/docs/PLAN-lane-planner-wave3.md): teams, the core orchestrator, and the chart view. Written 2026-09-06, not yet launched. Visual direction: https://claude.ai/code/artifact/e1cfb505-abf3-441d-b0b9-cce2b2818078
+  - [Lane Planner wave 3 plan](file:///Users/anthony/Projects/docs/PLAN-lane-planner-wave3.md): teams, the core orchestrator, and the chart view. Written 2026-09-07, not yet launched. Visual direction: https://claude.ai/code/artifact/e1cfb505-abf3-441d-b0b9-cce2b2818078
   - [Original plan](docs/PLAN.md) — historical original build plan, now superseded
   - [All documents →](docs/)
 - **Lane Planner:** http://127.0.0.1:8990/lane-planner (Mac) · https://anthonys-macbook-pro.tailb0b3c2.ts.net:8990/lane-planner (Phone via Tailscale). See the [User Manual](docs/USER-MANUAL.md#lane-planner).
