@@ -273,6 +273,18 @@ test('checkLayout fires team-edge-unknown when handsTo or dependsOn names a team
   }
 });
 
+test('checkLayout fires a self team-edge warning for handsTo and dependsOn', () => {
+  const layout = {
+    lanes: [{ id: 'L0', role: 'critic', modelId: 'opus-5' }],
+    teams: [{ id: 'recon', name: 'Recon', members: ['L0'], handsTo: ['recon'], dependsOn: ['recon'] }],
+  };
+  const warnings = checkLayout(layout, {}).filter((warning) => warning.code === 'team-edge-unknown');
+  assert.strictEqual(warnings.length, 2);
+  for (const warning of warnings) {
+    assert.match(warning.message, /cannot hand to or depend on itself/);
+  }
+});
+
 test('parsePlanTeams parses ### Team: headers outside fences and ignores fenced samples', () => {
   const planText = [
     '# Test Plan',

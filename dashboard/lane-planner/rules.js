@@ -499,7 +499,14 @@ export function checkLayout(layout, status) {
     // 5. team-edge-unknown: a handsTo or dependsOn naming a team id that does not exist
     if (Array.isArray(team.handsTo)) {
       for (const targetId of team.handsTo) {
-        if (!knownTeamIds.has(targetId)) {
+        if (targetId === teamId) {
+          warnings.push({
+            slotId: null,
+            teamId,
+            code: 'team-edge-unknown',
+            message: `Team "${teamName}" cannot hand to or depend on itself.`,
+          });
+        } else if (!knownTeamIds.has(targetId)) {
           warnings.push({
             slotId: null,
             teamId,
@@ -511,7 +518,14 @@ export function checkLayout(layout, status) {
     }
     if (Array.isArray(team.dependsOn)) {
       for (const targetId of team.dependsOn) {
-        if (!knownTeamIds.has(targetId)) {
+        if (targetId === teamId) {
+          warnings.push({
+            slotId: null,
+            teamId,
+            code: 'team-edge-unknown',
+            message: `Team "${teamName}" cannot hand to or depend on itself.`,
+          });
+        } else if (!knownTeamIds.has(targetId)) {
           warnings.push({
             slotId: null,
             teamId,

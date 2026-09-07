@@ -3261,3 +3261,188 @@ test('parsePlanLanes assigns migration default teamId when no Teams section exis
   assert.strictEqual(parsed.lanes[1].teamId, 'integration');
 });
 
+test('migrateLayout uses lane teamId as truth, resolves one listed owner, prunes stale members, and does not mutate frozen input', () => {
+  const input = {
+    schemaVersion: 2,
+    teams: [
+      { id: 'alpha', name: 'Alpha', members: ['L1', 'L99'], review: null, loop: {}, handsTo: [], dependsOn: [] },
+      { id: 'beta', name: 'Beta', members: ['L1'], review: null, loop: {}, handsTo: [], dependsOn: [] },
+      { id: 'integration', name: 'Integration', members: [], review: null, loop: {}, handsTo: [], dependsOn: [] },
+    ],
+    lanes: [
+      { id: 'L0', role: 'writer', modelId: 'sonnet-5', teamId: 'missing-team' },
+      { id: 'L1', role: 'writer', modelId: 'sonnet-5' },
+      { id: 'L2', role: 'integration', modelId: 'fable-5-1', teamId: 'missing-team' },
+    ],
+  };
+  const before = JSON.stringify(input);
+  const freezeDeep = (value) => {
+    if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+      Object.freeze(value);
+      for (const child of Object.values(value)) freezeDeep(child);
+    }
+    return value;
+  };
+  const migrated = migrateLayout(freezeDeep(input));
+
+  assert.strictEqual(migrated.lanes[0].teamId, 'all-lanes');
+  assert.strictEqual(migrated.lanes[1].teamId, 'all-lanes');
+  assert.strictEqual(migrated.lanes[2].teamId, 'integration');
+  assert.deepStrictEqual(migrated.teams.find((team) => team.id === 'all-lanes').members, ['L0', 'L1']);
+  assert.deepStrictEqual(migrated.teams.find((team) => team.id === 'alpha').members, []);
+  assert.deepStrictEqual(migrated.teams.find((team) => team.id === 'beta').members, []);
+  assert.deepStrictEqual(migrated.teams.find((team) => team.id === 'integration').members, ['L2']);
+  assert.strictEqual(JSON.stringify(input), before);
+});
+
+test('migrateLayout creates only the default teams required by the lanes, including for null input', () => {
+  const withoutIntegration = migrateLayout({ schemaVersion: 1, lanes: [{ id: 'L0', role: 'writer' }] });
+  assert.deepStrictEqual(withoutIntegration.teams.map((team) => team.id), ['all-lanes']);
+  const withIntegration = migrateLayout({
+    schemaVersion: 1,
+    lanes: [{ id: 'L0', role: 'writer' }, { id: 'L1', role: 'integration' }],
+  });
+  assert.deepStrictEqual(withIntegration.teams.map((team) => team.id), ['all-lanes', 'integration']);
+  assert.deepStrictEqual(migrateLayout(null).teams.map((team) => team.id), ['all-lanes']);
+});
+
+test('layoutFromParsedPlan returns v2 teams, preserves team policy fields, and assigns every lane once', () => {
+  const parsed = {
+    title: 'Parsed Teams',
+    runner: 'coordinator',
+    teams: [
+      {
+        id: 'build',
+        name: 'Build',
+        mandate: 'ship the work',
+        members: ['L0'],
+        review: { modelId: 'sonnet-5', effort: 'high' },
+        loop: { maxRounds: 2, judge: { modelId: 'opus-5', effort: 'high' }, stopOn: 'tests pass' },
+        handsTo: ['integration'],
+        dependsOn: ['recon'],
+      },
+    ],
+    lanes: [
+      { id: 'L0', role: 'writer', title: 'Build', modelId: 'sonnet-5' },
+      { id: 'L1', role: 'writer', title: 'Other', modelId: 'sonnet-5' },
+    ],
+  };
+  const result = layoutFromParsedPlan(parsed);
+  assert.strictEqual(result.schemaVersion, 2);
+  assert.deepStrictEqual(result.teams.find((team) => team.id === 'build'), parsed.teams[0]);
+  assert.deepStrictEqual(result.lanes.map((lane) => lane.teamId), ['build', 'all-lanes']);
+  assert.deepStrictEqual(result.teams.find((team) => team.id === 'build').members, ['L0']);
+});
+
+test('renderTeamsSection emits the fixed policy line, sanitizes dash characters, and filters unusable members', () => {
+  const layout = {
+    title: 'Team Render',
+    planId: 'team-render',
+    targetDocsDir: '/Users/anthony/Projects/docs',
+    runner: 'coordinator',
+    teams: [{
+      id: 'build',
+      name: `Build ${EM_DASH} Team`,
+      mandate: `ship ${EM_DASH} now ${EN_DASH} safely`,
+      members: ['L0', 'L1'],
+      review: null,
+      loop: { maxRounds: 1, judge: null, stopOn: `stop ${EM_DASH} now ${EN_DASH} later` },
+      handsTo: [],
+      dependsOn: [],
+    }],
+    lanes: [
+      { id: 'L0', role: 'writer', modelId: 'sonnet-5', title: 'Writer' },
+      { id: 'L1', role: 'writer', modelId: '', title: 'Empty' },
+    ],
+  };
+  const text = renderNewPlan(layout);
+  assert.match(text, /Loop policy and team edges are recorded here for a later wave\./);
+  assert.match(text, /Members: L0/);
+  assert.doesNotMatch(text, new RegExp(EM_DASH));
+  assert.doesNotMatch(text, new RegExp(EN_DASH));
+});
+
+test('renderLanesPatch reports dropped team members and tracks identical versus changed Teams sections', () => {
+  const team = {
+    id: 'build',
+    name: 'Build',
+    mandate: '',
+    members: [],
+    review: null,
+    loop: { maxRounds: 3, judge: null, stopOn: null },
+    handsTo: [],
+    dependsOn: [],
+  };
+  const baseLayout = { title: 'Teams', runner: 'coordinator', lanes: [], teams: [team] };
+  const section = renderTeamsSection(baseLayout).trimEnd();
+  const existing = `# Teams\n\n${section}\n\n## Lanes\n\nRunner: coordinator\n`;
+  const identical = renderLanesPatch(existing, baseLayout);
+  assert.strictEqual(identical.report.teamsRewritten, false);
+  assert.deepStrictEqual(identical.report.teamMembersDropped, []);
+  assert.strictEqual(identical.text, existing);
+
+  const changedLayout = { ...baseLayout, teams: [{ ...team, mandate: 'changed' }] };
+  const changed = renderLanesPatch(existing, changedLayout);
+  assert.strictEqual(changed.report.teamsRewritten, true);
+  assert.match(changed.text, /Mandate: changed/);
+
+  const droppedLayout = {
+    ...baseLayout,
+    lanes: [{ id: 'L0', role: 'writer', modelId: 'sonnet-5', title: 'Writer' }],
+    teams: [{ ...team, members: ['L0', 'L1'] }],
+  };
+  const dropped = renderLanesPatch(existing, droppedLayout);
+  assert.deepStrictEqual(dropped.report.teamMembersDropped, ['L1']);
+  assert.match(dropped.text, /Members: L0/);
+  assert.doesNotMatch(dropped.text, /Members: L0, L1/);
+});
+
+test('renderNewPlan and parsePlanTeams round trip the fixed Teams policy line without parsing it as a team', () => {
+  const layout = {
+    title: 'Policy Round Trip',
+    planId: 'policy-round-trip',
+    targetDocsDir: '/Users/anthony/Projects/docs',
+    runner: 'coordinator',
+    teams: [{
+      id: 'build',
+      name: 'Build',
+      mandate: '',
+      members: [],
+      review: null,
+      loop: { maxRounds: 3, judge: null, stopOn: null },
+      handsTo: [],
+      dependsOn: [],
+    }],
+    lanes: [],
+  };
+  const text = renderNewPlan(layout);
+  assert.ok(text.includes('Loop policy and team edges are recorded here for a later wave. Nothing in this plan dispatches or re-dispatches a team; lane Depends on lines are what a runner obeys.\n\n'));
+  assert.deepStrictEqual(parsePlanTeams(text).teams, layout.teams);
+});
+
+test('renderLanesPatch preserves the Lanes section and all other bytes for Teams fixtures in three positions', () => {
+  const fixtureNames = ['teams-above-lanes.md', 'teams-below-lanes.md', 'teams-last-section.md'];
+  const removeSection = (text, heading) => {
+    const lines = text.split('\n');
+    const start = lines.findIndex((line) => line === `## ${heading}`);
+    if (start === -1) return text;
+    let end = lines.length;
+    for (let i = start + 1; i < lines.length; i++) {
+      if (/^## /.test(lines[i])) {
+        end = i;
+        break;
+      }
+    }
+    return [...lines.slice(0, start), ...lines.slice(end)].join('\n');
+  };
+  for (const fixtureName of fixtureNames) {
+    const original = readFileSync(join(FIXTURES_DIR, fixtureName), 'utf8');
+    const parsedLanes = parsePlanLanes(original);
+    const parsedTeams = parsePlanTeams(original).teams;
+    const layout = layoutFromParsedPlan({ ...parsedLanes, teams: parsedTeams }, { planId: 'fixture', targetDocsDir: '/Users/anthony/Projects/docs' });
+    const patched = renderLanesPatch(original, layout);
+    assert.strictEqual((patched.text.match(/^## Teams$/gm) || []).length, 1, fixtureName);
+    assert.strictEqual(lanesSectionOf(patched.text), lanesSectionOf(original), fixtureName);
+    assert.strictEqual(removeSection(patched.text, 'Teams'), removeSection(original, 'Teams'), fixtureName);
+  }
+});
