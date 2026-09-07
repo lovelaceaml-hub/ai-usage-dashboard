@@ -846,6 +846,88 @@ test('status-writer.buildStatus includes hint for statusline claude', (t) => {
   assert.ok(status.providers.claude.hint.includes('claude'), 'hint mentions running claude command');
 });
 
+// ---------------------------------------------------------------------------------------
+// A Keychain sweep can find the login entry itself present but caught mid refresh (its
+// claudeAiOauth block has no accessToken yet, see resolveOauth() in
+// collector/providers/claude.js). That is Claude Code's own refresh in progress, not a
+// broken sign-in, so neither the hint nor the compact menubar tooltip may say "sign-in
+// expired; run claude in Terminal, then /login" for it.
+// ---------------------------------------------------------------------------------------
+
+test('status-writer.buildStatus: a mid-refresh Claude login gets neutral wording, not "sign-in expired"', (t) => {
+  const providerStates = {
+    claude: {
+      ok: false,
+      stale: true,
+      lastSuccessAt: '2026-07-15T12:00:00Z',
+      error: 'auth',
+      parseErrors: 0,
+      windows: [],
+      meta: { plan: 'max', authFailed: false, loginPresentButMidRefresh: true },
+      source: 'statusline_file'
+    }
+  };
+
+  const config = {
+    port: 8990,
+    alertThresholds: [80, 95],
+    providers: { claude: { enabled: true } },
+    menubar: { providerLabels: { claude: 'C' } }
+  };
+
+  const status = buildStatus({ config, providerStates });
+
+  assert.ok(status.providers.claude.hint, 'hint present');
+  assert.doesNotMatch(status.providers.claude.hint, /expired/i, 'hint never calls this an expired sign-in');
+  assert.doesNotMatch(status.providers.claude.hint, /\/login/, 'hint never tells Anthony to /login');
+  assert.match(status.providers.claude.hint, /refreshing/i, 'hint explains the refresh in progress');
+
+  assert.ok(status.menubar.tooltip, 'menubar has tooltip');
+  assert.doesNotMatch(status.menubar.tooltip, /sign-in expired/, 'tooltip never calls this an expired sign-in');
+  assert.doesNotMatch(status.menubar.tooltip, /\/login/, 'tooltip never tells Anthony to /login');
+  assert.match(status.menubar.tooltip, /refreshing its login/, 'tooltip explains the refresh in progress');
+});
+
+// A mid-refresh streak is only excused for so long: either an authoritative state-file
+// signal or the 60-minute bound in collector/providers/claude.js eventually flips
+// loginPresentButMidRefresh back to false while authFailed becomes true. When that
+// happens the ordinary "sign-in expired" wording must return, not the neutral one.
+test('status-writer.buildStatus: once loginPresentButMidRefresh clears, the ordinary "sign-in expired" wording returns', (t) => {
+  const providerStates = {
+    claude: {
+      ok: false,
+      stale: true,
+      lastSuccessAt: '2026-07-15T12:00:00Z',
+      error: 'auth',
+      parseErrors: 0,
+      windows: [],
+      meta: {
+        plan: 'max',
+        authFailed: true,
+        loginPresentButMidRefresh: false,
+        authError: 'login entry has carried no access token for over 60 minutes; Claude Code did not finish refreshing it'
+      },
+      source: 'statusline_file'
+    }
+  };
+
+  const config = {
+    port: 8990,
+    alertThresholds: [80, 95],
+    providers: { claude: { enabled: true } },
+    menubar: { providerLabels: { claude: 'C' } }
+  };
+
+  const status = buildStatus({ config, providerStates });
+
+  assert.ok(status.providers.claude.hint, 'hint present');
+  assert.match(status.providers.claude.hint, /expired/i, 'the ordinary "sign-in expired" wording returns');
+  assert.match(status.providers.claude.hint, /\/login/, 'hint tells Anthony to /login again');
+
+  assert.ok(status.menubar.tooltip, 'menubar has tooltip');
+  assert.match(status.menubar.tooltip, /sign-in expired/, 'tooltip calls this an expired sign-in again');
+});
+
 test('status-writer.buildStatus excludes suspect windows from menubar', (t) => {
   const tmpDir = mkdtempSync(join(os.tmpdir(), 'suspect-test-'));
   try {

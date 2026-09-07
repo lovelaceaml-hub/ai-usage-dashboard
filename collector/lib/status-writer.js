@@ -129,6 +129,16 @@ function providerHint(name, state, suspectSet) {
       }
       return null;
     }
+    // The sweep found the login entry but caught it mid refresh (its claudeAiOauth block
+    // has no accessToken yet). That is Claude Code's own refresh in progress, not a
+    // broken sign-in, and must never wear the "run claude, then /login" wording, see
+    // resolveOauth() in collector/providers/claude.js.
+    if (meta.loginPresentButMidRefresh) {
+      return (
+        `Waiting for Claude Code to finish refreshing its login. The dashboard checks ` +
+        `again automatically within a few minutes, no action needed.`
+      );
+    }
     if (meta.authFailed || (state.source === CLAUDE_STATUSLINE_SOURCE && state.stale)) {
       // Spell out the keystrokes. There is no `claude login` subcommand — the
       // earlier wording named one, so following it literally just started a
@@ -390,6 +400,8 @@ function buildMenubar(config, providerStates, generatedAt, suspectSets = {}) {
         );
       } else if (!state.stale && rawMax && suspectSet.has(rawMax.key)) {
         tooltipClauses.push(`${dName} – (official number looks stuck; run claude in Terminal to refresh)`);
+      } else if (name === 'claude' && state.meta?.loginPresentButMidRefresh) {
+        tooltipClauses.push(`${dName}: waiting for Claude Code to finish refreshing its login`);
       } else if (name === 'claude' && (state.meta?.authFailed || state.stale)) {
         tooltipClauses.push(`${dName} – (sign-in expired; run claude in Terminal, then /login)`);
       } else {
