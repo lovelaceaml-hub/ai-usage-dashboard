@@ -14,22 +14,29 @@ function claudeStatus({
   sevenDaySuspect = false,
   fiveHourResetsFriendly = null,
   fiveHourResetsCountdown = null,
+  fiveHourLimitReached = false,
+  sevenDayLimitReached = false,
+  generatedAt = null,
+  lastSuccessAt = null,
 } = {}) {
   return {
+    generatedAt,
     providers: {
       claude: {
         stale,
+        lastSuccessAt,
         windows: [
           {
             key: 'five_hour',
             utilization: fiveHour,
             expired: fiveHourExpired,
             suspect: fiveHourSuspect,
+            limitReached: fiveHourLimitReached,
             resetsAt: '2026-09-05T17:00:00Z',
             resetsFriendly: fiveHourResetsFriendly,
             resetsCountdown: fiveHourResetsCountdown,
           },
-          { key: 'seven_day', utilization: sevenDay, expired: sevenDayExpired, suspect: sevenDaySuspect, resetsAt: '2026-09-09T06:00:00Z' },
+          { key: 'seven_day', utilization: sevenDay, expired: sevenDayExpired, suspect: sevenDaySuspect, limitReached: sevenDayLimitReached, resetsAt: '2026-09-09T06:00:00Z' },
           { key: 'seven_day_fable', utilization: sevenDay, expired: sevenDayExpired, suspect: sevenDaySuspect, resetsAt: '2026-09-09T06:00:00Z' },
         ],
       },
@@ -425,3 +432,295 @@ test('checkLayout does not fire fanout-on-opus-or-fable for Opus 5 in a critic s
   assert.ok(!warnings.some((w) => w.slotId === 'L0' && w.code === 'fanout-on-opus-or-fable'));
   assert.ok(warnings.some((w) => w.slotId === 'L1' && w.code === 'fanout-on-opus-or-fable'));
 });
+
+// ---------------------------------------------------------------------
+// Reset (lapsed) pool state
+// ---------------------------------------------------------------------
+
+const STATUS_2026_09_07 = {
+  generatedAt: '2026-09-07T18:11:15.407Z',
+  providers: {
+    claude: {
+      stale: true,
+      lastSuccessAt: '2026-09-01T05:04:20.243Z',
+      windows: [
+        { key: 'five_hour', utilization: 1, resetsAt: '2026-09-01T01:10:00.000Z', expired: true, suspect: true },
+        { key: 'seven_day', utilization: 91, resetsAt: '2026-09-02T06:00:00.000Z', expired: true, suspect: true },
+      ],
+    },
+    antigravity: {
+      stale: false,
+      lastSuccessAt: '2026-09-07T18:10:54.835Z',
+      windows: [
+        { key: 'gemini_bucket', utilization: 0, resetsAt: '2026-09-06T10:07:34.000Z', expired: true, resetsFriendly: 'Sun 3:07 AM', resetsCountdown: null },
+        { key: 'claude_gpt_bucket', utilization: 0, resetsAt: '2026-09-06T10:07:34.000Z', expired: true, resetsFriendly: 'Sun 3:07 AM', resetsCountdown: null },
+      ],
+    },
+  },
+};
+
+test('real 2026-09-07 status.json fixture: Antigravity reads reset, Claude reads unknown, and partial window is flagged', () => {
+  // Antigravity has fresh lastSuccessAt and expired gemini_bucket -> reset state
+  // Weekly window is absent from fixture -> partial is true
+  const agyState = poolStateFor('gemini-3.8-flash', STATUS_2026_09_07);
+  assert.strictEqual(agyState.unknown, false);
+  assert.strictEqual(agyState.lapsed, true);
+  assert.strictEqual(agyState.percent, 0);
+  assert.strictEqual(agyState.resetsAt, '2026-09-06T10:07:34.000Z');
+  assert.strictEqual(agyState.resetsFriendly, 'Sun 3:07 AM');
+  assert.strictEqual(agyState.reason, null);
+  assert.strictEqual(agyState.partial, true);
+  assert.strictEqual(agyState.partialWindowKey, 'gemini_weekly_bucket');
+  assert.match(agyState.partialReason, /missing/);
+
+  // Claude is marked stale with old lastSuccessAt -> stays unknown
+  const sonnetState = poolStateFor('sonnet-5', STATUS_2026_09_07);
+  assert.strictEqual(sonnetState.unknown, true);
+  assert.strictEqual(sonnetState.lapsed, false);
+  assert.strictEqual(sonnetState.percent, null);
+  assert.strictEqual(sonnetState.resetsAt, null);
+  assert.match(sonnetState.reason, /stale/);
+
+  const opusState = poolStateFor('opus-5', STATUS_2026_09_07);
+  assert.strictEqual(opusState.unknown, true);
+  assert.strictEqual(opusState.lapsed, false);
+  assert.strictEqual(opusState.percent, null);
+});
+
+test('poolStateFor returns unknown for an expired window on a stale provider', () => {
+  const status = {
+    generatedAt: '2026-09-07T12:00:00.000Z',
+    providers: {
+      antigravity: {
+        stale: true,
+        lastSuccessAt: '2026-09-07T11:58:00.000Z',
+        windows: [
+          { key: 'gemini_bucket', utilization: 0, expired: true, resetsAt: '2026-09-07T10:00:00.000Z' },
+          { key: 'gemini_weekly_bucket', utilization: 0, expired: true, resetsAt: '2026-09-07T10:00:00.000Z' },
+        ],
+      },
+    },
+  };
+  const state = poolStateFor('gemini-3.8-flash', status);
+  assert.strictEqual(state.unknown, true);
+  assert.strictEqual(state.lapsed, false);
+  assert.strictEqual(state.percent, null);
+  assert.match(state.reason, /stale/);
+});
+
+test('poolStateFor returns unknown when a window is marked suspect even on a fresh provider', () => {
+  const status = {
+    generatedAt: '2026-09-07T12:00:00.000Z',
+    providers: {
+      antigravity: {
+        stale: false,
+        lastSuccessAt: '2026-09-07T11:59:00.000Z',
+        windows: [
+          { key: 'gemini_bucket', utilization: 0, expired: true, suspect: true, resetsAt: '2026-09-07T10:00:00.000Z' },
+          { key: 'gemini_weekly_bucket', utilization: 0, expired: true, suspect: true, resetsAt: '2026-09-07T10:00:00.000Z' },
+        ],
+      },
+    },
+  };
+  const state = poolStateFor('gemini-3.8-flash', status);
+  assert.strictEqual(state.unknown, true);
+  assert.strictEqual(state.lapsed, false);
+  assert.strictEqual(state.percent, null);
+  assert.match(state.reason, /suspect/);
+});
+
+test('poolStateFor returns unknown when expired window provider lastSuccessAt is older than 10 minute staleness guard', () => {
+  const status = {
+    generatedAt: '2026-09-07T12:00:00.000Z',
+    providers: {
+      antigravity: {
+        stale: false,
+        lastSuccessAt: '2026-09-07T11:45:00.000Z',
+        windows: [
+          { key: 'gemini_bucket', utilization: 0, expired: true, resetsAt: '2026-09-07T10:00:00.000Z' },
+          { key: 'gemini_weekly_bucket', utilization: 0, expired: true, resetsAt: '2026-09-07T10:00:00.000Z' },
+        ],
+      },
+    },
+  };
+  const state = poolStateFor('gemini-3.8-flash', status);
+  assert.strictEqual(state.unknown, true);
+  assert.strictEqual(state.lapsed, false);
+  assert.strictEqual(state.percent, null);
+  assert.match(state.reason, /expired/);
+});
+
+test('poolStateFor returns reset state with lapsed true and percent 0 when all model windows are expired and provider is fresh', () => {
+  const status = {
+    generatedAt: '2026-09-07T12:00:00.000Z',
+    providers: {
+      antigravity: {
+        stale: false,
+        lastSuccessAt: '2026-09-07T11:58:00.000Z',
+        windows: [
+          { key: 'gemini_bucket', utilization: 0, expired: true, resetsAt: '2026-09-07T10:00:00.000Z', resetsFriendly: 'Sun 3:00 AM' },
+          { key: 'gemini_weekly_bucket', utilization: 0, expired: true, resetsAt: '2026-09-07T10:00:00.000Z', resetsFriendly: 'Sun 3:00 AM' },
+        ],
+      },
+    },
+  };
+  const state = poolStateFor('gemini-3.8-flash', status);
+  assert.strictEqual(state.unknown, false);
+  assert.strictEqual(state.lapsed, true);
+  assert.strictEqual(state.percent, 0);
+  assert.strictEqual(state.resetsAt, '2026-09-07T10:00:00.000Z');
+  assert.strictEqual(state.resetsFriendly, 'Sun 3:00 AM');
+  assert.strictEqual(state.reason, null);
+  assert.strictEqual(state.partial, false);
+  assert.strictEqual(state.partialWindowKey, null);
+});
+
+test('poolStateFor returns reset state for single-window model when primary window is expired on fresh provider', () => {
+  const status = {
+    generatedAt: '2026-09-07T12:00:00.000Z',
+    providers: {
+      codex: {
+        stale: false,
+        lastSuccessAt: '2026-09-07T11:55:00.000Z',
+        windows: [
+          { key: 'primary', utilization: 0, expired: true, resetsAt: '2026-09-07T11:00:00.000Z' },
+        ],
+      },
+    },
+  };
+  const state = poolStateFor('gpt-5.6-luna', status);
+  assert.strictEqual(state.unknown, false);
+  assert.strictEqual(state.lapsed, true);
+  assert.strictEqual(state.percent, 0);
+  assert.strictEqual(state.resetsAt, '2026-09-07T11:00:00.000Z');
+  assert.strictEqual(state.reason, null);
+  assert.strictEqual(state.partial, false);
+});
+
+test('checkLayout raises no pool-unknown and no pool-full warning for a lapsed window', () => {
+  const status = {
+    generatedAt: '2026-09-07T12:00:00.000Z',
+    providers: {
+      codex: {
+        stale: false,
+        lastSuccessAt: '2026-09-07T11:55:00.000Z',
+        windows: [
+          { key: 'primary', utilization: 0, expired: true, resetsAt: '2026-09-07T11:00:00.000Z' },
+        ],
+      },
+    },
+  };
+  const layout = {
+    lanes: [
+      { id: 'L0', role: 'critic', modelId: 'opus-5', readOnly: true },
+      { id: 'L1', role: 'writer', modelId: 'gpt-5.6-luna', reviewer: { modelId: 'gpt-5.6-terra' } },
+    ],
+  };
+  const warnings = checkLayout(layout, status);
+  const laneWarnings = warnings.filter((w) => w.slotId === 'L1' || w.slotId === 'L1:reviewer');
+  assert.ok(!laneWarnings.some((w) => w.code === 'pool-unknown'));
+  assert.ok(!laneWarnings.some((w) => w.code === 'pool-full'));
+});
+
+test('checkLayout fires partial pool-unknown for missing companion window while lapsed window provides 0 percent', () => {
+  const layout = {
+    lanes: [
+      { id: 'L0', role: 'critic', modelId: 'opus-5', readOnly: true },
+      { id: 'L1', role: 'writer', modelId: 'gemini-3.8-flash', reviewer: { modelId: 'haiku-4-5' } },
+    ],
+  };
+  const warnings = checkLayout(layout, STATUS_2026_09_07);
+  const lane1Warnings = warnings.filter((w) => w.slotId === 'L1');
+  const partialWarning = lane1Warnings.find((w) => w.code === 'pool-unknown');
+  assert.ok(partialWarning);
+  assert.match(partialWarning.message, /gemini_weekly_bucket window is unreadable/);
+  assert.match(partialWarning.message, /shown percent comes from the other window/);
+  assert.ok(!lane1Warnings.some((w) => w.code === 'pool-full'));
+});
+
+test('poolStateFor falls back to current clock when status.generatedAt is missing or unparseable', () => {
+  const now = Date.now();
+  const freshIso = new Date(now - 60 * 1000).toISOString();
+  const oldIso = new Date(now - 15 * 60 * 1000).toISOString();
+
+  const freshStatus = {
+    providers: {
+      codex: {
+        stale: false,
+        lastSuccessAt: freshIso,
+        windows: [{ key: 'primary', utilization: 0, expired: true, resetsAt: '2026-09-07T11:00:00.000Z' }],
+      },
+    },
+  };
+  const freshState = poolStateFor('gpt-5.6-luna', freshStatus);
+  assert.strictEqual(freshState.unknown, false);
+  assert.strictEqual(freshState.lapsed, true);
+  assert.strictEqual(freshState.percent, 0);
+
+  const oldStatus = {
+    providers: {
+      codex: {
+        stale: false,
+        lastSuccessAt: oldIso,
+        windows: [{ key: 'primary', utilization: 0, expired: true, resetsAt: '2026-09-07T11:00:00.000Z' }],
+      },
+    },
+  };
+  const oldState = poolStateFor('gpt-5.6-luna', oldStatus);
+  assert.strictEqual(oldState.unknown, true);
+  assert.strictEqual(oldState.lapsed, false);
+  assert.strictEqual(oldState.percent, null);
+  assert.match(oldState.reason, /expired/);
+});
+
+test('poolStateFor reads reset for sonnet-5 when the provider is fresh and every window is expired with no suspect flags', () => {
+  const status = claudeStatus({
+    sevenDay: 0,
+    fiveHour: 0,
+    sevenDayExpired: true,
+    fiveHourExpired: true,
+    generatedAt: '2026-09-07T12:00:00.000Z',
+    lastSuccessAt: '2026-09-07T11:55:00.000Z',
+  });
+  const state = poolStateFor('sonnet-5', status);
+  assert.strictEqual(state.unknown, false);
+  assert.strictEqual(state.lapsed, true);
+  assert.strictEqual(state.percent, 0);
+
+  const layout = {
+    lanes: [
+      { id: 'L0', role: 'critic', modelId: 'opus-5', readOnly: true },
+      { id: 'L1', role: 'writer', modelId: 'sonnet-5', reviewer: { modelId: 'haiku-4-5' } },
+    ],
+  };
+  const warnings = checkLayout(layout, status);
+  assert.ok(!warnings.some((warning) => warning.slotId === 'L1' && warning.code === 'pool-unknown'));
+});
+
+test('poolStateFor reads unknown, never reset, for sonnet-5 when the expired windows carry limitReached even on a fresh provider', () => {
+  const status = claudeStatus({
+    sevenDay: 0,
+    fiveHour: 0,
+    sevenDayExpired: true,
+    fiveHourExpired: true,
+    sevenDayLimitReached: true,
+    fiveHourLimitReached: true,
+    generatedAt: '2026-09-07T12:00:00.000Z',
+    lastSuccessAt: '2026-09-07T11:55:00.000Z',
+  });
+  const state = poolStateFor('sonnet-5', status);
+  assert.strictEqual(state.unknown, true);
+  assert.strictEqual(state.lapsed, false);
+  assert.strictEqual(state.percent, null);
+  assert.match(state.reason, /is expired and its provider reports the limit reached/);
+
+  const layout = {
+    lanes: [
+      { id: 'L0', role: 'critic', modelId: 'opus-5', readOnly: true },
+      { id: 'L1', role: 'writer', modelId: 'sonnet-5', reviewer: { modelId: 'haiku-4-5' } },
+    ],
+  };
+  const warnings = checkLayout(layout, status);
+  assert.ok(warnings.some((warning) => warning.slotId === 'L1' && warning.code === 'pool-unknown'));
+});
+
