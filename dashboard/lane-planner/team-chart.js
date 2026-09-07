@@ -266,6 +266,14 @@ function formatTeamReview(team) {
   return `team review: ${model}${effort}`;
 }
 
+function teamDisplayName(team) {
+  return (team && (team.name || team.id)) || 'Team';
+}
+
+function edgeTitle(kind, from, to) {
+  return `${kind}: ${from} to ${to}`;
+}
+
 /**
  * Computes SVG geometry and element positions from a layout.
  * Pure function: drives both rendering and plain Node geometric assertions.
@@ -382,28 +390,35 @@ export function layoutChart(layout, options = {}) {
 
     const edges = [];
 
-    // Launch edge
-    if (computedTeams.length > 0) {
-      const firstTeam = computedTeams[0];
-      const startX = Math.round(orch.x + orch.width / 2);
-      const startY = orch.y + orch.height;
+    // Launch edges run only to teams without prerequisites.
+    const launchTeams = computedTeams.filter(
+      (team) => !Array.isArray(team.dependsOn) || team.dependsOn.length === 0
+    );
+    const startX = Math.round(orch.x + orch.width / 2);
+    const startY = orch.y + orch.height;
+    launchTeams.forEach((team, index) => {
       edges.push({
-        id: 'launch-spine',
+        id: `launch-${team.id}`,
         kind: 'launch',
-        d: `M ${startX},${startY} V ${firstTeam.y}`,
+        d: `M ${startX},${startY} V ${team.y}`,
         marker: 'url(#ar-slate)',
         stroke: 'var(--border-strong)',
         strokeWidth: 1.6,
-        label: addLabel(
-          'lbl-launch',
-          'launches all teams',
-          24,
-          startY + 24,
-          'start',
-          'n-edge'
-        ),
+        title: edgeTitle('launch', 'Orchestrator', teamDisplayName(team)),
+        ...(index === 0
+          ? {
+              label: addLabel(
+                'lbl-launch',
+                'launches root teams',
+                24,
+                startY + 24,
+                'start',
+                'n-edge'
+              ),
+            }
+          : {}),
       });
-    }
+    });
 
     // Hands-to edges
     computedTeams.forEach((teamA) => {
@@ -417,8 +432,13 @@ export function layoutChart(layout, options = {}) {
             d: `M ${teamA.x + 20},${teamA.y + teamA.height} V ${teamB.y}`,
             marker: 'url(#ar-teal)',
             stroke: 'var(--teal)',
-            dash: '5 4',
+            dash: '6 4',
             strokeWidth: 1.8,
+            title: edgeTitle(
+              'hands-to',
+              teamDisplayName(teamA),
+              teamDisplayName(teamB)
+            ),
             label: addLabel(
               `lbl-hands-${teamA.id}`,
               'hands over',
@@ -444,7 +464,13 @@ export function layoutChart(layout, options = {}) {
             d: `M ${teamP.x + teamP.width - 20},${teamP.y + teamP.height} V ${teamD.y}`,
             marker: 'url(#ar-accent)',
             stroke: 'var(--accent)',
+            dash: '2 4',
             strokeWidth: 1.9,
+            title: edgeTitle(
+              'depends-on',
+              teamDisplayName(teamP),
+              teamDisplayName(teamD)
+            ),
             label: addLabel(
               `lbl-dep-${teamD.id}`,
               'depends on',
@@ -472,11 +498,12 @@ export function layoutChart(layout, options = {}) {
       edges.push({
         id: 'loop-back',
         kind: 'loop',
-        d: `M ${loopTeam.x + loopTeam.width},${startY} H ${outerX} V ${orch.y + 40} H ${orch.x + orch.width}`,
+        d: `M ${loopTeam.x + loopTeam.width},${startY} C ${outerX},${startY} ${outerX},${orch.y + 40} ${orch.x + orch.width},${orch.y + 40}`,
         marker: 'url(#ar-accent)',
         stroke: 'var(--accent)',
-        dash: '7 5',
+        dash: '8 3',
         strokeWidth: 1.9,
+        title: edgeTitle('loop', teamDisplayName(loopTeam), 'Orchestrator'),
         label: addLabel(
           'lbl-loop',
           'loops back',
@@ -668,11 +695,13 @@ export function layoutChart(layout, options = {}) {
 
   const edges = [];
 
-  // 1. Launch edges from Orchestrator to worker teams
+  // 1. Launch edges from Orchestrator to every root team
   const ox = Math.round(orch.x + orch.width / 2);
   const oy = orch.y + orch.height;
-  workerTeams.forEach((t, i) => {
-    const compT = computedTeams[i];
+  const launchTeams = computedTeams.filter(
+    (team) => !Array.isArray(team.dependsOn) || team.dependsOn.length === 0
+  );
+  launchTeams.forEach((compT, i) => {
     const tx = Math.round(compT.x + compT.width / 2);
     edges.push({
       id: `launch-${compT.id}`,
@@ -681,19 +710,22 @@ export function layoutChart(layout, options = {}) {
       marker: 'url(#ar-slate)',
       stroke: 'var(--border-strong)',
       strokeWidth: 1.6,
+      title: edgeTitle('launch', 'Orchestrator', teamDisplayName(compT)),
     });
   });
 
-  const launchLabelX = ox + 36;
-  const launchLabelY = launchBranchY - 8;
-  edges[0].label = addLabel(
-    'lbl-launch',
-    'launches all teams at once',
-    launchLabelX,
-    launchLabelY,
-    'start',
-    'n-edge'
-  );
+  if (edges.length > 0) {
+    const launchLabelX = ox + 36;
+    const launchLabelY = launchBranchY - 8;
+    edges[0].label = addLabel(
+      'lbl-launch',
+      'launches root teams',
+      launchLabelX,
+      launchLabelY,
+      'start',
+      'n-edge'
+    );
+  }
 
   // 2. Hands-to edges
   computedTeams.forEach((teamA) => {
@@ -710,8 +742,13 @@ export function layoutChart(layout, options = {}) {
           d: `M ${fromX},${edgeY} H ${toX}`,
           marker: 'url(#ar-teal)',
           stroke: 'var(--teal)',
-          dash: '5 4',
+          dash: '6 4',
           strokeWidth: 1.8,
+          title: edgeTitle(
+            'hands-to',
+            teamDisplayName(teamA),
+            teamDisplayName(teamB)
+          ),
           label: addLabel(
             `lbl-hands-${teamA.id}`,
             'findings',
@@ -750,7 +787,13 @@ export function layoutChart(layout, options = {}) {
                 : `M ${fromX},${fromY} V ${busY} H ${toX} V ${toY}`,
             marker: 'url(#ar-accent)',
             stroke: 'var(--accent)',
+            dash: '2 4',
             strokeWidth: 1.9,
+            title: edgeTitle(
+              'depends-on',
+              teamDisplayName(prereqTeam),
+              teamDisplayName(teamD)
+            ),
           };
           if (!hasBusLabel) {
             hasBusLabel = true;
@@ -780,7 +823,13 @@ export function layoutChart(layout, options = {}) {
             d: `M ${fromX},${edgeY} H ${toX}`,
             marker: 'url(#ar-accent)',
             stroke: 'var(--accent)',
+            dash: '2 4',
             strokeWidth: 1.9,
+            title: edgeTitle(
+              'depends-on',
+              teamDisplayName(prereqTeam),
+              teamDisplayName(teamD)
+            ),
             label: addLabel(
               `lbl-dep-${prereqTeam.id}-${teamD.id}`,
               'depends on',
@@ -813,11 +862,12 @@ export function layoutChart(layout, options = {}) {
     edges.push({
       id: 'loop-back',
       kind: 'loop',
-      d: `M ${fromX},${fromY} H ${outerX} V ${loopTopY} H ${orchRightX}`,
+      d: `M ${fromX},${fromY} C ${outerX},${fromY} ${outerX},${loopTopY} ${orchRightX},${loopTopY}`,
       marker: 'url(#ar-accent)',
       stroke: 'var(--accent)',
-      dash: '7 5',
+      dash: '8 3',
       strokeWidth: 1.9,
+      title: edgeTitle('loop', teamDisplayName(loopTeam), 'Orchestrator'),
     });
 
     const midLoopX = Math.round((orchRightX + outerX) / 2);
@@ -943,6 +993,7 @@ export function mountTeamChart(container, deps) {
   let activeMenu = null;
   let activeMenuCard = null;
   let pendingFocusLaneId = null;
+  let liveRequestCounter = 0;
   const liveStateMap = new Map();
 
   function clearElement(el) {
@@ -987,19 +1038,20 @@ export function mountTeamChart(container, deps) {
     },
     {
       stroke: 'var(--teal)',
-      dash: '5 4',
+      dash: '6 4',
       title: 'Hands over.',
       desc: 'Output of one team is input to another, no blocking.',
     },
     {
       stroke: 'var(--accent)',
-      dash: '',
+      dash: '2 4',
       title: 'Depends on.',
       desc: 'This team cannot start until that one lands.',
     },
     {
       stroke: 'var(--accent)',
-      dash: '7 5',
+      dash: '8 3',
+      marker: 'legend-loop-arrow',
       title: 'Loops back.',
       desc: 'A failed review returns to the orchestrator for another round.',
     },
@@ -1022,6 +1074,24 @@ export function mountTeamChart(container, deps) {
     line.setAttribute('stroke', item.stroke);
     line.setAttribute('stroke-width', '2');
     if (item.dash) line.setAttribute('stroke-dasharray', item.dash);
+    if (item.marker) {
+      const swatchDefs = createSvgElement(doc, 'defs');
+      const marker = createSvgElement(doc, 'marker');
+      marker.setAttribute('id', item.marker);
+      marker.setAttribute('viewBox', '0 0 10 10');
+      marker.setAttribute('refX', '9');
+      marker.setAttribute('refY', '5');
+      marker.setAttribute('markerWidth', '5');
+      marker.setAttribute('markerHeight', '5');
+      marker.setAttribute('orient', 'auto');
+      const markerPath = createSvgElement(doc, 'path');
+      markerPath.setAttribute('d', 'M 0 0 L 10 5 L 0 10 z');
+      markerPath.setAttribute('fill', item.stroke);
+      marker.appendChild(markerPath);
+      swatchDefs.appendChild(marker);
+      swatchSvg.appendChild(swatchDefs);
+      line.setAttribute('marker-end', `url(#${item.marker})`);
+    }
     swatchSvg.appendChild(line);
 
     const descEl = doc.createElement('div');
@@ -1202,12 +1272,19 @@ export function mountTeamChart(container, deps) {
     geom.edges.forEach((edge) => {
       if (edge.d) {
         const path = createSvgElement(doc, 'path');
+        path.setAttribute('class', 'lp-team-chart__edge');
+        path.setAttribute('data-edge-kind', edge.kind);
         path.setAttribute('d', edge.d);
         path.setAttribute('fill', 'none');
         path.setAttribute('stroke', edge.stroke);
         path.setAttribute('stroke-width', String(edge.strokeWidth || 1.8));
         if (edge.dash) path.setAttribute('stroke-dasharray', edge.dash);
         if (edge.marker) path.setAttribute('marker-end', edge.marker);
+        if (edge.title) {
+          const edgeTitleEl = createSvgElement(doc, 'title');
+          edgeTitleEl.textContent = edge.title;
+          path.appendChild(edgeTitleEl);
+        }
         edgesGroup.appendChild(path);
       }
       if (edge.label) {
@@ -1355,7 +1432,11 @@ export function mountTeamChart(container, deps) {
           currentMode === 'live'
             ? liveStateMap.get(lane.id) || 'unknown'
             : 'planned';
-        cardG.setAttribute('data-state', cardState);
+        if (currentMode === 'live') {
+          cardG.setAttribute('data-state', cardState);
+        } else {
+          cardG.removeAttribute('data-state');
+        }
 
         if (currentMode === 'planned') {
           cardG.setAttribute('tabindex', '0');
@@ -1447,6 +1528,7 @@ export function mountTeamChart(container, deps) {
 
   async function setMode(newMode) {
     if (isDestroyed) return;
+    const requestId = ++liveRequestCounter;
     closeMenu();
     currentMode = newMode === 'live' ? 'live' : 'planned';
 
@@ -1472,7 +1554,11 @@ export function mountTeamChart(container, deps) {
         try {
           const url = `/api/lane-planner/run?path=${encodeURIComponent(runPath)}`;
           const data = await fetchJson(url);
-          if (isDestroyed || currentMode !== 'live') return;
+          if (
+            isDestroyed ||
+            currentMode !== 'live' ||
+            requestId !== liveRequestCounter
+          ) return;
           if (data && Array.isArray(data.lanes)) {
             data.lanes.forEach((l) => {
               if (l && l.id) {
@@ -1486,7 +1572,11 @@ export function mountTeamChart(container, deps) {
           }
         } catch {
           // On fetch failure, all cards remain unknown
-          if (isDestroyed || currentMode !== 'live') return;
+          if (
+            isDestroyed ||
+            currentMode !== 'live' ||
+            requestId !== liveRequestCounter
+          ) return;
         }
       }
     } else {

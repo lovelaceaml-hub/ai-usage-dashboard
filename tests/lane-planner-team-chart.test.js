@@ -863,6 +863,124 @@ test('mountTeamChart: live mode on fetch failure marks all cards as unknown', as
   chart.destroy();
 });
 
+test('mountTeamChart: edge paths and legend use distinct non-color patterns and titles', () => {
+  const { container } = makeContainer();
+  const layout = {
+    teams: [
+      { id: 'recon', name: 'Recon', members: ['L0'], handsTo: ['build'] },
+      { id: 'build', name: 'Build', members: ['L1'], dependsOn: ['recon'], loop: { maxRounds: 2 } },
+    ],
+    lanes: [
+      { id: 'L0', teamId: 'recon', title: 'Recon lane' },
+      { id: 'L1', teamId: 'build', title: 'Build lane' },
+    ],
+  };
+
+  const chart = mountTeamChart(container, { getLayout: () => layout });
+  const edgePaths = container.querySelectorAll('.lp-team-chart__edge');
+  const expected = {
+    launch: null,
+    'hands-to': '6 4',
+    'depends-on': '2 4',
+    loop: '8 3',
+  };
+
+  Object.entries(expected).forEach(([kind, dash]) => {
+    const path = edgePaths.find((candidate) => candidate.getAttribute('data-edge-kind') === kind);
+    assert.ok(path, `${kind} edge is rendered`);
+    assert.strictEqual(path.getAttribute('stroke-dasharray'), dash);
+    const title = path.querySelector('title');
+    assert.ok(title, `${kind} edge has an SVG title`);
+    assert.ok(title.textContent.startsWith(`${kind}: `));
+    assert.ok(title.textContent.includes(' to '));
+  });
+
+  const swatches = container.querySelectorAll('.lp-team-chart__legend-swatch');
+  assert.strictEqual(swatches.length, 4);
+  const legendDashes = swatches.map((swatch) => {
+    const line = swatch.querySelector('line');
+    return line.getAttribute('stroke-dasharray');
+  });
+  assert.deepStrictEqual(legendDashes, [null, '6 4', '2 4', '8 3']);
+  const loopLine = swatches[3].querySelector('line');
+  assert.ok(loopLine.getAttribute('marker-end'));
+  assert.ok(container.querySelector('[data-edge-kind="loop"]').getAttribute('marker-end'));
+  assert.ok(container.querySelector('[data-edge-kind="loop"]').getAttribute('d').includes(' C '));
+  chart.destroy();
+});
+
+test('layoutChart: launch edges target every root team and skip dependent teams', () => {
+  const layout = {
+    teams: [
+      { id: 'root', name: 'Root', members: [] },
+      { id: 'dependent', name: 'Dependent', members: [], dependsOn: ['root'] },
+    ],
+    lanes: [],
+  };
+
+  const geom = layoutChart(layout);
+  const launches = geom.edges.filter((edge) => edge.kind === 'launch');
+  assert.deepStrictEqual(launches.map((edge) => edge.id), ['launch-root']);
+  assert.strictEqual(launches[0].title, 'launch: Orchestrator to Root');
+  assert.ok(!geom.edges.some((edge) => edge.id === 'launch-dependent'));
+});
+
+test('mountTeamChart: stale live responses cannot overwrite the latest request', async () => {
+  const { container } = makeContainer();
+  const layout = {
+    runTreePath: '/tmp/live-requests',
+    teams: [{ id: 'recon', name: 'Recon', members: ['L0'] }],
+    lanes: [{ id: 'L0', teamId: 'recon', title: 'Attack' }],
+  };
+  const pending = [];
+  const chart = mountTeamChart(container, {
+    getLayout: () => layout,
+    fetchJson: () => new Promise((resolve) => pending.push(resolve)),
+  });
+
+  const earlier = chart.setMode('live');
+  const later = chart.setMode('live');
+  assert.strictEqual(pending.length, 2);
+
+  pending[1]({ lanes: [{ id: 'L0', state: 'landed' }] });
+  await later;
+  assert.strictEqual(container.querySelector('[data-lane-id="L0"]').getAttribute('data-state'), 'landed');
+
+  pending[0]({ lanes: [{ id: 'L0', state: 'running' }] });
+  await earlier;
+  assert.strictEqual(container.querySelector('[data-lane-id="L0"]').getAttribute('data-state'), 'landed');
+  chart.destroy();
+});
+
+test('mountTeamChart: switching from live to planned removes every card data-state attribute', async () => {
+  const { container } = makeContainer();
+  const layout = {
+    runTreePath: '/tmp/live-to-planned',
+    teams: [{ id: 'recon', name: 'Recon', members: ['L0', 'L1'] }],
+    lanes: [
+      { id: 'L0', teamId: 'recon', title: 'Attack' },
+      { id: 'L1', teamId: 'recon', title: 'Review' },
+    ],
+  };
+  const chart = mountTeamChart(container, {
+    getLayout: () => layout,
+    fetchJson: async () => ({
+      lanes: [
+        { id: 'L0', state: 'landed' },
+        { id: 'L1', state: 'blocked' },
+      ],
+    }),
+  });
+
+  await chart.setMode('live');
+  assert.ok(container.querySelector('[data-lane-id="L0"]').getAttribute('data-state'));
+  await chart.setMode('planned');
+  container.querySelectorAll('.lp-lane-card').forEach((card) => {
+    assert.strictEqual(card.getAttribute('data-state'), null);
+  });
+  chart.destroy();
+});
+
 // ---------------------------------------------------------------------------
 // Hygiene and Safety Tests
 // ---------------------------------------------------------------------------
