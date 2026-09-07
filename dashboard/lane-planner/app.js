@@ -925,6 +925,16 @@ const state = {
   integration: {
     completionReviewer: { modelId: DEFAULTS.completionReviewer.modelId, effort: DEFAULTS.completionReviewer.effort },
     hygiene: DEFAULTS.hygiene,
+    // Wave 2 round 8 finding H1: true when the imported plan's Reviewers
+    // line named its completion reviewer in the controller half using
+    // the "completion review" wording but the text did not resolve to a
+    // catalog model (see generator.js's parsePlanLanes). While true, the
+    // board renders the completion reviewer slot read-only, showing
+    // completionReviewerRawText instead of an editable model/effort
+    // control, so completionReviewer never drifts from its own default
+    // and no default value is ever written back into the Reviewers line.
+    completionReviewerUnresolved: false,
+    completionReviewerRawText: null,
   },
   overrides: [],
   status: null,
@@ -1058,6 +1068,14 @@ function reviewerUnchangedFrom(imported, lane) {
 function mergedReviewersLine(imported, lane) {
   const line = imported.reviewersLine;
   if (!line) return null;
+  // Wave 2 round 8 finding H1: once import found the controller half's
+  // completion reviewer text unresolvable, the whole line is pinned to
+  // the plan's own verbatim text - the board offers no control to edit
+  // it (see renderIntegrationColumn), so this is a hard backstop rather
+  // than the ordinary "unchanged" comparison below: no default value is
+  // ever written into either half regardless of what
+  // state.integration.completionReviewer currently holds.
+  if (imported.completionReviewerUnresolved) return line;
   const marker = '; independent=';
   const idx = line.indexOf(marker);
   const unchanged = reviewerUnchangedFrom(imported, lane);
@@ -2124,6 +2142,35 @@ function wireDropTarget(node, uid) {
   });
 }
 
+/**
+ * Wave 2 round 8 finding H1: the read-only counterpart to
+ * renderReviewerBlock, shown for the integration lane's completion
+ * reviewer only while state.integration.completionReviewerUnresolved is
+ * true - the imported plan's controller half named a completion
+ * reviewer with the "completion review" wording but no catalog model
+ * resolved there. Not a drop target, no effort select, no click/keydown
+ * handlers: there is nothing here for assignToSlot or an effort change
+ * to reach, since the plan's own raw text (rawText) is displayed as
+ * plain text next to an explicit "(as written in the plan)" note rather
+ * than as an editable model/effort control.
+ */
+function renderReadOnlyCompletionReviewerBlock(parent, rawText) {
+  const displayText = rawText || '(unrecognized reviewer text)';
+  const wrap = el('div', { class: 'lp-slot__reviewer' }, [
+    el('div', { class: 'lp-slot__reviewer-title', text: 'Completion reviewer' }),
+  ]);
+  wrap.appendChild(el('div', {
+    class: 'lp-slot',
+    'data-filled': 'true',
+    'data-readonly': 'true',
+    'aria-label': `Completion reviewer, as written in the plan: ${displayText}`,
+  }, [
+    el('div', { class: 'lp-slot__model', text: displayText }),
+    el('span', { class: 'lp-slot__readonly-note', text: '(as written in the plan)' }),
+  ]));
+  parent.appendChild(wrap);
+}
+
 function renderReviewerBlock(parent, uid, current, labelText, warnings, slotIdForWarnings, overrideSlotUid) {
   const wrap = el('div', { class: 'lp-slot__reviewer' }, [
     el('div', { class: 'lp-slot__reviewer-title', text: labelText }),
@@ -2544,15 +2591,27 @@ function renderIntegrationColumn(layout, warnings) {
     ]),
   ]);
   renderWarningBadges(box, warnings, integrationLane.id, 'integration');
-  renderReviewerBlock(
-    box,
-    'integration-reviewer',
-    state.integration.completionReviewer,
-    'Completion reviewer',
-    warnings,
-    `${integrationLane.id}:completionReviewer`,
-    'integration:completionReviewer',
-  );
+  // Wave 2 round 8 finding H1: when the imported plan's controller half
+  // named a completion reviewer using the "completion review" wording
+  // but no catalog model resolved there, the board must never offer a
+  // droppable/editable control for it - doing so would let an effort
+  // edit or a card drop silently write a default model into the
+  // Reviewers line (see mergedReviewersLine's own hard backstop for the
+  // belt-and-suspenders case). Show the plan's own text read-only
+  // instead.
+  if (state.integration.completionReviewerUnresolved) {
+    renderReadOnlyCompletionReviewerBlock(box, state.integration.completionReviewerRawText);
+  } else {
+    renderReviewerBlock(
+      box,
+      'integration-reviewer',
+      state.integration.completionReviewer,
+      'Completion reviewer',
+      warnings,
+      `${integrationLane.id}:completionReviewer`,
+      'integration:completionReviewer',
+    );
+  }
   box.appendChild(el('div', { class: 'lp-slot__field' }, [
     el('label', { text: 'Hygiene sweep' }),
     el('input', {
@@ -3099,6 +3158,17 @@ function importedSetupFieldsFrom(lane, resolvedReviewer) {
     reviewerEffort: resolvedReviewer ? (resolvedReviewer.effort || null) : null,
     runtimeRows: lane.runtimeRows && Object.keys(lane.runtimeRows).length ? { ...lane.runtimeRows } : null,
     dependsOn: Array.isArray(lane.dependsOn) ? [...lane.dependsOn] : null,
+    // Wave 2 round 8 finding H1: true only for the integration lane
+    // whose controller half named a completion reviewer with the
+    // "completion review" wording that did not resolve to a catalog
+    // model. mergedReviewersLine below pins the whole Reviewers line to
+    // this verbatim text whenever it is true, regardless of anything
+    // else that could otherwise look like an edit - the board offers no
+    // control to edit it (see renderIntegrationColumn), and this is the
+    // backstop that keeps a default from ever reaching either half even
+    // if state.integration.completionReviewer is touched by some other
+    // path.
+    completionReviewerUnresolved: Boolean(lane.completionReviewerUnresolved),
   };
 }
 
@@ -3140,6 +3210,20 @@ export function loadPlanIntoBoard(parsed, planText) {
       if (lane.completionReviewer) {
         state.integration.completionReviewer = { ...lane.completionReviewer };
       }
+      // Wave 2 round 8 finding H1: set unconditionally (not gated on
+      // truthiness) on every import that carries an integration lane,
+      // so a fresh import's real "false" always overrides a stale
+      // "true" the previous import left behind. While true,
+      // renderIntegrationColumn shows the plan's own controller text
+      // read-only instead of a droppable/editable reviewer control -
+      // state.integration.completionReviewer is never touched by that
+      // display, so it stays at whatever it already was and the
+      // Reviewers line patches back byte identical (see
+      // reviewerUnchangedFrom/mergedReviewersLine).
+      state.integration.completionReviewerUnresolved = Boolean(lane.completionReviewerUnresolved);
+      state.integration.completionReviewerRawText = lane.completionReviewerUnresolved
+        ? (lane.completionReviewerRawText || null)
+        : null;
       if (lane.hygiene) {
         state.integration.hygiene = lane.hygiene;
       }

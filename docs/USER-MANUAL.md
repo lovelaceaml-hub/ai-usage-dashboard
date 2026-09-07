@@ -453,10 +453,14 @@ same shared default it uses for any writer slot on the board, preset or not, exc
 model you just assigned is Sonnet 5 itself, which gets no fallback at all.
 
 **Lane countdown:** each model card in the tray carries a live countdown next to its pool
-percentage. Once a pool's reset time is known, this text reads something like "resets in
-2h 15m," or, for a wait of more than a day, "resets in 1d 03h." This matters most once a
-pool shows 100 percent, since that is when you actually need to know when it opens back
-up. The countdown ticks every 60 seconds, the same cadence the page uses to check pool
+percentage. Most of the time this text comes straight from the server and reads something
+like "Mon 3:18 PM (in 22h 44m)," a friendly reset time followed by a countdown in
+parentheses. If the server sends only one of those two pieces, the page shows just that
+piece on its own, with no parentheses. Only when the server sends neither does the page
+fall back to computing its own plain countdown from the reset time, reading something like
+"resets in 2h 15m," or, for a wait of more than a day, "resets in 1d 03h." This matters most
+once a pool shows 100 percent, since that is when you actually need to know when it opens
+back up. The countdown ticks every 60 seconds, the same cadence the page uses to check pool
 status from the server, so it never runs on its own separate timer. "Pool unknown" is not
 the same as having headroom: it means the page has no trustworthy reading for that model
 right now, because the reading is missing, expired, or too old to trust. Unknown is never

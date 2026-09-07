@@ -1755,34 +1755,48 @@ test('round 7 finding H1 (second symptom): a writer lane whose controller half h
   // returned the segment unchanged and the whole edit was dropped with
   // zero hunks. The fix requires the lane to actually be the integration
   // lane before ever taking that branch.
-  const writerLane = {
-    id: 'L2',
-    number: '2',
-    title: 'Docs cleanup',
-    role: 'writer',
-    modelId: 'sonnet-5',
-    effort: 'high',
-    fallback: null,
-    runtime: 'Claude',
-    reviewTier: 'controller',
-    worktree: 'own, single writer',
-    dependsOn: [],
-    agents: null,
-    reviewer: { modelId: 'sonnet-5', effort: 'high' },
-    completionReviewer: null,
-    hygiene: null,
-    ownedPaths: ['docs/'],
-    hasWorkOrder: true,
-    unresolved: false,
-    modelText: 'Sonnet 5 (High)',
-    reviewersLine:
-      'controller=Claude/Fable 5.1 completion review notes filed separately; independent=Claude/Sonnet 5 · high at Lane 2',
-    runtimeRows: {},
-  };
+  //
+  // Round 8 finding H1 (fix 3): this used to hand-build the parsed lane
+  // object directly, which skipped parsePlanLanes entirely and so never
+  // actually exercised the real bug in it (the old parser's own
+  // controllerCarriesCompletionReview if/else nulled out this writer
+  // lane's reviewer before the object ever reached this test). Running
+  // real plan markdown through parsePlanLanes here means this test would
+  // have caught that.
+  const markdown = [
+    '# Some plan',
+    '',
+    '## Lanes',
+    '',
+    'Runner: coordinator',
+    '',
+    '### Lane 2: Docs cleanup',
+    '',
+    'Setup: Sonnet 5 · high · Lane: Claude · Review: controller',
+    'Worktree: own, single writer',
+    'Depends on: none',
+    'Reviewers: controller=Claude/Fable 5.1 completion review notes filed separately; independent=Claude/Sonnet 5 · high at Lane 2',
+    'Hygiene: none',
+    '',
+    '```allowlist',
+    'docs/',
+    '```',
+    '',
+    'Work order:',
+    '1. Clean up the docs.',
+    '',
+  ].join('\n');
 
   const app = await freshApp();
-  app.state.existingPlanLanes = [{ id: writerLane.id, title: writerLane.title }];
-  app.loadPlanIntoBoard({ title: 'Some plan', lanes: [writerLane] }, '# Some plan\n');
+  const parsed = app.parsePlanLanes(markdown);
+  const parsedLane = parsed.lanes.find((l) => l.id === 'L2');
+  assert.ok(parsedLane, 'expected parsePlanLanes to find Lane 2');
+  assert.equal(parsedLane.role, 'writer');
+  assert.deepStrictEqual(parsedLane.reviewer, { modelId: 'sonnet-5', effort: 'high' });
+  assert.equal(parsedLane.completionReviewer, null);
+
+  app.state.existingPlanLanes = [{ id: parsedLane.id, title: parsedLane.title }];
+  app.loadPlanIntoBoard(parsed, markdown);
   app.state.mode = 'update';
   app.state.targetDocsDir = '/Users/anthony/Projects/docs';
 
@@ -1802,6 +1816,78 @@ test('round 7 finding H1 (second symptom): a writer lane whose controller half h
     `expected the controller half to survive verbatim and only the independent half to carry the edit: ${JSON.stringify(lane.reviewersLine)}`,
   );
 });
+
+const ROUND8_UNRESOLVABLE_CONTROLLER_TEXTS = [
+  'Anthony reads the completion review himself',
+  'a fresh Claude/Opus 5 · high chat does the completion review',
+  'Claude / Opus 5 · high completion review, same person as controller',
+];
+
+for (const ctrlText of ROUND8_UNRESOLVABLE_CONTROLLER_TEXTS) {
+  test(`round 8 finding H1: importing an integration lane whose controller text "${ctrlText}" does not resolve marks the board's completion reviewer not editable, and an effort edit never reaches the Reviewers line`, async () => {
+    const markdown = [
+      '# H1 Board Test',
+      '',
+      '## Lanes',
+      '',
+      'Runner: coordinator',
+      '',
+      '### Lane 6: Integration',
+      '',
+      'Setup: Fable 5.1 · high · Lane: Claude · Review: controller + independent',
+      'Worktree: shared, single writer (dashboard main)',
+      'Depends on: none',
+      `Reviewers: controller=${ctrlText}; independent=Codex/gpt-5.6-terra · high read-only if codex primary is below 100 percent`,
+      'Hygiene: Haiku 4.5 · low sweep before the completion review',
+      '',
+    ].join('\n');
+
+    const app = await freshApp();
+    const parsed = app.parsePlanLanes(markdown);
+    assert.strictEqual(parsed.warnings.length, 1, `expected exactly one parse warning: ${JSON.stringify(parsed.warnings)}`);
+
+    app.state.existingPlanLanes = parsed.lanes.map((l) => ({ id: l.id, title: l.title }));
+    app.loadPlanIntoBoard(parsed, markdown);
+    app.state.mode = 'update';
+    app.state.existingPlanPath = '/Users/anthony/Projects/docs/PLAN-h1-board-test.md';
+    app.state.targetDocsDir = '/Users/anthony/Projects/docs';
+
+    // Round 8 finding H1: the board must show this as read only rather
+    // than substituting its own default reviewer.
+    assert.strictEqual(app.state.integration.completionReviewerUnresolved, true);
+    assert.strictEqual(app.state.integration.completionReviewerRawText, ctrlText);
+    assert.notStrictEqual(
+      app.state.integration.completionReviewer.modelId,
+      undefined,
+      'completionReviewer keeps its own prior value (the module default); it must never be read as the real reviewer while unresolved'
+    );
+
+    // Simulate a stray edit reaching state.integration.completionReviewer
+    // directly - the board itself renders no drop target or effort
+    // select for it while completionReviewerUnresolved is true (see
+    // renderIntegrationColumn), so this proves the guard is structural
+    // (mergedReviewersLine's own hard backstop), not merely the absence
+    // of a control.
+    app.state.integration.completionReviewer.effort = 'max';
+    app.state.integration.completionReviewer.modelId = 'sonnet-5';
+
+    const layout = app.toApiLayout(app.buildLayout());
+    const { text: patchedText } = renderLanesPatch(markdown, layout);
+    // Only the Reviewers line is asserted byte identical here (not the
+    // whole Lanes section): this minimal fixture has no Agents line or
+    // runtime rows of its own, so those are freshly generated on patch
+    // regardless of this fix, same as any other lane missing them - the
+    // behavior under test is specifically that the effort edit above
+    // never reaches either half of the Reviewers line.
+    const originalReviewersLine = markdown.split('\n').find((l) => l.startsWith('Reviewers:'));
+    const patchedReviewersLine = lanesSectionOf(patchedText).split('\n').find((l) => l.startsWith('Reviewers:'));
+    assert.strictEqual(
+      patchedReviewersLine,
+      originalReviewersLine,
+      'expected the Reviewers line to stay byte identical: no default reviewer was ever written into either half'
+    );
+  });
+}
 
 test('finding M1: loadPlanIntoBoard imports the plan id the file\'s own docs/runs reference names, not the id its filename would suggest', async () => {
   // Round 3 completion review finding M1: PLAN-lane-planner-wave2.md's

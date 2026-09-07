@@ -1999,10 +1999,31 @@ export function parsePlanLanes(planText) {
       }
     }
 
-    // Parse Reviewers line
+    // Parse Reviewers line.
+    //
+    // Wave 2 round 8 finding H1: the controller half is the completion
+    // reviewer's home only when a catalog model actually resolves
+    // there - never merely because the text uses the "completion
+    // review" wording (a controller half can carry that wording and
+    // still name nobody the catalog recognizes, e.g. "Anthony reads
+    // the completion review himself", "a fresh Claude/Opus 5 · high
+    // chat does the completion review" - the model isn't the leading
+    // token extractReviewerModel expects - or "Claude / Opus 5" with
+    // spacing extractReviewerModel does not tolerate). The independent
+    // half is now always parsed into a candidate reviewer below,
+    // regardless of what the controller half says, so a writer lane's
+    // own authored independent reviewer - or, for the integration
+    // lane, its own separately authored independent reviewer - is
+    // never dropped just because the controller half happens to
+    // mention "completion review" without naming a resolvable model.
     let reviewer = null;
     let completionReviewer = null;
     let ctrlText = '';
+    // True only when the controller half itself uses the "completion
+    // review" wording but extractReviewerModel cannot resolve a
+    // catalog model there. Kept separate from a lane simply having no
+    // Reviewers line, or no controller field, at all.
+    let ctrlCompletionReviewUnresolved = false;
     if (reviewersLine) {
       const ctrlMatch = /controller=([^;]+)/i.exec(reviewersLine);
       const indMatch = /independent=([^;]+)/i.exec(reviewersLine);
@@ -2010,14 +2031,26 @@ export function parsePlanLanes(planText) {
       const indText = indMatch ? indMatch[1].trim() : '';
 
       if (controllerCarriesCompletionReview(ctrlText)) {
-        completionReviewer = extractReviewerModel(ctrlText);
-      } else if (indText && !indText.toLowerCase().startsWith('none')) {
+        const ctrlModel = extractReviewerModel(ctrlText);
+        if (ctrlModel) {
+          completionReviewer = ctrlModel;
+        } else {
+          ctrlCompletionReviewUnresolved = true;
+        }
+      }
+      if (indText && !indText.toLowerCase().startsWith('none')) {
         const indModel = extractReviewerModel(indText);
         if (indModel) {
           reviewer = indModel;
         }
       }
     }
+    // Stashed before the integration role's merge-in below (or the
+    // round 8 finding M1 demotion after the lane loop) can null it out,
+    // so a writer lane wrongly classified integration by the
+    // shared-worktree heuristic can be demoted back to a writer with
+    // its own independently authored reviewer intact.
+    const parsedIndependentReviewer = reviewer;
 
     // The controller line's job is to name the coordinator model that
     // reads the diff on landing, not this lane's own reviewer; but
@@ -2027,8 +2060,11 @@ export function parsePlanLanes(planText) {
     // controller-level review even though nobody wrote its reviewer
     // down, so the reviewer is derived from DEFAULTS rather than left
     // null (which would silently downgrade the review tier to "none"
-    // on the next render).
-    if (!reviewer && !completionReviewer && reviewTier === 'controller') {
+    // on the next render). This never fires when the controller half
+    // named an unresolved completion reviewer (round 8 finding H1):
+    // that lane's Reviewers line is left exactly as authored, with no
+    // default ever substituted into either half.
+    if (!reviewer && !completionReviewer && reviewTier === 'controller' && !ctrlCompletionReviewUnresolved) {
       const ctrlModel = ctrlText ? extractReviewerModel(ctrlText) : null;
       if (!ctrlModel) {
         reviewer = { ...DEFAULTS.reviewer };
@@ -2052,13 +2088,27 @@ export function parsePlanLanes(planText) {
     // explicit research signal, is a writer.
     const isResearchTitle = /research/i.test(laneTitle);
     const isResearchReviewers = reviewersLine ? /research/i.test(reviewersLine) : false;
+    // Wave 2 round 8 finding M1: a shared worktree plus a resolvable
+    // reviewer is not, on its own, proof this is the plan's designated
+    // integration lane - an ordinary writer lane can carry both (see
+    // the real wave 2 fixture's Lane 4 once its Reviewers line names an
+    // independent reviewer the ordinary way). An explicit marker -
+    // this lane's own title, its Hygiene note naming the completion
+    // review, or its Reviewers line's controller half using the
+    // "completion review" wording (resolved or not) - is what actually
+    // designates a lane as the integration lane; used below, after the
+    // full lane list is known, to settle which of several such
+    // candidates is the real one.
+    const hygieneMarksIntegration = hygiene ? /completion review/i.test(hygiene) : false;
+    const reviewersMarkIntegration = controllerCarriesCompletionReview(ctrlText);
+    const isDesignatedIntegrationMarker = isIntegrationTitle || hygieneMarksIntegration || reviewersMarkIntegration;
 
     let role;
     if (isAttackTitle || isReadOnly) {
       role = ROLES.CRITIC;
     } else if (isIntegrationTitle || (isSharedWorktree && (completionReviewer || reviewer))) {
       role = ROLES.INTEGRATION;
-      if (!completionReviewer && reviewer) {
+      if (!completionReviewer && reviewer && !ctrlCompletionReviewUnresolved) {
         completionReviewer = reviewer;
         reviewer = null;
       }
@@ -2066,6 +2116,22 @@ export function parsePlanLanes(planText) {
       role = ROLES.RESEARCHER;
     } else {
       role = ROLES.WRITER;
+    }
+
+    // Wave 2 round 8 finding H1: when this lane is (or will be treated
+    // as, before the round 8 finding M1 dedup below) the integration
+    // lane, and its controller half named a completion reviewer using
+    // the "completion review" wording but no catalog model resolved
+    // there, record a parse warning so the drop is visible on import
+    // rather than silent, and mark the lane's Reviewers line as not
+    // editable on the board (see app.js's renderIntegrationColumn and
+    // loadPlanIntoBoard) - the plan's own text is kept verbatim rather
+    // than ever having a default reviewer written into either half.
+    const completionReviewerUnresolvedHere = role === ROLES.INTEGRATION && ctrlCompletionReviewUnresolved;
+    if (completionReviewerUnresolvedHere) {
+      warnings.push(
+        `Lane ${laneId}: controller text "${ctrlText}" carries the completion review wording but names no catalog model; kept as authored and not editable on the board`
+      );
     }
 
     // Parse allowlist block
@@ -2119,6 +2185,15 @@ export function parsePlanLanes(planText) {
       agents,
       reviewer: role === ROLES.INTEGRATION || role === ROLES.CRITIC ? null : reviewer,
       completionReviewer: role === ROLES.INTEGRATION ? completionReviewer : null,
+      // Wave 2 round 8 finding H1: true only for the (tentative)
+      // integration lane whose controller half named a completion
+      // reviewer with the "completion review" wording that failed to
+      // resolve to a catalog model. completionReviewerRawText is the
+      // controller half's own trimmed text, for the board's read-only
+      // display; both are cleared below if the round 8 finding M1 dedup
+      // demotes this lane back to a writer.
+      completionReviewerUnresolved: completionReviewerUnresolvedHere,
+      completionReviewerRawText: completionReviewerUnresolvedHere ? ctrlText : null,
       hygiene,
       ownedPaths,
       hasWorkOrder,
@@ -2126,7 +2201,47 @@ export function parsePlanLanes(planText) {
       modelText,
       reviewersLine,
       runtimeRows: runtimeRowsRaw,
+      // Internal-only fields consumed by the round 8 finding M1 dedup
+      // pass right after this loop, and stripped before returning.
+      _integrationMarked: isDesignatedIntegrationMarker,
+      _parsedIndependentReviewer: parsedIndependentReviewer,
     });
+  }
+
+  // Wave 2 round 8 finding M1: the shared-worktree-plus-reviewer
+  // heuristic above can tentatively classify more than one lane as
+  // integration even though the plan only designates one of them. The
+  // designated lane is whichever candidate carries an explicit
+  // integration marker (its own title, a Hygiene note, or a Reviewers
+  // line naming the completion reviewer the "completion review" way) -
+  // the last such marked candidate, when more than one is marked, since
+  // the true integration lane is conventionally authored last - falling
+  // back to the last candidate in lane order when none carry a marker.
+  // Every other candidate is demoted back to a writer, its reviewer
+  // recomputed the ordinary writer way from its own independent half,
+  // and a parse warning names it so the drop is visible on import
+  // rather than silently losing the lane from the board (see app.js's
+  // loadPlanIntoBoard, which otherwise keeps only the last
+  // role === 'integration' lane and drops every earlier one).
+  const integrationCandidates = lanes.filter((lane) => lane.role === ROLES.INTEGRATION);
+  if (integrationCandidates.length > 1) {
+    const marked = integrationCandidates.filter((lane) => lane._integrationMarked);
+    const designated = marked.length ? marked[marked.length - 1] : integrationCandidates[integrationCandidates.length - 1];
+    for (const lane of integrationCandidates) {
+      if (lane === designated) continue;
+      warnings.push(
+        `Lane ${lane.id}: shared worktree with a named reviewer looks like the integration lane, but ${designated.id} is the plan's designated integration lane; ${lane.id} is treated as a writer`
+      );
+      lane.role = ROLES.WRITER;
+      lane.reviewer = lane._parsedIndependentReviewer || null;
+      lane.completionReviewer = null;
+      lane.completionReviewerUnresolved = false;
+      lane.completionReviewerRawText = null;
+    }
+  }
+  for (const lane of lanes) {
+    delete lane._integrationMarked;
+    delete lane._parsedIndependentReviewer;
   }
 
   return {

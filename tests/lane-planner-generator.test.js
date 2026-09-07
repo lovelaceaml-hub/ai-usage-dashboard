@@ -2338,7 +2338,21 @@ test('parsePlanLanes role inference handles all four combinations correctly', ()
   assert.strictEqual(parsed.lanes[1].role, 'critic');
   assert.strictEqual(parsed.lanes[2].role, 'writer');
   assert.strictEqual(parsed.lanes[3].role, 'integration');
-  assert.strictEqual(parsed.lanes[4].role, 'integration');
+  // Wave 2 round 8 finding M1: Lane 4's shared worktree plus a named
+  // independent reviewer used to be enough, on its own, to also
+  // classify it as integration - silently dropping it from the board
+  // (loadPlanIntoBoard keeps only the last such lane). Lane 3's own
+  // title is the plan's real integration marker; Lane 4 carries no
+  // integration marker of its own (no matching title, no "completion
+  // review" wording in its Hygiene or Reviewers line), so it is
+  // demoted back to a writer, with its own independent reviewer
+  // (Claude/Opus 5 · high) preserved on lane.reviewer.
+  assert.strictEqual(parsed.lanes[4].role, 'writer');
+  assert.deepStrictEqual(parsed.lanes[4].reviewer, { modelId: 'opus-5', effort: 'high' });
+  assert.ok(
+    parsed.warnings.some((w) => w.includes('L4') && w.includes('L3')),
+    'expected a parse warning naming L4 as demoted in favor of the designated integration lane L3'
+  );
 });
 
 test('parsePlanLanes correctly detects hasWorkOrder false for empty stubs and true for real orders', () => {
@@ -2853,5 +2867,122 @@ test('parsePlanLanes ownedPaths excludes comment lines and blank lines inside th
     '/Users/anthony/Projects/docs/file-a.js',
     '/Users/anthony/Projects/docs/file-b.js',
   ]);
+});
+
+// Wave 2 round 8 finding H1: the controller half of an integration
+// lane's Reviewers line can carry the "completion review" wording
+// (controllerCarriesCompletionReview) while still naming nobody
+// extractReviewerModel can resolve to a catalog model. Each text below
+// is a real example from the completion review finding.
+const UNRESOLVABLE_CONTROLLER_TEXTS = [
+  'Anthony reads the completion review himself',
+  'a fresh Claude/Opus 5 · high chat does the completion review',
+  'Claude / Opus 5 · high completion review, same person as controller',
+];
+
+function integrationPlanTextWithControllerText(ctrlText) {
+  return [
+    '# H1 Unresolved Controller Test',
+    '',
+    '## Lanes',
+    '',
+    'Runner: coordinator',
+    '',
+    '### Lane 6: Integration',
+    '',
+    'Setup: Fable 5.1 · high · Lane: Claude · Review: controller + independent',
+    'Worktree: shared, single writer (dashboard main)',
+    'Depends on: none',
+    `Reviewers: controller=${ctrlText}; independent=Codex/gpt-5.6-terra · high read-only if codex primary is below 100 percent`,
+    'Hygiene: Haiku 4.5 · low sweep before the completion review',
+    '',
+  ].join('\n');
+}
+
+for (const ctrlText of UNRESOLVABLE_CONTROLLER_TEXTS) {
+  test(`round 8 finding H1: an integration lane's unresolvable controller text "${ctrlText}" produces a parse warning, keeps completionReviewer null, and marks the lane not editable`, () => {
+    const planText = integrationPlanTextWithControllerText(ctrlText);
+    const parsed = parsePlanLanes(planText);
+    const lane = parsed.lanes.find((l) => l.id === 'L6');
+    assert.ok(lane, 'expected to find Lane 6');
+    assert.strictEqual(lane.role, 'integration');
+    assert.strictEqual(lane.completionReviewer, null, 'expected no default or partial reviewer written');
+    assert.strictEqual(lane.completionReviewerUnresolved, true);
+    assert.strictEqual(lane.completionReviewerRawText, ctrlText);
+    assert.ok(
+      parsed.warnings.some((w) => w.includes('L6') && w.toLowerCase().includes('completion review')),
+      `expected a parse warning naming L6: ${JSON.stringify(parsed.warnings)}`
+    );
+  });
+}
+
+test('round 8 finding H1: a writer lane whose controller half both carries the "completion review" wording and resolves a model still gets its reviewer from the independent half, not the controller half', () => {
+  // The Lane 1 rewrite from the finding: the controller half resolves
+  // fine (Sonnet 5), but this is an ordinary writer lane, not the
+  // integration lane, so its real reviewer is the independent half.
+  const planText = [
+    '# H1 Writer Controller Test',
+    '',
+    '## Lanes',
+    '',
+    'Runner: coordinator',
+    '',
+    '### Lane 1: Plan parser',
+    '',
+    'Setup: Gemini 3.8 Flash (High) · high · Lane: Antigravity · Review: controller',
+    'Worktree: /Users/anthony/.claude/worktrees/test/L1',
+    'Depends on: none',
+    'Reviewers: controller=Claude/Sonnet 5 · high completion review notes filed separately; independent=Claude/Opus 5 · high at Lane 6',
+    'Hygiene: Haiku 4.5 · low sweep before review',
+    '',
+  ].join('\n');
+
+  const parsed = parsePlanLanes(planText);
+  const lane = parsed.lanes.find((l) => l.id === 'L1');
+  assert.ok(lane, 'expected to find Lane 1');
+  assert.strictEqual(lane.role, 'writer');
+  assert.deepStrictEqual(lane.reviewer, { modelId: 'opus-5', effort: 'high' });
+  assert.strictEqual(lane.completionReviewer, null, 'a writer lane carries no completion reviewer concept');
+});
+
+test('round 8 finding M1: Lane 4\'s Reviewers line changed to the ordinary independent-reviewer form no longer misclassifies it as integration, demotes it to a writer with a parse warning, and the modified fixture still round trips with zero changed lines', () => {
+  const fixturePath = join(FIXTURES_DIR, 'wave2-plan.md');
+  const originalText = readFileSync(fixturePath, 'utf8');
+  const originalReviewersLine =
+    'Reviewers: controller=Claude/Sonnet 5 · high read-only on landing; independent=none';
+  const modifiedReviewersLine =
+    'Reviewers: controller=Claude/Sonnet 5 · high read-only on landing; independent=Claude/Opus 5 · high at Lane 6';
+  assert.ok(
+    originalText.includes(originalReviewersLine),
+    'expected to find Lane 4\'s original Reviewers line in the wave 2 fixture'
+  );
+  const modifiedText = originalText.replace(originalReviewersLine, modifiedReviewersLine);
+
+  const parsed = parsePlanLanes(modifiedText);
+  const lane4 = parsed.lanes.find((l) => l.id === 'L4');
+  const lane6 = parsed.lanes.find((l) => l.id === 'L6');
+  assert.ok(lane4 && lane6, 'expected both Lane 4 and Lane 6 in the modified fixture');
+  assert.strictEqual(lane4.role, 'writer', 'expected Lane 4 to stay a writer, not become a second integration lane');
+  assert.strictEqual(lane6.role, 'integration', 'expected Lane 6 to remain the sole integration lane');
+  assert.deepStrictEqual(lane4.reviewer, { modelId: 'opus-5', effort: 'high' });
+  assert.ok(
+    parsed.warnings.some((w) => w.includes('L4') && w.includes('L6')),
+    `expected a parse warning naming L4 as demoted in favor of the designated integration lane L6: ${JSON.stringify(parsed.warnings)}`
+  );
+
+  const layout = layoutFromParsedPlan(parsed, {
+    existingPlanPath: fixturePath,
+    targetDocsDir: '/Users/anthony/Projects/docs',
+    planId: 'not-the-real-plan-id',
+  });
+  const { text: patchedText, report } = renderLanesPatch(modifiedText, layout);
+  assert.strictEqual(
+    lanesSectionOf(patchedText),
+    lanesSectionOf(modifiedText),
+    'expected zero changed lines in the Lanes section of the modified fixture when nothing on the board was edited'
+  );
+  assert.deepStrictEqual(report.flaggedMissing, []);
+  assert.deepStrictEqual(report.appended, []);
+  assert.deepStrictEqual(report.unresolved, []);
 });
 
