@@ -15,9 +15,120 @@
  * failure shows a visible error in the page and never fabricates success.
  */
 import { MODELS, DEFAULTS, PRESETS, ROLES } from './catalog.js';
+import * as catalogMod from './catalog.js';
 import { checkLayout, poolStateFor } from './rules.js';
+import * as rulesMod from './rules.js';
 import * as generatorMod from './generator.js';
 import { promptDialog, confirmDialog, isDialogOpen } from './dialogs.js';
+
+const TEAM_DEFAULTS = catalogMod.TEAM_DEFAULTS || Object.freeze({
+  maxRounds: 3,
+  stopOn: 'the landing review returns PASS',
+  review: Object.freeze({ modelId: 'sonnet-5', effort: 'high' }),
+});
+
+function makeTeam(partial) {
+  if (typeof catalogMod.makeTeam === 'function') {
+    return catalogMod.makeTeam(partial);
+  }
+  const p = partial || {};
+  return {
+    id: p.id || 'team-1',
+    name: p.name || 'New Team',
+    mandate: p.mandate != null ? String(p.mandate) : '',
+    members: Array.isArray(p.members) ? [...p.members] : [],
+    review: p.review === null
+      ? null
+      : (p.review ? { modelId: p.review.modelId, effort: p.review.effort || 'high' } : { modelId: 'sonnet-5', effort: 'high' }),
+    loop: {
+      maxRounds: p.loop && typeof p.loop.maxRounds === 'number' ? p.loop.maxRounds : TEAM_DEFAULTS.maxRounds,
+      judge: p.loop && p.loop.judge ? { modelId: p.loop.judge.modelId, effort: p.loop.judge.effort || 'high' } : null,
+      stopOn: p.loop && p.loop.stopOn != null ? String(p.loop.stopOn) : TEAM_DEFAULTS.stopOn,
+    },
+    handsTo: Array.isArray(p.handsTo) ? p.handsTo.filter((id) => id !== p.id) : [],
+    dependsOn: Array.isArray(p.dependsOn) ? p.dependsOn.filter((id) => id !== p.id) : [],
+  };
+}
+
+function migrateLayout(layout) {
+  if (typeof generatorMod.migrateLayout === 'function') {
+    return generatorMod.migrateLayout(layout);
+  }
+  if (!layout) return layout;
+  const l = { ...layout, schemaVersion: 2 };
+  const lanes = Array.isArray(l.lanes) ? l.lanes.map((x) => ({ ...x })) : [];
+  if (Array.isArray(l.teams) && l.teams.length > 0) {
+    const teams = l.teams.map((t) => ({ ...t, members: Array.isArray(t.members) ? [...t.members] : [] }));
+    const allMembers = new Set();
+    for (const t of teams) {
+      for (const m of t.members) allMembers.add(m);
+    }
+    for (const lane of lanes) {
+      if (!lane.teamId || !allMembers.has(lane.id)) {
+        lane.teamId = teams[0].id;
+        if (!teams[0].members.includes(lane.id)) {
+          teams[0].members.push(lane.id);
+        }
+      }
+    }
+    l.teams = teams;
+    l.lanes = lanes;
+    return l;
+  }
+  const nonIntegrationLanes = lanes.filter((lane) => lane.role !== 'integration');
+  const integrationLanes = lanes.filter((lane) => lane.role === 'integration');
+  const teamAll = {
+    id: 'all-lanes',
+    name: 'All lanes',
+    mandate: '',
+    members: nonIntegrationLanes.map((lane) => lane.id),
+    review: { modelId: 'sonnet-5', effort: 'high' },
+    loop: { maxRounds: 3, judge: null, stopOn: 'the landing review returns PASS' },
+    handsTo: ['integration'],
+    dependsOn: [],
+  };
+  const teamInt = {
+    id: 'integration',
+    name: 'Integration',
+    mandate: '',
+    members: integrationLanes.map((lane) => lane.id),
+    review: null,
+    loop: { maxRounds: 3, judge: null, stopOn: 'the landing review returns PASS' },
+    handsTo: [],
+    dependsOn: ['all-lanes'],
+  };
+  for (const lane of nonIntegrationLanes) lane.teamId = 'all-lanes';
+  for (const lane of integrationLanes) lane.teamId = 'integration';
+  l.teams = [teamAll, teamInt];
+  l.lanes = lanes;
+  return l;
+}
+
+function parsePlanTeams(planText) {
+  if (typeof generatorMod.parsePlanTeams === 'function') {
+    return generatorMod.parsePlanTeams(planText);
+  }
+  const teams = [];
+  const warnings = [];
+  if (!planText || typeof planText !== 'string') return { teams, warnings };
+  const teamHeaderRegex = /^### Team:\s*(.+)$/gm;
+  let match;
+  while ((match = teamHeaderRegex.exec(planText)) !== null) {
+    const name = match[1].trim();
+    const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'team';
+    teams.push({
+      id,
+      name,
+      mandate: '',
+      members: [],
+      review: null,
+      loop: { maxRounds: 3, judge: null, stopOn: 'the landing review returns PASS' },
+      handsTo: [],
+      dependsOn: [],
+    });
+  }
+  return { teams, warnings };
+}
 
 let runViewMountFn = null;
 try {
@@ -30,11 +141,45 @@ try {
 }
 
 export function mountRunView(container, options) {
+  if (!container) {
+    throw new Error('container element is required');
+  }
   const opts = options || { fetchJson: runViewFetchJson };
   if (typeof runViewMountFn === 'function') {
     return runViewMountFn(container, opts);
   }
   return null;
+}
+
+let teamChartMountFn = null;
+try {
+  const teamChartMod = await import('./team-chart.js');
+  if (typeof teamChartMod.mountTeamChart === 'function') {
+    teamChartMountFn = teamChartMod.mountTeamChart;
+  }
+} catch {
+  // team-chart.js is built in parallel in Lane 2; graceful fallback in isolation
+}
+
+export function mountTeamChart(container, options) {
+  if (!container) {
+    throw new Error('container element is required');
+  }
+  if (typeof teamChartMountFn === 'function') {
+    return teamChartMountFn(container, options);
+  }
+  return null;
+}
+
+let runViewInstance = null;
+let chartInstance = null;
+
+export function getRunViewInstance() {
+  return runViewInstance;
+}
+
+export function getChartInstance() {
+  return chartInstance;
 }
 
 /** Coordinator ruling (2026-09-06 plan critique, run view mount contract):
@@ -866,10 +1011,24 @@ export async function runViewFetchJson(path, opts) {
 // State
 // ---------------------------------------------------------------------
 
+let state = null;
+
+function defaultTeamId() {
+  if (state && Array.isArray(state.teams) && state.teams.length > 0) {
+    const nonInt = state.teams.find((t) => t.id !== 'integration');
+    return nonInt ? nonInt.id : state.teams[0].id;
+  }
+  return 'all-lanes';
+}
+function defaultIntegrationTeamId() {
+  const found = (state && state.teams) ? state.teams.find((t) => t.id === 'integration') : null;
+  return found ? found.id : defaultTeamId();
+}
+
 let nextSlotSeq = 0;
 function makeSlot(role) {
   nextSlotSeq += 1;
-  return { uid: `slot-${role}-${nextSlotSeq}`, role, assigned: null };
+  return { uid: `slot-${role}-${nextSlotSeq}`, role, assigned: null, teamId: defaultTeamId() };
 }
 
 function coordinatorModels() {
@@ -902,7 +1061,7 @@ function runtimeLabelForModelId(modelId) {
 
 const defaultCoordinator = coordinatorModels()[0] || { id: 'fable-5-1', efforts: ['high'] };
 
-const state = {
+state = {
   title: 'Lane Planner',
   planId: `${todayStamp()}-lane-planner`,
   planIdEdited: false,
@@ -917,12 +1076,35 @@ const state = {
   existingPlanLanes: [],
   runner: 'coordinator',
   coordinatorModelId: defaultCoordinator.id,
+  teams: [
+    makeTeam({
+      id: 'all-lanes',
+      name: 'All lanes',
+      mandate: '',
+      members: ['L0', 'L1'],
+      review: { modelId: 'sonnet-5', effort: 'high' },
+      loop: { maxRounds: 3, judge: null, stopOn: 'the landing review returns PASS' },
+      handsTo: ['integration'],
+      dependsOn: [],
+    }),
+    makeTeam({
+      id: 'integration',
+      name: 'Integration',
+      mandate: '',
+      members: ['L2'],
+      review: null,
+      loop: { maxRounds: 3, judge: null, stopOn: 'the landing review returns PASS' },
+      handsTo: [],
+      dependsOn: ['all-lanes'],
+    }),
+  ],
   slots: {
     critic: [makeSlot('critic')],
     writer: [makeSlot('writer')],
     researcher: [],
   },
   integration: {
+    teamId: 'integration',
     completionReviewer: { modelId: DEFAULTS.completionReviewer.modelId, effort: DEFAULTS.completionReviewer.effort },
     hygiene: DEFAULTS.hygiene,
     // Wave 2 round 8 finding H1: true when the imported plan's Reviewers
@@ -1277,6 +1459,7 @@ function buildLanesForNewMode() {
     if (!slot.assigned) continue;
     lanes.push(attachOptionalFields({
       id: nextId(),
+      teamId: slot.teamId || defaultTeamId(),
       role: 'critic',
       title: slot.assigned.title || 'Attack this plan',
       modelId: slot.assigned.modelId,
@@ -1290,6 +1473,7 @@ function buildLanesForNewMode() {
     if (!slot.assigned) continue;
     lanes.push(attachOptionalFields({
       id: nextId(),
+      teamId: slot.teamId || defaultTeamId(),
       role: 'writer',
       title: slot.assigned.title || '',
       modelId: slot.assigned.modelId,
@@ -1304,6 +1488,7 @@ function buildLanesForNewMode() {
     if (!slot.assigned) continue;
     lanes.push(attachOptionalFields({
       id: nextId(),
+      teamId: slot.teamId || defaultTeamId(),
       role: 'researcher',
       title: slot.assigned.title || '',
       modelId: slot.assigned.modelId,
@@ -1318,6 +1503,7 @@ function buildLanesForNewMode() {
   const dependsOn = lanes.map((l) => l.id);
   lanes.push(attachImportedIntegrationFields({
     id: integrationId,
+    teamId: state.integration.teamId || defaultIntegrationTeamId(),
     role: 'integration',
     title: 'Integration',
     modelId: state.coordinatorModelId,
@@ -1396,6 +1582,7 @@ function buildLanesForUpdateMode() {
     const title = slot.assigned.title || 'Attack this plan';
     lanes.push(attachOptionalFields({
       id: idFor(title),
+      teamId: slot.teamId || defaultTeamId(),
       role: 'critic',
       title,
       modelId: slot.assigned.modelId,
@@ -1414,6 +1601,7 @@ function buildLanesForUpdateMode() {
     const title = slot.assigned.title || '';
     lanes.push(attachOptionalFields({
       id: idFor(title),
+      teamId: slot.teamId || defaultTeamId(),
       role: 'writer',
       title,
       modelId: slot.assigned.modelId,
@@ -1433,6 +1621,7 @@ function buildLanesForUpdateMode() {
     const title = slot.assigned.title || '';
     lanes.push(attachOptionalFields({
       id: idFor(title),
+      teamId: slot.teamId || defaultTeamId(),
       role: 'researcher',
       title,
       modelId: slot.assigned.modelId,
@@ -1453,6 +1642,7 @@ function buildLanesForUpdateMode() {
   const dependsOn = lanes.map((l) => l.id);
   lanes.push(attachImportedIntegrationFields({
     id: integrationId,
+    teamId: state.integration.teamId || defaultIntegrationTeamId(),
     role: 'integration',
     title: 'Integration',
     modelId: state.coordinatorModelId,
@@ -1474,11 +1664,40 @@ function buildLayout() {
   // no longer exists (removed since it was kept) is dropped rather than
   // written out as a dangling reference.
   const overrides = state.overrides
-    .map((o) => ({ slotId: resolveOverrideSlotId(layoutSoFar, o.slotUid), code: o.code, message: o.message, keptAt: o.keptAt }))
-    .filter((o) => o.slotId !== undefined);
+    .map((o) => {
+      if (o.teamId) {
+        const teamExists = (state.teams || []).some((t) => t.id === o.teamId);
+        return teamExists ? { teamId: o.teamId, code: o.code, message: o.message, keptAt: o.keptAt } : null;
+      }
+      return { slotId: resolveOverrideSlotId(layoutSoFar, o.slotUid), code: o.code, message: o.message, keptAt: o.keptAt };
+    })
+    .filter((o) => o !== null && (o.slotId !== undefined || o.teamId !== undefined));
+
+  const teams = (state.teams && state.teams.length > 0 ? state.teams : [
+    makeTeam({ id: 'all-lanes', name: 'All lanes' }),
+    makeTeam({ id: 'integration', name: 'Integration' }),
+  ]).map((t) => {
+    const members = lanes.filter((l) => l.teamId === t.id).map((l) => l.id);
+    return {
+      ...t,
+      members,
+    };
+  });
+
+  const allTeamMemberIds = new Set();
+  for (const t of teams) {
+    for (const m of t.members) allTeamMemberIds.add(m);
+  }
+  for (const lane of lanes) {
+    if (!allTeamMemberIds.has(lane.id)) {
+      lane.teamId = teams[0].id;
+      teams[0].members.push(lane.id);
+      allTeamMemberIds.add(lane.id);
+    }
+  }
 
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     title: state.title,
     planId: state.planId,
     targetDocsDir: state.targetDocsDir,
@@ -1486,6 +1705,7 @@ function buildLayout() {
     existingPlanPath: state.existingPlanPath,
     runner: state.runner,
     coordinator: { modelId: state.coordinatorModelId },
+    teams,
     lanes,
     overrides,
   };
@@ -1570,12 +1790,12 @@ function toSavedLayoutPayload(layout) {
 // translated to the lane-id form the wire Layout JSON uses only inside
 // buildLayout(), right before it leaves this module (see resolveOverrideSlotId).
 function isOverridden(slotUid, code) {
-  return state.overrides.some((o) => o.slotUid === slotUid && o.code === code);
+  return state.overrides.some((o) => (o.slotUid === slotUid || (o.teamId && slotUid === `team:${o.teamId}`)) && o.code === code);
 }
 
-function keepWarning(slotUid, code, message) {
+function keepWarning(slotUid, code, message, teamId) {
   if (isOverridden(slotUid, code)) return;
-  state.overrides.push({ slotUid, code, message, keptAt: new Date().toISOString() });
+  state.overrides.push({ slotUid, teamId: teamId || null, code, message, keptAt: new Date().toISOString() });
   announce(`Warning kept: ${message}`);
   renderAll();
 }
@@ -1711,6 +1931,10 @@ function stableSlotUidForWireSlotId(layout, slotId) {
 function translateWireOverridesToStable(layout, wireOverrides) {
   const result = [];
   for (const o of (wireOverrides || [])) {
+    if (o.teamId) {
+      result.push({ slotUid: `team:${o.teamId}`, teamId: o.teamId, code: o.code, message: o.message, keptAt: o.keptAt });
+      continue;
+    }
     if (o.slotId === null || o.slotId === undefined) {
       result.push({ slotUid: null, code: o.code, message: o.message, keptAt: o.keptAt });
       continue;
@@ -2476,6 +2700,27 @@ function renderSlot(slot, role, warnings, laneId) {
   ]);
   container.appendChild(agentsField);
 
+  if (state.teams && state.teams.length > 0) {
+    const currentTeamId = slot.teamId || defaultTeamId();
+    const teamField = el('div', { class: 'lp-slot__field' }, [
+      el('label', { text: 'Team' }),
+      el('select', {
+        'aria-label': 'Team',
+        'data-focus-key': `slot-team:${slot.uid}`,
+        onclick: (ev) => ev.stopPropagation(),
+        onchange: (ev) => {
+          slot.teamId = ev.target.value;
+          renderAll();
+        },
+      }, state.teams.map((t) => el('option', {
+        value: t.id,
+        selected: t.id === currentTeamId ? true : undefined,
+        text: t.name || t.id,
+      }))),
+    ]);
+    container.appendChild(teamField);
+  }
+
   if (laneId !== null) renderWarningBadges(container, warnings, laneId, slot.uid);
 
   if (role === 'writer') {
@@ -2621,7 +2866,376 @@ function renderIntegrationColumn(layout, warnings) {
       onchange: (ev) => { state.integration.hygiene = ev.target.value; renderPreview(); },
     }),
   ]));
+  if (state.teams && state.teams.length > 0) {
+    const currentTeamId = state.integration.teamId || defaultIntegrationTeamId();
+    box.appendChild(el('div', { class: 'lp-slot__field' }, [
+      el('label', { text: 'Team' }),
+      el('select', {
+        'aria-label': 'Integration team',
+        'data-focus-key': 'integration-team',
+        onchange: (ev) => {
+          state.integration.teamId = ev.target.value;
+          renderAll();
+        },
+      }, state.teams.map((t) => el('option', {
+        value: t.id,
+        selected: t.id === currentTeamId ? true : undefined,
+        text: t.name || t.id,
+      }))),
+    ]));
+  }
   return box;
+}
+
+export function renderTeamsStrip(layout, warnings) {
+  const container = document.getElementById('teams-list');
+  if (!container) return;
+  const focusKey = currentFocusKey();
+  container.innerHTML = '';
+
+  const teams = (layout && layout.teams) || state.teams || [];
+  const lanes = (layout && layout.lanes) || [];
+
+  for (const team of teams) {
+    const teamMemberLanes = lanes.filter((l) => l.teamId === team.id || (team.members || []).includes(l.id));
+    const teamWarnings = (warnings || []).filter((w) => w.teamId === team.id);
+
+    const nameInput = el('input', {
+      type: 'text',
+      value: team.name || '',
+      'aria-label': `Team ${team.name} name`,
+      'data-focus-key': `team-name:${team.id}`,
+      onclick: (ev) => ev.stopPropagation(),
+      oninput: (ev) => {
+        team.name = ev.target.value;
+        renderPreview();
+      },
+      onchange: () => renderAll(),
+    });
+
+    const mandateInput = el('input', {
+      type: 'text',
+      value: team.mandate || '',
+      placeholder: 'e.g. Core features',
+      'aria-label': `Team ${team.name} mandate`,
+      'data-focus-key': `team-mandate:${team.id}`,
+      onclick: (ev) => ev.stopPropagation(),
+      oninput: (ev) => {
+        team.mandate = ev.target.value;
+        renderPreview();
+      },
+    });
+
+    const currentReviewModel = team.review ? team.review.modelId : '';
+    const reviewModelSelect = el('select', {
+      'aria-label': `Team ${team.name} review model`,
+      'data-focus-key': `team-review-model:${team.id}`,
+      onclick: (ev) => ev.stopPropagation(),
+      onchange: (ev) => {
+        const val = ev.target.value;
+        if (!val) {
+          team.review = null;
+        } else {
+          const m = modelById(val);
+          team.review = {
+            modelId: val,
+            effort: team.review && m && m.efforts.includes(team.review.effort) ? team.review.effort : defaultEffortFor(m),
+          };
+        }
+        renderAll();
+      },
+    }, [
+      el('option', { value: '', selected: !currentReviewModel ? true : undefined, text: '(none)' }),
+      ...MODELS.map((m) => el('option', {
+        value: m.id,
+        selected: currentReviewModel === m.id ? true : undefined,
+        text: m.label,
+      })),
+    ]);
+
+    const reviewEffortSelect = team.review ? el('select', {
+      'aria-label': `Team ${team.name} review effort`,
+      'data-focus-key': `team-review-effort:${team.id}`,
+      onclick: (ev) => ev.stopPropagation(),
+      onchange: (ev) => {
+        if (team.review) {
+          team.review.effort = ev.target.value;
+          renderAll();
+        }
+      },
+    }, (modelById(team.review.modelId)?.efforts || ['high', 'medium', 'low']).map((eff) => el('option', {
+      value: eff,
+      selected: eff === team.review.effort ? true : undefined,
+      text: eff,
+    }))) : null;
+
+    const roundsInput = el('input', {
+      type: 'number',
+      min: '1',
+      max: '12',
+      value: String(team.loop ? team.loop.maxRounds : 3),
+      'aria-label': `Team ${team.name} max rounds`,
+      'data-focus-key': `team-loop-rounds:${team.id}`,
+      onclick: (ev) => ev.stopPropagation(),
+      oninput: (ev) => {
+        if (!team.loop) team.loop = { maxRounds: 3, judge: null, stopOn: '' };
+        const val = parseInt(ev.target.value, 10);
+        team.loop.maxRounds = Math.min(12, Math.max(1, isNaN(val) ? 3 : val));
+        renderPreview();
+      },
+    });
+
+    const currentJudgeModel = team.loop && team.loop.judge ? team.loop.judge.modelId : '';
+    const judgeModelSelect = el('select', {
+      'aria-label': `Team ${team.name} judge model`,
+      'data-focus-key': `team-judge-model:${team.id}`,
+      onclick: (ev) => ev.stopPropagation(),
+      onchange: (ev) => {
+        const val = ev.target.value;
+        if (!team.loop) team.loop = { maxRounds: 3, judge: null, stopOn: '' };
+        if (!val) {
+          team.loop.judge = null;
+        } else {
+          const m = modelById(val);
+          team.loop.judge = {
+            modelId: val,
+            effort: team.loop.judge && m && m.efforts.includes(team.loop.judge.effort) ? team.loop.judge.effort : defaultEffortFor(m),
+          };
+        }
+        renderAll();
+      },
+    }, [
+      el('option', { value: '', selected: !currentJudgeModel ? true : undefined, text: '(none)' }),
+      ...MODELS.map((m) => el('option', {
+        value: m.id,
+        selected: currentJudgeModel === m.id ? true : undefined,
+        text: m.label,
+      })),
+    ]);
+
+    const judgeEffortSelect = team.loop && team.loop.judge ? el('select', {
+      'aria-label': `Team ${team.name} judge effort`,
+      'data-focus-key': `team-judge-effort:${team.id}`,
+      onclick: (ev) => ev.stopPropagation(),
+      onchange: (ev) => {
+        if (team.loop && team.loop.judge) {
+          team.loop.judge.effort = ev.target.value;
+          renderAll();
+        }
+      },
+    }, (modelById(team.loop.judge.modelId)?.efforts || ['high', 'medium', 'low']).map((eff) => el('option', {
+      value: eff,
+      selected: eff === team.loop.judge.effort ? true : undefined,
+      text: eff,
+    }))) : null;
+
+    const stopOnInput = el('input', {
+      type: 'text',
+      value: (team.loop && team.loop.stopOn) || '',
+      placeholder: 'e.g. the landing review returns PASS',
+      'aria-label': `Team ${team.name} stop condition`,
+      'data-focus-key': `team-stop-on:${team.id}`,
+      onclick: (ev) => ev.stopPropagation(),
+      oninput: (ev) => {
+        if (!team.loop) team.loop = { maxRounds: 3, judge: null, stopOn: '' };
+        team.loop.stopOn = ev.target.value;
+        renderPreview();
+      },
+    });
+
+    const deleteBtn = el('button', {
+      type: 'button',
+      class: 'lp-btn lp-btn--danger lp-team-card__delete',
+      'data-team-id': team.id,
+      'data-focus-key': `team-delete:${team.id}`,
+      disabled: state.teams.length <= 1 ? true : undefined,
+      onclick: (ev) => {
+        ev.stopPropagation();
+        deleteTeam(team.id);
+      },
+    }, ['Delete']);
+
+    const memberSummary = teamMemberLanes.length > 0
+      ? teamMemberLanes.map((l) => `${l.id} (${l.title || l.role})`).join(', ')
+      : 'No lanes assigned';
+
+    const warningsBox = el('div', { class: 'lp-team-card__warnings' }, teamWarnings.map((w) => {
+      const kept = isOverridden(`team:${team.id}`, w.code);
+      const badge = el('div', { class: 'lp-warning-badge', role: 'status' }, [
+        el('span', { class: 'lp-warning-badge__msg', text: w.message }),
+      ]);
+      if (kept) {
+        badge.appendChild(el('span', { class: 'lp-warning-badge__kept', text: '(kept)' }));
+      } else {
+        badge.appendChild(el('button', {
+          type: 'button',
+          class: 'lp-btn lp-btn--ghost lp-warning-badge__keep',
+          text: 'Keep anyway',
+          onclick: (ev) => {
+            ev.stopPropagation();
+            keepWarning(`team:${team.id}`, w.code, w.message, team.id);
+            renderAll();
+          },
+        }));
+      }
+      return badge;
+    }));
+
+    const card = el('div', { class: 'lp-team-card', 'data-team-id': team.id }, [
+      el('div', { class: 'lp-team-card__grid' }, [
+        el('div', { class: 'lp-field' }, [el('label', { text: 'Name' }), nameInput]),
+        el('div', { class: 'lp-field' }, [el('label', { text: 'Mandate' }), mandateInput]),
+        el('div', { class: 'lp-field' }, [
+          el('label', { text: 'Review' }),
+          reviewModelSelect,
+          ...(reviewEffortSelect ? [reviewEffortSelect] : []),
+        ]),
+        el('div', { class: 'lp-field' }, [el('label', { text: 'Loop max rounds' }), roundsInput]),
+        el('div', { class: 'lp-field' }, [
+          el('label', { text: 'Judge' }),
+          judgeModelSelect,
+          ...(judgeEffortSelect ? [judgeEffortSelect] : []),
+        ]),
+        el('div', { class: 'lp-field' }, [el('label', { text: 'Stop on' }), stopOnInput]),
+        el('div', { class: 'lp-team-card__actions' }, [deleteBtn]),
+      ]),
+      el('div', { class: 'lp-team-card__members' }, [
+        el('span', { class: 'lp-tray__label', text: `Members: ${memberSummary}` }),
+      ]),
+      warningsBox,
+    ]);
+
+    container.appendChild(card);
+  }
+  restoreFocus(focusKey);
+}
+
+export function addTeam(name) {
+  let counter = state.teams.length + 1;
+  let id = `team-${counter}`;
+  while (state.teams.some((t) => t.id === id)) {
+    counter += 1;
+    id = `team-${counter}`;
+  }
+  const teamName = name || `Team ${counter}`;
+  const team = makeTeam({ id, name: teamName });
+  state.teams.push(team);
+  renderAll();
+  return team;
+}
+
+export function deleteTeam(teamId) {
+  if (state.teams.length <= 1) {
+    return false;
+  }
+  const teamIndex = state.teams.findIndex((t) => t.id === teamId);
+  if (teamIndex === -1) return false;
+
+  state.teams.splice(teamIndex, 1);
+  const firstRemainingTeamId = state.teams[0].id;
+
+  for (const role of ['critic', 'writer', 'researcher']) {
+    for (const slot of state.slots[role] || []) {
+      if (slot.teamId === teamId) {
+        slot.teamId = firstRemainingTeamId;
+      }
+    }
+  }
+  if (state.integration.teamId === teamId) {
+    state.integration.teamId = firstRemainingTeamId;
+  }
+
+  state.overrides = state.overrides.filter((o) => o.teamId !== teamId);
+
+  for (const t of state.teams) {
+    t.handsTo = (t.handsTo || []).filter((id) => id !== teamId);
+    t.dependsOn = (t.dependsOn || []).filter((id) => id !== teamId);
+  }
+
+  renderAll();
+  return true;
+}
+
+export function handleChartLayoutChange(nextLayout) {
+  if (!nextLayout) return;
+  if (Array.isArray(nextLayout.teams)) {
+    state.teams = nextLayout.teams.map((t) => makeTeam(t));
+  }
+  if (Array.isArray(nextLayout.lanes)) {
+    const currentLayout = buildLayout();
+    for (const lane of nextLayout.lanes) {
+      if (lane.role === 'integration') {
+        if (lane.teamId) state.integration.teamId = lane.teamId;
+      } else {
+        const slotUid = lane._slotUid || currentLayout.lanes.find((cl) => cl.id === lane.id)?._slotUid;
+        if (slotUid) {
+          const slot = findSlot(slotUid);
+          if (slot && lane.teamId) {
+            slot.teamId = lane.teamId;
+          }
+        }
+      }
+    }
+  }
+  renderAll();
+}
+
+export const VIEW_KEY = 'ai-usage-dashboard:lane-planner-view';
+
+export function applyView(view) {
+  const currentView = view === 'chart' ? 'chart' : 'board';
+  try {
+    localStorage.setItem(VIEW_KEY, currentView);
+  } catch {
+    // localStorage might fail in restricted environments
+  }
+  const boardBtn = document.getElementById('view-toggle-board');
+  const chartBtn = document.getElementById('view-toggle-chart');
+  const boardEl = document.getElementById('lane-board');
+  const chartEl = document.getElementById('team-chart-container');
+
+  if (boardBtn) {
+    boardBtn.classList.toggle('is-active', currentView === 'board');
+    boardBtn.setAttribute('aria-pressed', currentView === 'board' ? 'true' : 'false');
+  }
+  if (chartBtn) {
+    chartBtn.classList.toggle('is-active', currentView === 'chart');
+    chartBtn.setAttribute('aria-pressed', currentView === 'chart' ? 'true' : 'false');
+  }
+  if (boardEl) {
+    if (currentView === 'board') {
+      boardEl.removeAttribute('hidden');
+    } else {
+      boardEl.setAttribute('hidden', '');
+    }
+  }
+  if (chartEl) {
+    if (currentView === 'chart') {
+      chartEl.removeAttribute('hidden');
+    } else {
+      chartEl.setAttribute('hidden', '');
+    }
+  }
+  return currentView;
+}
+
+export function initView() {
+  let savedView = 'board';
+  try {
+    savedView = localStorage.getItem(VIEW_KEY) || 'board';
+  } catch {
+    savedView = 'board';
+  }
+  applyView(savedView);
+
+  const boardBtn = document.getElementById('view-toggle-board');
+  const chartBtn = document.getElementById('view-toggle-chart');
+  if (boardBtn) {
+    boardBtn.addEventListener('click', () => applyView('board'));
+  }
+  if (chartBtn) {
+    chartBtn.addEventListener('click', () => applyView('chart'));
+  }
 }
 
 function renderBoard() {
@@ -2637,6 +3251,14 @@ function renderBoard() {
     warnings = checkLayout(layout, state.status) || [];
   } catch {
     warnings = [];
+  }
+  if (typeof rulesMod.checkTeamRules === 'function') {
+    try {
+      const teamWarnings = rulesMod.checkTeamRules(layout) || [];
+      warnings = warnings.concat(teamWarnings);
+    } catch {
+      // ignore
+    }
   }
 
   const board = document.getElementById('lane-board');
@@ -2656,6 +3278,9 @@ function renderBoard() {
   // before checking "kept" status, so a kept override actually subtracts
   // from the announced count instead of never matching.
   const total = warnings.filter((w) => {
+    if (w.teamId) {
+      return !isOverridden(`team:${w.teamId}`, w.code);
+    }
     const overrideSlotUid = stableSlotUidForWireSlotId(layout, w.slotId);
     return overrideSlotUid === undefined || !isOverridden(overrideSlotUid, w.code);
   }).length;
@@ -2712,7 +3337,22 @@ function renderPreview() {
 function renderAll() {
   renderTray();
   const layout = renderBoard();
+  let warnings = [];
+  try {
+    warnings = checkLayout(layout, state.status) || [];
+  } catch {}
+  if (typeof rulesMod.checkTeamRules === 'function') {
+    try {
+      warnings = warnings.concat(rulesMod.checkTeamRules(layout) || []);
+    } catch {}
+  }
+  renderTeamsStrip(layout, warnings);
   renderPreview();
+  if (chartInstance && typeof chartInstance.update === 'function') {
+    try {
+      chartInstance.update(toApiLayout(layout));
+    } catch {}
+  }
   return layout;
 }
 
@@ -2767,6 +3407,14 @@ function initTheme() {
 
 function loadPreset(preset) {
   state.slots = { critic: [], writer: [], researcher: [] };
+  const layoutToMigrate = {
+    schemaVersion: 1,
+    lanes: preset.lanes || [],
+    teams: preset.teams || [],
+  };
+  const migrated = migrateLayout(layoutToMigrate);
+  state.teams = (migrated.teams || []).map((t) => makeTeam(t));
+
   for (const laneSpec of preset.lanes) {
     // The catalog's preset carries its integration lane inside `lanes`
     // (Lane 1's PRESETS shape). It is not a droppable slot: apply its
@@ -2774,10 +3422,12 @@ function loadPreset(preset) {
     if (laneSpec.role === 'integration') {
       if (laneSpec.completionReviewer) state.integration.completionReviewer = { ...laneSpec.completionReviewer };
       if (laneSpec.hygiene) state.integration.hygiene = laneSpec.hygiene;
+      state.integration.teamId = laneSpec.teamId || 'integration';
       continue;
     }
     if (!state.slots[laneSpec.role]) continue;
     const slot = makeSlot(laneSpec.role);
+    slot.teamId = laneSpec.teamId || (migrated.lanes?.find((l) => l.role === laneSpec.role && l.modelId === laneSpec.modelId)?.teamId) || (state.teams[0] ? state.teams[0].id : 'all-lanes');
     if (laneSpec.modelId) {
       slot.assigned = {
         modelId: laneSpec.modelId,
@@ -2798,23 +3448,27 @@ function loadPreset(preset) {
 }
 
 function applySavedLayout(layout) {
-  state.title = layout.title || state.title;
-  state.planId = layout.planId || state.planId;
+  const migrated = migrateLayout(layout);
+  state.teams = (migrated.teams || []).map((t) => makeTeam(t));
+  state.title = migrated.title || layout.title || state.title;
+  state.planId = migrated.planId || layout.planId || state.planId;
   // A loaded plan id was chosen deliberately (typed or saved under that
   // name); auto-derivation from the title must never overwrite it.
   state.planIdEdited = true;
-  state.targetDocsDir = layout.targetDocsDir || state.targetDocsDir;
-  state.runner = layout.runner || state.runner;
-  state.coordinatorModelId = (layout.coordinator && layout.coordinator.modelId) || state.coordinatorModelId;
+  state.targetDocsDir = migrated.targetDocsDir || layout.targetDocsDir || state.targetDocsDir;
+  state.runner = migrated.runner || layout.runner || state.runner;
+  state.coordinatorModelId = (migrated.coordinator && migrated.coordinator.modelId) || (layout.coordinator && layout.coordinator.modelId) || state.coordinatorModelId;
   state.slots = { critic: [], writer: [], researcher: [] };
-  for (const lane of layout.lanes || []) {
+  for (const lane of migrated.lanes || layout.lanes || []) {
     if (lane.role === 'integration') {
       if (lane.completionReviewer) state.integration.completionReviewer = { ...lane.completionReviewer };
       if (lane.hygiene) state.integration.hygiene = lane.hygiene;
+      state.integration.teamId = lane.teamId || 'integration';
       continue;
     }
     if (!state.slots[lane.role]) continue;
     const slot = makeSlot(lane.role);
+    slot.teamId = lane.teamId || (state.teams[0] ? state.teams[0].id : 'all-lanes');
     // F1: every lane on the wire now names a real modelId (empty slots
     // travel separately as layout.emptySlots counts, recreated below);
     // this guard is defense in depth against a malformed layout rather
@@ -3205,8 +3859,36 @@ export function loadPlanIntoBoard(parsed, planText) {
     if (heading) heading.textContent = state.title || 'Lane Planner';
   }
 
+  const parsedTeamsResult = typeof parsePlanTeams === 'function' ? parsePlanTeams(planText) : { teams: [] };
+  const importedTeams = parsedTeamsResult && Array.isArray(parsedTeamsResult.teams) ? parsedTeamsResult.teams : [];
+  const layoutToMigrate = {
+    schemaVersion: importedTeams.length > 0 ? 2 : 1,
+    lanes: parsed.lanes || [],
+    teams: importedTeams,
+  };
+  const migrated = migrateLayout(layoutToMigrate);
+  state.teams = (migrated.teams || []).map((t) => makeTeam(t));
+
   for (const lane of parsed.lanes || []) {
+    let assignedTeamId = lane.teamId;
+    if (!assignedTeamId) {
+      const matchTeam = state.teams.find((t) => Array.isArray(t.members) && t.members.includes(lane.id));
+      if (matchTeam) {
+        assignedTeamId = matchTeam.id;
+      } else {
+        const migratedLane = (migrated.lanes || []).find((l) => l.id === lane.id);
+        if (migratedLane && migratedLane.teamId) {
+          assignedTeamId = migratedLane.teamId;
+        } else if (lane.role === 'integration') {
+          assignedTeamId = defaultIntegrationTeamId();
+        } else {
+          assignedTeamId = defaultTeamId();
+        }
+      }
+    }
+
     if (lane.role === 'integration') {
+      state.integration.teamId = assignedTeamId;
       if (lane.completionReviewer) {
         state.integration.completionReviewer = { ...lane.completionReviewer };
       }
@@ -3248,6 +3930,7 @@ export function loadPlanIntoBoard(parsed, planText) {
 
     if (!state.slots[lane.role]) continue;
     const slot = makeSlot(lane.role);
+    slot.teamId = assignedTeamId;
     if (!lane.modelId || !modelById(lane.modelId)) {
       // Coordinator ruling (2026-09-06 plan critique, unresolved imports):
       // a parsed lane whose model the catalog does not recognize keeps its
@@ -3293,6 +3976,16 @@ export function loadPlanIntoBoard(parsed, planText) {
       };
     }
     state.slots[lane.role].push(slot);
+  }
+
+  // Carried wave 2 fix (a): update run view picker default path and input
+  const defaultRunPath = computeDefaultRunTreePath(state.targetDocsDir, state.planId);
+  const runPathInput = /** @type {HTMLInputElement} */ (document.getElementById('run-tree-path-input'));
+  if (runPathInput && defaultRunPath) {
+    runPathInput.value = defaultRunPath;
+  }
+  if (runViewInstance && typeof runViewInstance.setPath === 'function' && defaultRunPath) {
+    runViewInstance.setPath(defaultRunPath);
   }
 
   state.overrides = [];
@@ -4180,6 +4873,7 @@ function initHeaderFields() {
     const ok = await copyText(text);
     announce(ok ? 'Kickoff prompt copied.' : 'Copy failed. Select the text and copy it manually.');
   });
+  document.getElementById('add-team-btn')?.addEventListener('click', () => addTeam());
   document.getElementById('layouts-menu-btn')?.addEventListener('click', () => toggleLayoutsMenu());
   document.addEventListener('click', (ev) => {
     const panel = document.getElementById('layouts-menu-panel');
@@ -4194,6 +4888,7 @@ function initHeaderFields() {
 
 async function boot() {
   initTheme();
+  initView();
   initHeaderFields();
   initPlanIdentity();
   initWriteDialog();
@@ -4201,7 +4896,19 @@ async function boot() {
   if (runViewContainer) {
     try {
       const defaultRunTreePath = computeDefaultRunTreePath(state.targetDocsDir, state.planId);
-      mountRunView(runViewContainer, { fetchJson: runViewFetchJson, defaultRunTreePath });
+      runViewInstance = mountRunView(runViewContainer, { fetchJson: runViewFetchJson, defaultRunTreePath });
+    } catch {
+      // Graceful isolation
+    }
+  }
+  const chartContainer = document.getElementById('team-chart-container');
+  if (chartContainer) {
+    try {
+      chartInstance = mountTeamChart(chartContainer, {
+        getLayout: () => toApiLayout(buildLayout()),
+        onLayoutChange: handleChartLayoutChange,
+        fetchJson: runViewFetchJson,
+      });
     } catch {
       // Graceful isolation
     }

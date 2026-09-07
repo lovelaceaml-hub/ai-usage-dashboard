@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lane Planner</title>
 <link rel="stylesheet" href="/lane-planner/style.css">
+<link rel="stylesheet" href="/lane-planner/team-chart.css">
 </head>
 <body>
 <div class="lp-page">
@@ -15,6 +16,10 @@
     </div>
     <div class="lp-header__actions">
       <a class="lp-back-link" href="/">Back to dashboard</a>
+      <div class="view-toggle" role="group" aria-label="View">
+        <button type="button" id="view-toggle-board" data-set-view="board" aria-pressed="true">Board</button>
+        <button type="button" id="view-toggle-chart" data-set-view="chart" aria-pressed="false">Chart</button>
+      </div>
       <div class="theme-toggle" role="group" aria-label="Theme">
         <button type="button" data-set-theme="" aria-pressed="true">Auto</button>
         <button type="button" data-set-theme="light" aria-pressed="false">Light</button>
@@ -41,6 +46,13 @@
         <input type="text" id="plan-id-input" value="" aria-describedby="plan-id-error">
         <p class="lp-field__error" id="plan-id-error" hidden></p>
       </div>
+      <div class="lp-teams-strip" id="teams-strip" aria-label="Teams">
+        <div class="lp-teams-strip__head">
+          <span class="lp-tray__label">Teams</span>
+          <button type="button" class="lp-btn" id="add-team-btn" data-focus-key="add-team">+ Add team</button>
+        </div>
+        <div class="lp-teams-strip__list" id="teams-list"></div>
+      </div>
     </section>
 
     <section class="lp-tray" aria-label="Model cards">
@@ -49,6 +61,7 @@
     </section>
 
     <section class="lp-board" id="lane-board" aria-label="Lane columns"></section>
+    <div class="lp-chart-container" id="team-chart-container" aria-label="Team chart" hidden></div>
 
     <section class="lp-preview" aria-label="Generated plan preview">
       <div class="lp-preview__head">

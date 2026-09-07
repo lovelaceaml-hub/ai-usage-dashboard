@@ -189,6 +189,33 @@ a { color: var(--accent); }
 .theme-toggle button:hover { color: var(--ink); }
 .theme-toggle button[aria-pressed="true"] { background: var(--accent-soft); color: var(--ink); font-weight: 700; }
 
+.view-toggle {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: var(--surface);
+  padding: 2px;
+  flex: none;
+}
+.view-toggle button {
+  appearance: none;
+  border: none;
+  background: transparent;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--ink-muted);
+  padding: 4px 12px;
+  min-height: 32px;
+  min-width: 32px;
+  border-radius: var(--radius-full);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.view-toggle button:hover { color: var(--ink); }
+.view-toggle button[aria-pressed="true"] { background: var(--accent-soft); color: var(--ink); font-weight: 700; }
+
 .lp-btn {
   appearance: none;
   border: 1px solid var(--border-strong);
@@ -197,6 +224,11 @@ a { color: var(--accent); }
   font-size: 0.8rem;
   font-weight: 600;
   padding: 7px 14px;
+  min-height: 32px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border-radius: var(--radius-md);
   cursor: pointer;
 }
@@ -213,6 +245,17 @@ a { color: var(--accent); }
 }
 .lp-btn--ghost:hover { background: var(--surface-2); }
 .lp-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+#layouts-menu-btn,
+#open-write-dialog-btn,
+#copy-kickoff-btn,
+#run-tree-path-input,
+#run-view-refresh-btn,
+.lp-run-view__input,
+.lp-run-btn {
+  min-height: 32px;
+  box-sizing: border-box;
+}
 
 :focus-visible {
   outline: 2px solid var(--focus-ring);
@@ -253,6 +296,71 @@ a { color: var(--accent); }
   overflow-x: auto;
   white-space: pre;
   margin: 0 0 var(--space-2);
+}
+
+/* ---- teams strip ---- */
+.lp-teams-strip {
+  flex-basis: 100%;
+  width: 100%;
+  margin-top: var(--space-2);
+}
+.lp-teams-strip__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: var(--space-2);
+}
+.lp-teams-strip__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.lp-team-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  box-shadow: var(--shadow-sm);
+}
+.lp-team-card__grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: flex-end;
+}
+.lp-team-card .lp-field {
+  flex: 1 1 140px;
+  min-width: 120px;
+}
+.lp-team-card input,
+.lp-team-card select {
+  width: 100%;
+  min-height: 32px;
+  box-sizing: border-box;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.8rem;
+}
+.lp-team-card__actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-end;
+}
+.lp-team-card__warnings {
+  margin-top: var(--space-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* ---- team chart container ---- */
+.lp-chart-container {
+  width: 100%;
+  overflow-x: auto;
+  margin-bottom: var(--space-5);
 }
 
 /* ---- model tray ---- */
@@ -825,5 +933,13 @@ a { color: var(--accent); }
     right: auto;
     min-width: 0;
     max-width: calc(100vw - (var(--space-4) * 2));
+  }
+  #layouts-menu-btn,
+  #open-write-dialog-btn,
+  #copy-kickoff-btn,
+  #run-tree-path-input,
+  #run-view-refresh-btn {
+    min-height: 32px;
+    box-sizing: border-box;
   }
 }

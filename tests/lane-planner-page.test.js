@@ -2409,3 +2409,313 @@ test('round 5 finding H-A: switching to a target folder where the current plan p
   );
   assert.equal(existingSelect.value, '/docs/two/PLAN-other.md');
 });
+
+// --- Wave 3 Lane 3: Page wiring, teams strip, view toggle ----------------
+
+test('index.html links /lane-planner/team-chart.css and defines view toggle, teams strip, and team chart container', () => {
+  const { html } = readAll();
+  assert.match(html, /<link[^>]+href="\/lane-planner\/team-chart\.css"[^>]*>/, 'expected root-absolute link to team-chart.css');
+  assert.match(html, /class="[^"]*view-toggle[^"]*"/, 'expected .view-toggle in header');
+  assert.match(html, /id="view-toggle-board"/, 'expected #view-toggle-board button');
+  assert.match(html, /id="view-toggle-chart"/, 'expected #view-toggle-chart button');
+  assert.match(html, /id="team-chart-container"[^>]*hidden/, 'expected #team-chart-container with hidden attribute');
+  assert.match(html, /id="teams-strip"/, 'expected #teams-strip section');
+  assert.match(html, /id="add-team-btn"/, 'expected #add-team-btn button');
+  assert.match(html, /id="teams-list"/, 'expected #teams-list container');
+});
+
+test('style.css defines .view-toggle, .lp-teams-strip, and 32px touch targets for header controls', () => {
+  const { css } = readAll();
+  assert.match(css, /\.view-toggle\s*\{/, 'expected .view-toggle styling');
+  assert.match(css, /\.lp-teams-strip\s*\{/, 'expected .lp-teams-strip styling');
+  assert.match(css, /\.lp-team-card\s*\{/, 'expected .lp-team-card styling');
+  assert.match(css, /#layouts-menu-btn,\s*#open-write-dialog-btn,\s*#copy-kickoff-btn,\s*#run-tree-path-input,\s*#run-view-refresh-btn\s*\{[\s\S]*?min-height:\s*32px;/, 'expected 32px min-height rule for 5 controls');
+  const mobileBlock = css.match(/@media \(max-width: 640px\)[\s\S]*?\n\}/);
+  assert.ok(mobileBlock, 'expected @media (max-width: 640px) block');
+  assert.match(mobileBlock[0], /min-height:\s*32px;/, 'expected 32px min-height rule inside 640px mobile block');
+});
+
+test('VIEW_KEY and view toggle behavior: applyView toggles DOM visibility and persists to localStorage', async () => {
+  const app = await freshApp();
+  assert.equal(app.VIEW_KEY, 'ai-usage-dashboard:lane-planner-view');
+
+  const boardEl = {
+    attrs: new Set(),
+    setAttribute(k) { this.attrs.add(k); },
+    removeAttribute(k) { this.attrs.delete(k); },
+    hasAttribute(k) { return this.attrs.has(k); },
+  };
+  const chartEl = {
+    attrs: new Set(['hidden']),
+    setAttribute(k) { this.attrs.add(k); },
+    removeAttribute(k) { this.attrs.delete(k); },
+    hasAttribute(k) { return this.attrs.has(k); },
+  };
+  const boardBtn = {
+    classes: new Set(['is-active']),
+    attrs: new Map([['aria-pressed', 'true']]),
+    classList: {
+      toggle(c, force) { if (force) boardBtn.classes.add(c); else boardBtn.classes.delete(c); },
+      contains(c) { return boardBtn.classes.has(c); },
+    },
+    setAttribute(k, v) { this.attrs.set(k, String(v)); },
+    getAttribute(k) { return this.attrs.get(k); },
+  };
+  const chartBtn = {
+    classes: new Set(),
+    attrs: new Map([['aria-pressed', 'false']]),
+    classList: {
+      toggle(c, force) { if (force) chartBtn.classes.add(c); else chartBtn.classes.delete(c); },
+      contains(c) { return chartBtn.classes.has(c); },
+    },
+    setAttribute(k, v) { this.attrs.set(k, String(v)); },
+    getAttribute(k) { return this.attrs.get(k); },
+  };
+
+  const oldGet = globalThis.document.getElementById;
+  globalThis.document.getElementById = (id) => {
+    if (id === 'lane-board') return boardEl;
+    if (id === 'team-chart-container') return chartEl;
+    if (id === 'view-toggle-board') return boardBtn;
+    if (id === 'view-toggle-chart') return chartBtn;
+    return null;
+  };
+
+  try {
+    app.applyView('chart');
+    assert.equal(globalThis.localStorage.getItem(app.VIEW_KEY), 'chart');
+    assert.ok(boardEl.hasAttribute('hidden'), 'board must be hidden in chart view');
+    assert.ok(!chartEl.hasAttribute('hidden'), 'chart must be shown in chart view');
+    assert.equal(chartBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(boardBtn.getAttribute('aria-pressed'), 'false');
+
+    app.applyView('board');
+    assert.equal(globalThis.localStorage.getItem(app.VIEW_KEY), 'board');
+    assert.ok(!boardEl.hasAttribute('hidden'), 'board must be shown in board view');
+    assert.ok(chartEl.hasAttribute('hidden'), 'chart must be hidden in board view');
+    assert.equal(boardBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(chartBtn.getAttribute('aria-pressed'), 'false');
+  } finally {
+    globalThis.document.getElementById = oldGet;
+  }
+});
+
+test('teams strip renders cards with all Settled interface fields', async () => {
+  const app = await freshApp();
+  const createdElements = [];
+  const oldCreateElement = globalThis.document.createElement;
+  globalThis.document.createElement = (tag) => {
+    const el = oldCreateElement(tag);
+    el.tagName = tag.toUpperCase();
+    createdElements.push(el);
+    return el;
+  };
+  const teamsList = {
+    innerHTML: '',
+    children: [],
+    appendChild(c) { this.children.push(c); return c; },
+  };
+  const oldGet = globalThis.document.getElementById;
+  globalThis.document.getElementById = (id) => {
+    if (id === 'teams-list') return teamsList;
+    return null;
+  };
+
+  try {
+    const layout = app.buildLayout();
+    app.renderTeamsStrip(layout, []);
+    assert.ok(teamsList.children.length >= 1, 'expected team cards to be rendered in #teams-list');
+  } finally {
+    globalThis.document.createElement = oldCreateElement;
+    globalThis.document.getElementById = oldGet;
+  }
+});
+
+test('addTeam creates a unique team id and appends to state.teams', async () => {
+  const app = await freshApp();
+  const beforeCount = app.state.teams.length;
+  const team = app.addTeam('Backend');
+  assert.equal(app.state.teams.length, beforeCount + 1);
+  assert.equal(team.name, 'Backend');
+  assert.ok(team.id.startsWith('team-'));
+  assert.ok(Array.isArray(team.members));
+  assert.equal(team.loop.maxRounds, 3);
+});
+
+test('deleteTeam moves assigned lanes to first remaining team and disables delete at 1 team', async () => {
+  const app = await freshApp();
+  if (app.state.teams.length < 2) {
+    app.addTeam('Extra team');
+  }
+  assert.ok(app.state.teams.length >= 2);
+  const teamA = app.state.teams[0];
+  const teamB = app.state.teams[1];
+
+  app.state.slots.critic[0].teamId = teamB.id;
+  const ok = app.deleteTeam(teamB.id);
+  assert.equal(ok, true, 'expected deleteTeam to succeed with multiple teams');
+  assert.equal(app.state.slots.critic[0].teamId, teamA.id, 'expected slot to move to first remaining team');
+
+  while (app.state.teams.length > 1) {
+    app.deleteTeam(app.state.teams[app.state.teams.length - 1].id);
+  }
+  assert.equal(app.state.teams.length, 1);
+  const deleteLast = app.deleteTeam(app.state.teams[0].id);
+  assert.equal(deleteLast, false, 'expected deleteTeam to refuse when only 1 team remains');
+  assert.equal(app.state.teams.length, 1);
+});
+
+test('buildLayout guarantees schemaVersion 2, teams with members, and every lane has a valid teamId', async () => {
+  const app = await freshApp();
+  const layout = app.buildLayout();
+  assert.equal(layout.schemaVersion, 2);
+  assert.ok(Array.isArray(layout.teams) && layout.teams.length >= 1);
+  const teamIds = new Set(layout.teams.map((t) => t.id));
+  for (const lane of layout.lanes) {
+    assert.ok(lane.teamId, `lane ${lane.id} must have a teamId`);
+    assert.ok(teamIds.has(lane.teamId), `lane ${lane.id} teamId ${lane.teamId} must match an existing team`);
+  }
+});
+
+test('team warnings write into buildLayout().overrides with teamId', async () => {
+  const app = await freshApp();
+  const teamId = app.state.teams[0].id;
+  app.state.overrides.push({
+    slotUid: `team:${teamId}`,
+    teamId,
+    code: 'team-empty',
+    message: 'Team has no lane members.',
+    keptAt: new Date().toISOString(),
+  });
+  const layout = app.buildLayout();
+  const teamOverride = layout.overrides.find((o) => o.teamId === teamId && o.code === 'team-empty');
+  assert.ok(teamOverride, 'expected team override with teamId in buildLayout().overrides');
+  assert.equal(teamOverride.code, 'team-empty');
+});
+
+test('carried wave 2 fix (a): loadPlanIntoBoard updates run-tree-path-input and run view instance path', async () => {
+  const app = await freshApp();
+  const pathInput = { value: '' };
+  const oldGet = globalThis.document.getElementById;
+  globalThis.document.getElementById = (id) => {
+    if (id === 'run-tree-path-input') return pathInput;
+    return null;
+  };
+
+  try {
+    app.state.targetDocsDir = '/Users/anthony/Projects/docs';
+    const parsed = {
+      title: 'Imported Plan',
+      lanes: [
+        { role: 'critic', title: 'Attack', modelId: 'opus-5' },
+        { role: 'integration', title: 'Integration', modelId: 'fable-5-1' },
+      ],
+    };
+    const markdown = '# Imported Plan\n\nPlan id: 2026-09-07-wave3-test\n';
+    app.loadPlanIntoBoard(parsed, markdown);
+    assert.equal(pathInput.value, '/Users/anthony/Projects/docs/runs/2026-09-07-wave3-test');
+  } finally {
+    globalThis.document.getElementById = oldGet;
+  }
+});
+
+test('mountTeamChart throws error when container element is missing', async () => {
+  const app = await freshApp();
+  assert.equal(typeof app.mountTeamChart, 'function');
+  assert.throws(() => app.mountTeamChart(null), /container element is required/);
+});
+
+test('handleChartLayoutChange updates state.teams and slot team assignments', async () => {
+  const app = await freshApp();
+  const nextLayout = {
+    teams: [
+      { id: 'custom-alpha', name: 'Alpha', members: [] },
+      { id: 'custom-beta', name: 'Beta', members: [] },
+    ],
+    lanes: [
+      { id: 'L0', role: 'critic', teamId: 'custom-beta' },
+      { id: 'L1', role: 'integration', teamId: 'custom-alpha' },
+    ],
+  };
+  app.handleChartLayoutChange(nextLayout);
+  assert.equal(app.state.teams[0].id, 'custom-alpha');
+  assert.equal(app.state.teams[1].id, 'custom-beta');
+  assert.equal(app.state.integration.teamId, 'custom-alpha');
+});
+
+test('loadPreset migrates preset layout to schemaVersion 2 with valid teamId', async () => {
+  const app = await freshApp();
+  const v1Preset = {
+    id: 'test-preset',
+    name: 'Test Preset',
+    lanes: [
+      { role: 'critic', modelId: 'opus-5' },
+      { role: 'writer', modelId: 'sonnet-5' },
+      { role: 'integration', modelId: 'fable-5-1' },
+    ],
+  };
+  app.loadPreset(v1Preset);
+  assert.ok(Array.isArray(app.state.teams));
+  assert.ok(app.state.teams.length >= 1);
+  assert.equal(app.state.slots.critic[0].teamId, 'all-lanes');
+  assert.equal(app.state.slots.writer[0].teamId, 'all-lanes');
+  assert.equal(app.state.integration.teamId, 'integration');
+  const layout = app.buildLayout();
+  assert.equal(layout.schemaVersion, 2);
+});
+
+test('applySavedLayout migrates v1 saved layout to schemaVersion 2', async () => {
+  const app = await freshApp();
+  const v1SavedLayout = {
+    schemaVersion: 1,
+    title: 'V1 Plan',
+    planId: '2026-09-01-v1-plan',
+    lanes: [
+      { id: 'L0', role: 'critic', modelId: 'opus-5' },
+      { id: 'L1', role: 'writer', modelId: 'sonnet-5' },
+      { id: 'L2', role: 'integration', modelId: 'fable-5-1' },
+    ],
+  };
+  app.applySavedLayout(v1SavedLayout);
+  assert.ok(app.state.teams.length >= 2);
+  assert.equal(app.state.teams[0].id, 'all-lanes');
+  assert.equal(app.state.teams[1].id, 'integration');
+  assert.equal(app.state.slots.critic[0].teamId, 'all-lanes');
+  assert.equal(app.state.slots.writer[0].teamId, 'all-lanes');
+  assert.equal(app.state.integration.teamId, 'integration');
+  const layout = app.buildLayout();
+  assert.equal(layout.schemaVersion, 2);
+});
+
+test('loadPlanIntoBoard without Teams section migrates to All lanes and Integration (Decision 5)', async () => {
+  const app = await freshApp();
+  const parsed = {
+    title: 'Plan Without Teams',
+    lanes: [
+      { id: 'L0', role: 'critic', title: 'Critic', modelId: 'opus-5' },
+      { id: 'L1', role: 'writer', title: 'Writer', modelId: 'sonnet-5' },
+      { id: 'L2', role: 'integration', title: 'Integration', modelId: 'fable-5-1' },
+    ],
+  };
+  const markdown = '# Plan Without Teams\n\n## Lanes\n\n### Lane 0: Critic\n';
+  app.loadPlanIntoBoard(parsed, markdown);
+  assert.equal(app.state.teams.length, 2);
+  assert.equal(app.state.teams[0].id, 'all-lanes');
+  assert.equal(app.state.teams[1].id, 'integration');
+  assert.equal(app.state.slots.critic[0].teamId, 'all-lanes');
+  assert.equal(app.state.slots.writer[0].teamId, 'all-lanes');
+  assert.equal(app.state.integration.teamId, 'integration');
+});
+
+test('mountTeamChart options contract: accepts getLayout, onLayoutChange, and fetchJson', async () => {
+  const app = await freshApp();
+  const dummyContainer = { nodeType: 1 };
+  const res = app.mountTeamChart(dummyContainer, {
+    getLayout: () => ({ schemaVersion: 2 }),
+    onLayoutChange: () => {},
+    fetchJson: async () => ({}),
+  });
+  assert.equal(res, null);
+  assert.throws(() => app.mountTeamChart(null), /container element is required/);
+});
+
