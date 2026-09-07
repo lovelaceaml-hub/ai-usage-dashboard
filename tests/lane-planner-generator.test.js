@@ -9,12 +9,16 @@ import { fileURLToPath } from 'node:url';
 import {
   renderNewPlan,
   renderLanesPatch,
+  patchPlanLanes,
   renderLaneSeeds,
   renderKickoff,
   renderWorkOrder,
   WORK_ORDER_PREAMBLE,
   ORDER_MARKER,
   parsePlanLanes,
+  parsePlanTeams,
+  migrateLayout,
+  renderTeamsSection,
   layoutFromParsedPlan,
 } from '../dashboard/lane-planner/generator.js';
 import { PRESETS, ROLES, DEFAULTS } from '../dashboard/lane-planner/catalog.js';
@@ -2984,5 +2988,276 @@ test('round 8 finding M1: Lane 4\'s Reviewers line changed to the ordinary indep
   assert.deepStrictEqual(report.flaggedMissing, []);
   assert.deepStrictEqual(report.appended, []);
   assert.deepStrictEqual(report.unresolved, []);
+});
+
+test('round trip test: renderNewPlan then parsePlanTeams returns the same teams', () => {
+  const layout = {
+    schemaVersion: 2,
+    title: 'Round Trip Plan',
+    planId: 'round-trip-teams',
+    targetDocsDir: '/Users/anthony/Projects/docs',
+    mode: 'new',
+    existingPlanPath: null,
+    runner: 'coordinator',
+    coordinator: { modelId: 'fable-5-1' },
+    teams: [
+      {
+        id: 'recon',
+        name: 'Recon',
+        mandate: 'attack the plan and gather evidence before code moves',
+        members: ['L0'],
+        review: null,
+        loop: { maxRounds: 1, judge: null, stopOn: null },
+        handsTo: ['build'],
+        dependsOn: [],
+      },
+      {
+        id: 'build',
+        name: 'Build',
+        mandate: 'implement features and tests',
+        members: ['L1', 'L2'],
+        review: { modelId: 'sonnet-5', effort: 'high' },
+        loop: {
+          maxRounds: 3,
+          judge: { modelId: 'opus-5', effort: 'high' },
+          stopOn: 'the landing review returns PASS',
+        },
+        handsTo: ['integration'],
+        dependsOn: ['recon'],
+      },
+      {
+        id: 'integration',
+        name: 'Integration',
+        mandate: 'integrate and verify',
+        members: ['L3'],
+        review: null,
+        loop: { maxRounds: 3, judge: null, stopOn: null },
+        handsTo: [],
+        dependsOn: ['build'],
+      },
+    ],
+    lanes: [
+      { id: 'L0', role: 'critic', title: 'Attack', modelId: 'opus-5', effort: 'high', teamId: 'recon', dependsOn: [] },
+      { id: 'L1', role: 'writer', title: 'Core', modelId: 'gemini-3.8-flash', effort: 'high', teamId: 'build', dependsOn: [] },
+      { id: 'L2', role: 'writer', title: 'UI', modelId: 'sonnet-5', effort: 'high', teamId: 'build', dependsOn: [] },
+      { id: 'L3', role: 'integration', title: 'Integration', modelId: 'fable-5-1', effort: 'high', teamId: 'integration', dependsOn: ['L0', 'L1', 'L2'] },
+    ],
+    overrides: [],
+  };
+
+  const planText = renderNewPlan(layout);
+  const { teams: parsedTeams, warnings } = parsePlanTeams(planText);
+
+  assert.strictEqual(warnings.length, 0);
+  assert.deepStrictEqual(parsedTeams, layout.teams);
+  assertNoEmOrEnDash(planText, 'renderNewPlan round trip output');
+});
+
+test('migrateLayout migrates a real v1 saved layout to v2, asserting no lane is lost and every lane has exactly one teamId', () => {
+  const v1Layout = JSON.parse(readFileSync(join(FIXTURES_DIR, 'sample-layout.json'), 'utf8'));
+  const originalLanesCount = v1Layout.lanes.length;
+
+  const migrated = migrateLayout(v1Layout);
+
+  assert.strictEqual(migrated.schemaVersion, 2);
+  assert.strictEqual(v1Layout.schemaVersion, 1);
+  assert.strictEqual(v1Layout.teams, undefined);
+
+  assert.strictEqual(migrated.teams.length, 2);
+  const allLanesTeam = migrated.teams.find((t) => t.id === 'all-lanes');
+  const integrationTeam = migrated.teams.find((t) => t.id === 'integration');
+  assert.ok(allLanesTeam, 'expected all-lanes team');
+  assert.ok(integrationTeam, 'expected integration team');
+  assert.strictEqual(allLanesTeam.name, 'All lanes');
+  assert.strictEqual(integrationTeam.name, 'Integration');
+
+  assert.strictEqual(migrated.lanes.length, originalLanesCount);
+
+  for (const lane of migrated.lanes) {
+    assert.ok(lane.teamId, `lane ${lane.id} is missing teamId`);
+    if (lane.role === 'integration') {
+      assert.strictEqual(lane.teamId, 'integration');
+      assert.ok(integrationTeam.members.includes(lane.id));
+    } else {
+      assert.strictEqual(lane.teamId, 'all-lanes');
+      assert.ok(allLanesTeam.members.includes(lane.id));
+    }
+  }
+
+  assert.strictEqual(migrated.title, v1Layout.title);
+  assert.strictEqual(migrated.planId, v1Layout.planId);
+  assert.strictEqual(migrated.targetDocsDir, v1Layout.targetDocsDir);
+  assert.strictEqual(migrated.runner, v1Layout.runner);
+  assert.deepStrictEqual(migrated.coordinator, v1Layout.coordinator);
+  assert.deepStrictEqual(migrated.overrides, v1Layout.overrides);
+
+  const l1Orig = v1Layout.lanes.find((l) => l.id === 'L1');
+  const l1Migrated = migrated.lanes.find((l) => l.id === 'L1');
+  assert.deepStrictEqual(l1Migrated.ownedPaths, l1Orig.ownedPaths);
+  assert.deepStrictEqual(l1Migrated.reviewer, l1Orig.reviewer);
+  assert.strictEqual(l1Migrated.title, l1Orig.title);
+  assertNoEmOrEnDash(JSON.stringify(migrated), 'migrated v1 layout');
+});
+
+test('migrateLayout migrates a layout parsed from the real Lane Planner plan copy, asserting no lane is lost and every lane has exactly one teamId', () => {
+  const planText = readFileSync(REAL_PLAN_FIXTURE, 'utf8');
+  const parsed = parsePlanLanes(planText);
+  assert.strictEqual(parsed.lanes.length, 6);
+
+  const layout = layoutFromParsedPlan(parsed, {
+    planId: '2026-09-05-lane-planner',
+    targetDocsDir: '/Users/anthony/Projects/docs',
+  });
+
+  const migrated = migrateLayout(layout);
+
+  assert.strictEqual(migrated.schemaVersion, 2);
+  assert.strictEqual(migrated.lanes.length, 6);
+
+  const allLanesTeam = migrated.teams.find((t) => t.id === 'all-lanes');
+  const integrationTeam = migrated.teams.find((t) => t.id === 'integration');
+  assert.ok(allLanesTeam && integrationTeam);
+
+  assert.deepStrictEqual(allLanesTeam.members, ['L0', 'L1', 'L2', 'L3', 'L4']);
+  assert.deepStrictEqual(integrationTeam.members, ['L5']);
+
+  for (const lane of migrated.lanes) {
+    assert.ok(lane.teamId, `lane ${lane.id} missing teamId`);
+    if (lane.id === 'L5') {
+      assert.strictEqual(lane.teamId, 'integration');
+    } else {
+      assert.strictEqual(lane.teamId, 'all-lanes');
+    }
+  }
+  assertNoEmOrEnDash(JSON.stringify(migrated), 'migrated real plan layout');
+});
+
+test('patchPlanLanes on a real plan file proves every non-Teams byte is unchanged and reports teamsRewritten true', () => {
+  const originalPlanText = readFileSync(REAL_PLAN_FIXTURE, 'utf8');
+  const parsed = parsePlanLanes(originalPlanText);
+  const layout = migrateLayout(
+    layoutFromParsedPlan(parsed, {
+      planId: '2026-09-05-lane-planner',
+      targetDocsDir: '/Users/anthony/Projects/docs',
+      existingPlanPath: REAL_PLAN_FIXTURE,
+    })
+  );
+
+  const { text: patchedText, report } = patchPlanLanes(originalPlanText, layout);
+
+  assert.strictEqual(report.teamsRewritten, true);
+  assert.strictEqual(report.appended.length, 0);
+  assert.strictEqual(report.flaggedMissing.length, 0);
+
+  assert.ok(patchedText.includes('## Teams\n'));
+  assert.ok(patchedText.includes('### Team: All lanes (all-lanes)'));
+  assert.ok(patchedText.includes('### Team: Integration (integration)'));
+
+  const originalLanesIdx = originalPlanText.indexOf('## Lanes\n');
+  const patchedLanesIdx = patchedText.indexOf('## Lanes\n');
+  assert.ok(originalLanesIdx !== -1 && patchedLanesIdx !== -1);
+
+  const originalLanesOnward = originalPlanText.slice(originalLanesIdx);
+  const patchedLanesOnward = patchedText.slice(patchedLanesIdx);
+  assert.strictEqual(
+    patchedLanesOnward,
+    originalLanesOnward,
+    'expected all bytes from ## Lanes onward to be byte identical'
+  );
+
+  const patchedTeamsIdx = patchedText.indexOf('## Teams\n');
+  const originalBeforeLanes = originalPlanText.slice(0, originalLanesIdx);
+  const patchedBeforeTeams = patchedText.slice(0, patchedTeamsIdx);
+  assert.strictEqual(
+    patchedBeforeTeams,
+    originalBeforeLanes,
+    'expected all bytes before Teams section to be byte identical'
+  );
+
+  assertNoEmOrEnDash(patchedText, 'patched real plan text');
+});
+
+test('parsePlanLanes assigns teamId from Teams section membership when present', () => {
+  const planText = [
+    '# Team Plan',
+    '',
+    '## Teams',
+    '',
+    '### Team: Recon (recon)',
+    'Members: L0',
+    '',
+    '### Team: Core (core)',
+    'Members: L1',
+    '',
+    '## Lanes',
+    '',
+    'Runner: coordinator',
+    '',
+    '### Lane 0: Attacker',
+    'Setup: Opus 5 · high · Lane: Claude · Review: none',
+    '  Claude: Opus 5 · high',
+    '  Codex: (not used for this lane)',
+    '  Antigravity: (not used for this lane)',
+    'Worktree: none (read-only)',
+    'Depends on: none',
+    'Agents: none',
+    'Reviewers: controller=none; independent=none',
+    'Hygiene: none (read-only critic lane)',
+    '',
+    '### Lane 1: Writer',
+    'Setup: Sonnet 5 · high · Lane: Claude · Review: controller',
+    '  Claude: Sonnet 5 · high',
+    '  Codex: (not used for this lane)',
+    '  Antigravity: (not used for this lane)',
+    'Worktree: /path/L1',
+    'Depends on: none',
+    'Agents: none',
+    'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=none',
+    'Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)',
+    '',
+  ].join('\n');
+
+  const parsed = parsePlanLanes(planText);
+  assert.strictEqual(parsed.lanes.length, 2);
+  assert.strictEqual(parsed.lanes[0].teamId, 'recon');
+  assert.strictEqual(parsed.lanes[1].teamId, 'core');
+});
+
+test('parsePlanLanes assigns migration default teamId when no Teams section exists', () => {
+  const planText = [
+    '# No Teams Plan',
+    '',
+    '## Lanes',
+    '',
+    'Runner: coordinator',
+    '',
+    '### Lane 0: Attacker',
+    'Setup: Opus 5 · high · Lane: Claude · Review: none',
+    '  Claude: Opus 5 · high',
+    '  Codex: (not used for this lane)',
+    '  Antigravity: (not used for this lane)',
+    'Worktree: none (read-only)',
+    'Depends on: none',
+    'Agents: none',
+    'Reviewers: controller=none; independent=none',
+    'Hygiene: none (read-only critic lane)',
+    '',
+    '### Lane 1: Integration',
+    'Setup: Fable 5.1 · high · Lane: Claude · Review: controller + independent',
+    '  Claude: Fable 5.1 · high',
+    '  Codex: (not used for this lane)',
+    '  Antigravity: (not used for this lane)',
+    'Worktree: shared, single writer',
+    'Depends on: L0',
+    'Agents: none',
+    'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=Claude/Opus 5 · high',
+    'Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)',
+    '',
+  ].join('\n');
+
+  const parsed = parsePlanLanes(planText);
+  assert.strictEqual(parsed.lanes.length, 2);
+  assert.strictEqual(parsed.lanes[0].teamId, 'all-lanes');
+  assert.strictEqual(parsed.lanes[1].teamId, 'integration');
 });
 

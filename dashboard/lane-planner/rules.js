@@ -339,6 +339,15 @@ const FANOUT_ROLES = Object.freeze([ROLES.WRITER, ROLES.RESEARCHER]);
  *   `allowedRoles` list for the slot's role (a lane's own slot checks
  *   its `role`; a reviewer or completion reviewer slot always checks
  *   role `reviewer`). Never fires for a null or empty model id.
+ * - `team-empty`: a team has no members.
+ * - `team-reviews-own-model`: a team's review model matches a member
+ *   lane's model.
+ * - `team-judge-is-member`: a team's loop judge matches a member
+ *   lane's model.
+ * - `team-loop-half-set`: a loop has a judge but no stop condition, or
+ *   a stop condition but no judge.
+ * - `team-edge-unknown`: a team's handsTo or dependsOn names a team id
+ *   that does not exist.
  */
 export function checkLayout(layout, status) {
   const warnings = [];
@@ -410,6 +419,107 @@ export function checkLayout(layout, status) {
         code: 'writer-grades-self',
         message: `Lane ${laneId} is reviewed by the same model that does the work (${labelFor(lane.modelId)}). Whoever writes should not grade their own work.`,
       });
+    }
+  }
+
+  const teams = Array.isArray(layout && layout.teams) ? layout.teams : [];
+  const knownTeamIds = new Set(teams.map((t) => t && t.id).filter(Boolean));
+  const lanesById = new Map(lanes.filter(Boolean).map((l) => [l.id, l]));
+
+  for (const team of teams) {
+    if (!team) continue;
+    const teamId = team.id ?? null;
+    const teamName = team.name || teamId || 'Unnamed team';
+
+    // 1. team-empty: a team with no members
+    const members = Array.isArray(team.members) ? team.members : [];
+    if (members.length === 0) {
+      warnings.push({
+        slotId: null,
+        teamId,
+        code: 'team-empty',
+        message: `Team "${teamName}" has no members. Every team should contain at least one lane.`,
+      });
+    }
+
+    // 2. team-reviews-own-model: a team whose review model equals a member's model
+    if (team.review && team.review.modelId) {
+      const reviewModelId = team.review.modelId;
+      for (const memberId of members) {
+        const memberLane = lanesById.get(memberId);
+        if (memberLane && memberLane.modelId && memberLane.modelId === reviewModelId) {
+          warnings.push({
+            slotId: null,
+            teamId,
+            code: 'team-reviews-own-model',
+            message: `Team "${teamName}" review model (${labelFor(reviewModelId)}) matches member lane ${memberId}. Whoever writes should not review their own team.`,
+          });
+          break;
+        }
+      }
+    }
+
+    // 3. team-judge-is-member: a team whose loop judge equals a member's model
+    if (team.loop && team.loop.judge && team.loop.judge.modelId) {
+      const judgeModelId = team.loop.judge.modelId;
+      for (const memberId of members) {
+        const memberLane = lanesById.get(memberId);
+        if (memberLane && memberLane.modelId && memberLane.modelId === judgeModelId) {
+          warnings.push({
+            slotId: null,
+            teamId,
+            code: 'team-judge-is-member',
+            message: `Team "${teamName}" loop judge (${labelFor(judgeModelId)}) matches member lane ${memberId}. A loop judge should not be a member model.`,
+          });
+          break;
+        }
+      }
+    }
+
+    // 4. team-loop-half-set: a loop with a judge but no stop condition, or a stop condition but no judge
+    const hasJudge = Boolean(team.loop && team.loop.judge && team.loop.judge.modelId);
+    const hasStopOn = Boolean(
+      team.loop &&
+      typeof team.loop.stopOn === 'string' &&
+      team.loop.stopOn.trim().length > 0 &&
+      team.loop.stopOn.trim().toLowerCase() !== 'none'
+    );
+    if ((hasJudge && !hasStopOn) || (!hasJudge && hasStopOn)) {
+      const detail = hasJudge
+        ? 'a judge is set but no stop condition is specified'
+        : 'a stop condition is set but no judge is specified';
+      warnings.push({
+        slotId: null,
+        teamId,
+        code: 'team-loop-half-set',
+        message: `Team "${teamName}" loop policy is incomplete: ${detail}.`,
+      });
+    }
+
+    // 5. team-edge-unknown: a handsTo or dependsOn naming a team id that does not exist
+    if (Array.isArray(team.handsTo)) {
+      for (const targetId of team.handsTo) {
+        if (!knownTeamIds.has(targetId)) {
+          warnings.push({
+            slotId: null,
+            teamId,
+            code: 'team-edge-unknown',
+            message: `Team "${teamName}" hands to unknown team "${targetId}".`,
+          });
+        }
+      }
+    }
+    if (Array.isArray(team.dependsOn)) {
+      for (const targetId of team.dependsOn) {
+        if (!knownTeamIds.has(targetId)) {
+          warnings.push({
+            slotId: null,
+            teamId,
+            code: 'team-edge-unknown',
+            message: `Team "${teamName}" depends on unknown team "${targetId}".`,
+          });
+        }
+      }
     }
   }
 
