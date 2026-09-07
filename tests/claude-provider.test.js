@@ -808,3 +808,225 @@ test('claude: an out-of-reach login keeps its own message, not a stale "sign-in 
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+// ---------------------------------------------------------------------------------------
+// A login entry can exist and still carry no accessToken for a moment: Claude Code caught
+// mid refresh. The sweep used to run once per process (module flag `keychainSweepDone`),
+// so landing on that moment turned into a permanent "sign-in expired, run claude then
+// /login" verdict until the collector was restarted by hand. Restarting it at
+// 2026-09-07T18:20Z immediately found the login fine. See
+// docs/runs/2026-09-07-pool-reset-rule/decisions/2026-09-07T18-26Z-l4-login-self-heal.md.
+// ---------------------------------------------------------------------------------------
+
+test('claude: a login entry present but mid refresh throws a distinguishable error, not a false "expired" verdict', async (t) => {
+  const me = os.userInfo().username;
+  const midRefreshEntry = {
+    service: 'Claude Code-credentials',
+    account: me,
+    payload: { claudeAiOauth: {} } // present, but no accessToken yet
+  };
+
+  await withFakeKeychain([midRefreshEntry], async (collectLimits, ctx) => {
+    const logs = [];
+    ctx.log = (level, msg) => logs.push({ level, msg });
+
+    await assert.rejects(
+      () => collectLimits(ctx),
+      (err) => {
+        assert.strictEqual(
+          err.loginPresentButMidRefresh,
+          true,
+          'the thrown error carries the distinguishing detail'
+        );
+        assert.match(err.message, /mid refresh/);
+        return true;
+      }
+    );
+
+    assert.ok(
+      logs.some((l) => /login entry present but mid refresh/.test(l.msg)),
+      `expected the plain "mid refresh" log line, got: ${JSON.stringify(logs)}`
+    );
+    assert.ok(
+      !logs.some((l) => /no Keychain entry holds a usable login/.test(l.msg)),
+      'the old "open Terminal, run claude, then /login" wording must not fire for this case'
+    );
+  });
+});
+
+test('claude: a mid-refresh login keeps the local snapshot without a false "sign-in expired" alarm', async (t) => {
+  const { collectLimits, resetKeychainResolution } = await import('../collector/providers/claude.js');
+  const dataDir = mkdtempSync(join(os.tmpdir(), 'claude-auth-test-'));
+  resetKeychainResolution();
+  const me = os.userInfo().username;
+  try {
+    const ctx = tokenlessCtx(dataDir, null);
+    ctx.secrets.listKeychainEntries = () =>
+      Promise.resolve([{ service: 'Claude Code-credentials', account: me }]);
+
+    const res = await collectLimits(ctx);
+
+    assert.strictEqual(res.source, 'statusline_file', 'the local snapshot is still served');
+    assert.strictEqual(res.meta.loginPresentButMidRefresh, true, 'flagged as mid refresh');
+    assert.strictEqual(res.meta.authFailed, false, 'no false "sign in again" alarm');
+    assert.notStrictEqual(res.meta.credentialsUnreadable, true);
+  } finally {
+    resetKeychainResolution();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------------------
+// The mid-refresh excuse above must not become a permanent muzzle. data/claude-auth-state.json
+// (written every 4 hours by scripts/refresh-claude-auth.sh) is an independent signal that can
+// catch a login that is really dead, e.g. a spent refresh token whose replacement was never
+// written (the 2026-08-04 outage shape), even while the live Keychain read alone would still
+// guess "mid refresh". And even with no state file at all, a Keychain entry that keeps
+// carrying no accessToken for over an hour has stopped looking like an ordinary refresh.
+// ---------------------------------------------------------------------------------------
+
+test('claude: an authoritative state-file failure overrides a live mid-refresh guess', async (t) => {
+  const { collectLimits, resetKeychainResolution } = await import('../collector/providers/claude.js');
+  const dataDir = mkdtempSync(join(os.tmpdir(), 'claude-auth-test-'));
+  resetKeychainResolution();
+  const me = os.userInfo().username;
+  try {
+    const ctx = tokenlessCtx(dataDir, {
+      authenticated: false,
+      reason: 'refresh token spent; no replacement was ever written',
+      updatedAt: new Date().toISOString()
+    });
+    ctx.secrets.readKeychain = (service, account) =>
+      account === me
+        ? Promise.resolve(JSON.stringify({ claudeAiOauth: {} })) // present, no accessToken
+        : Promise.reject(new Error('not found'));
+    ctx.secrets.listKeychainEntries = () =>
+      Promise.resolve([{ service: 'Claude Code-credentials', account: me }]);
+
+    const res = await collectLimits(ctx);
+
+    assert.strictEqual(res.meta.authFailed, true, 'the state file wins over the live mid-refresh guess');
+    assert.match(
+      res.meta.authError,
+      /refresh token spent/,
+      'the state file supplies the reason, not the generic mid-refresh message'
+    );
+    assert.notStrictEqual(
+      res.meta.loginPresentButMidRefresh,
+      true,
+      'no longer excused as mid refresh once the authoritative signal overrides it'
+    );
+  } finally {
+    resetKeychainResolution();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('claude: a mid-refresh login that outlasts the 60-minute bound flips back to a real alert', async (t) => {
+  const { collectLimits, resetKeychainResolution, setKeychainSweepClockForTest } =
+    await import('../collector/providers/claude.js');
+  const dataDir = mkdtempSync(join(os.tmpdir(), 'claude-auth-test-'));
+  resetKeychainResolution();
+  const me = os.userInfo().username;
+
+  let clockMs = 1_700_000_000_000; // arbitrary fixed instant
+  setKeychainSweepClockForTest(() => clockMs);
+
+  try {
+    const ctx = tokenlessCtx(dataDir, null);
+    ctx.secrets.readKeychain = (service, account) =>
+      account === me
+        ? Promise.resolve(JSON.stringify({ claudeAiOauth: {} })) // present, no accessToken
+        : Promise.reject(new Error('not found'));
+    ctx.secrets.listKeychainEntries = () =>
+      Promise.resolve([{ service: 'Claude Code-credentials', account: me }]);
+
+    // First poll: mid refresh, well within bounds, still excused, exactly as before.
+    let res = await collectLimits(ctx);
+    assert.strictEqual(res.meta.loginPresentButMidRefresh, true, 'flagged as mid refresh at first');
+    assert.strictEqual(res.meta.authFailed, false, 'no alarm yet');
+
+    // A fresh sweep (past the 15-minute retry window) that still finds the very same
+    // stuck entry, now more than 60 minutes after the streak started, must stop excusing
+    // it: Claude Code did not finish refreshing it, so this is a real failure again.
+    clockMs += 61 * 60 * 1000;
+    res = await collectLimits(ctx);
+
+    assert.strictEqual(res.meta.authFailed, true, 'the bound expired, so the real alert fires');
+    assert.notStrictEqual(
+      res.meta.loginPresentButMidRefresh,
+      true,
+      'no longer reported as mid refresh once the bound has passed'
+    );
+    assert.match(res.meta.authError, /over 60 minutes/);
+  } finally {
+    setKeychainSweepClockForTest(null);
+    resetKeychainResolution();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('claude: the Keychain sweep retries on a timer instead of once per process', async (t) => {
+  const { collectLimits, resetKeychainResolution, setKeychainSweepClockForTest } =
+    await import('../collector/providers/claude.js');
+  const me = os.userInfo().username;
+  resetKeychainResolution();
+
+  let clockMs = 1_700_000_000_000; // arbitrary fixed instant
+  setKeychainSweepClockForTest(() => clockMs);
+
+  // round 1: the user's own entry exists but has no accessToken yet (mid refresh).
+  // round 2: the same entry has since finished refreshing.
+  // A decoy "unknown" account under the same service, permanently tokenless, sits ahead
+  // of it in listing order so the bare (account-less) lookup can never shortcut past the
+  // sweep, exactly the shadowing shape described in resolveOauth()'s own docstring.
+  let round = 1;
+  let listCalls = 0;
+  const ctx = {
+    secrets: {
+      readKeychain: (service, account) => {
+        if (account === me) {
+          return Promise.resolve(
+            JSON.stringify(round === 1 ? { claudeAiOauth: {} } : liveEntry)
+          );
+        }
+        return Promise.resolve(JSON.stringify({ mcpOAuth: {} }));
+      },
+      listKeychainEntries: () => {
+        listCalls++;
+        return Promise.resolve([
+          { service: 'Claude Code-credentials', account: 'unknown' },
+          { service: 'Claude Code-credentials', account: me }
+        ]);
+      }
+    },
+    config: { claudeStatuslineFile: join(os.tmpdir(), 'no-such-statusline-snapshot.json') },
+    log: () => {}
+  };
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => OAUTH_BODY });
+  try {
+    // First call: nothing remembered yet, so it sweeps and finds the mid-refresh entry.
+    await assert.rejects(() => collectLimits(ctx), /mid refresh/);
+    assert.strictEqual(listCalls, 1, 'the first call sweeps once');
+
+    // A second call well inside the 15-minute retry window must not sweep again, and
+    // must still report mid refresh rather than reverting to a bare "no login" verdict.
+    clockMs += 5 * 60 * 1000;
+    await assert.rejects(() => collectLimits(ctx), /mid refresh/);
+    assert.strictEqual(listCalls, 1, 'a call inside the retry window does not re-sweep');
+
+    // Past the 15-minute window, with the entry now resolved: the next call must look
+    // again and this time find the login.
+    round = 2;
+    clockMs += 11 * 60 * 1000; // total elapsed since the first sweep: 16 minutes
+    const res = await collectLimits(ctx);
+    assert.strictEqual(res.source, 'oauth_api', 'the re-sweep finds the now-refreshed login');
+    assert.strictEqual(listCalls, 2, 'a call past the retry window sweeps again');
+  } finally {
+    globalThis.fetch = originalFetch;
+    setKeychainSweepClockForTest(null);
+    resetKeychainResolution();
+  }
+});

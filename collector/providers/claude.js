@@ -81,17 +81,70 @@ const DEFAULT_KEYCHAIN_SERVICE = "Claude Code-credentials";
 const KEYCHAIN_SWEEP_LIMIT = 6;
 
 /**
+ * How long a fruitless sweep is trusted before the next poll tries again. Ruling
+ * (2026-09-07T18:26Z): 15 minutes. A sweep that finds nothing is not necessarily proof
+ * there is no usable login, it can just as easily land on a moment Claude Code is mid
+ * refresh with the access token briefly absent from its Keychain entry. Sweeping only
+ * once per process turned that one unlucky moment into a permanent "sign-in expired"
+ * verdict until the collector was restarted by hand.
+ */
+const KEYCHAIN_SWEEP_RETRY_MS = 15 * 60 * 1000;
+
+/**
+ * How long the "login present but mid refresh" verdict is trusted before the collector
+ * stops giving Claude Code the benefit of the doubt and lets the ordinary "sign-in
+ * expired" alert fire. A login that has carried a claudeAiOauth block with no
+ * accessToken for this long is not really mid refresh anymore, it is a login that
+ * quietly died (for example a spent refresh token whose replacement was never written,
+ * the 2026-08-04 outage shape) and data/claude-auth-state.json cannot be trusted to
+ * catch every such case on its own (see tryStatuslineFallback()).
+ */
+const KEYCHAIN_MID_REFRESH_MAX_MS = 60 * 60 * 1000;
+
+/**
  * Remembered for the life of the process once an entry is known to work.
  * `{ service, account }` — the account half is not optional, see resolveOauth().
  * @type {{ service: string, account: string|null }|null}
  */
 let resolvedKeychainEntry = null;
-let keychainSweepDone = false;
 
-/** Test hook: forget which Keychain entry was chosen. */
+/**
+ * Epoch ms of the last sweep that ran and found nothing, or null when the next call
+ * should sweep immediately (never swept yet, or a reason to look again just fired).
+ * @type {number|null}
+ */
+let lastKeychainSweepAt = null;
+
+/**
+ * Remembers the last sweep's mid-refresh verdict so a call made inside the retry
+ * window (which skips sweeping and so cannot recompute it) still reports the same
+ * "present but mid refresh" detail instead of quietly reverting to the plain "no
+ * usable login" wording for up to KEYCHAIN_SWEEP_RETRY_MS.
+ */
+let lastSweepFoundMidRefresh = false;
+
+/**
+ * Epoch ms of the first sweep that found the login present but mid refresh, or null
+ * when no such streak is currently in progress. Reset to null whenever a sweep finds a
+ * usable login. Bounds how long loginPresentButMidRefresh may keep suppressing the
+ * ordinary "sign-in expired" alert; see KEYCHAIN_MID_REFRESH_MAX_MS.
+ * @type {number|null}
+ */
+let midRefreshFirstSeenAt = null;
+
+/** Test hook: injectable clock for the sweep retry timer. Pass a function returning
+ *  epoch ms; pass a falsy value to restore Date.now(). */
+let keychainClockNow = () => Date.now();
+export function setKeychainSweepClockForTest(fn) {
+  keychainClockNow = typeof fn === "function" ? fn : () => Date.now();
+}
+
+/** Test hook: forget which Keychain entry was chosen and let the next call sweep again. */
 export function resetKeychainResolution() {
   resolvedKeychainEntry = null;
-  keychainSweepDone = false;
+  lastKeychainSweepAt = null;
+  lastSweepFoundMidRefresh = false;
+  midRefreshFirstSeenAt = null;
 }
 
 /**
@@ -245,14 +298,16 @@ async function resolveOauth(ctx) {
     sawOauthBlock = sawOauthBlock || hadOauthBlock;
     if (oauth) {
       resolvedKeychainEntry = cand;
-      return { oauth, sawOauthBlock: true };
+      lastSweepFoundMidRefresh = false;
+      midRefreshFirstSeenAt = null;
+      return { oauth, sawOauthBlock: true, loginPresentButMidRefresh: false };
     }
   }
 
   // An entry that worked before and just stopped — Claude Code signed into a different
   // account, the item was deleted, a new duplicate now shadows it — must not leave the
-  // provider stuck. Without this the sweep flag is still set from the run that succeeded,
-  // so nothing would look again until the collector restarted.
+  // provider stuck. Without this the sweep timer is still set from the run that
+  // succeeded, so nothing would look again for up to KEYCHAIN_SWEEP_RETRY_MS.
   if (resolvedKeychainEntry) {
     ctx.log?.(
       "info",
@@ -261,22 +316,33 @@ async function resolveOauth(ctx) {
       }") stopped resolving; looking again`
     );
     resolvedKeychainEntry = null;
-    keychainSweepDone = false;
+    lastKeychainSweepAt = null;
+    lastSweepFoundMidRefresh = false;
   }
 
-  if (keychainSweepDone || typeof ctx.secrets.listKeychainEntries !== "function") {
-    return { oauth: null, sawOauthBlock };
+  const nowMs = keychainClockNow();
+  const withinRetryWindow =
+    lastKeychainSweepAt !== null && nowMs - lastKeychainSweepAt < KEYCHAIN_SWEEP_RETRY_MS;
+  if (withinRetryWindow || typeof ctx.secrets.listKeychainEntries !== "function") {
+    // Skipping the sweep also skips recomputing the mid-refresh verdict, so a call that
+    // lands inside the window carries forward whatever the last sweep found rather than
+    // silently reverting to the plain "no usable login" wording until the next sweep.
+    return {
+      oauth: null,
+      sawOauthBlock,
+      loginPresentButMidRefresh: withinRetryWindow ? lastSweepFoundMidRefresh : false
+    };
   }
-  keychainSweepDone = true;
+  lastKeychainSweepAt = nowMs;
 
   let entries;
   try {
     entries = await ctx.secrets.listKeychainEntries(configured);
   } catch (err) {
     ctx.log?.("warn", `claude: could not list Keychain entries: ${err.message}`);
-    return { oauth: null, sawOauthBlock };
+    return { oauth: null, sawOauthBlock, loginPresentButMidRefresh: false };
   }
-  if (!entries?.length) return { oauth: null, sawOauthBlock };
+  if (!entries?.length) return { oauth: null, sawOauthBlock, loginPresentButMidRefresh: false };
 
   let username = null;
   try {
@@ -288,7 +354,7 @@ async function resolveOauth(ctx) {
 
   // Capped deliberately: reading an entry's secret can require Keychain approval, and a
   // sweep of dozens would be a wall of prompts rather than a diagnosis. The ranking above
-  // is what makes a small cap safe — the real login sorts into the first few.
+  // is what makes a small cap safe, the real login sorts into the first few.
   ctx.log?.(
     "info",
     `claude: bare "${configured}" lookup has no token; trying ${Math.min(
@@ -296,36 +362,107 @@ async function resolveOauth(ctx) {
       KEYCHAIN_SWEEP_LIMIT
     )} of ${candidates.length} matching entries by account`
   );
+  // True only when the entry that is actually configured for this user (not a sibling
+  // or an MCP-only shadow) carries a claudeAiOauth block with no accessToken yet. That
+  // is what a login that exists but is mid refresh looks like from here, and it must
+  // not be told apart from "no login at all" the way sawOauthBlock alone would.
+  let loginPresentButMidRefresh = false;
   for (const cand of candidates.slice(0, KEYCHAIN_SWEEP_LIMIT)) {
     const { oauth, hadOauthBlock } = await readOauthEntry(ctx, cand.service, cand.account);
     sawOauthBlock = sawOauthBlock || hadOauthBlock;
     if (oauth) {
       resolvedKeychainEntry = cand;
+      lastSweepFoundMidRefresh = false;
+      midRefreshFirstSeenAt = null;
       ctx.log?.(
         "info",
         `claude: using Keychain entry "${cand.service}" (account "${cand.account ?? "—"}")`
       );
-      return { oauth, sawOauthBlock: true };
+      return { oauth, sawOauthBlock: true, loginPresentButMidRefresh: false };
+    }
+    if (hadOauthBlock && cand.service === configured && cand.account === username) {
+      loginPresentButMidRefresh = true;
     }
   }
-  ctx.log?.(
-    "warn",
-    sawOauthBlock
-      ? "claude: no Keychain entry holds a usable login — open Terminal, run claude, then type /login"
-      : "claude: no Keychain entry contains a Claude login at all — Claude Code keeps it somewhere this app cannot read, so the official percentages are unavailable and the local snapshot is the source"
-  );
-  return { oauth: null, sawOauthBlock };
+  lastSweepFoundMidRefresh = loginPresentButMidRefresh;
+
+  // Bound how long a mid-refresh verdict may keep suppressing the real "sign-in
+  // expired" alert. The clock starts the first time a streak is seen and only resets
+  // when a usable login turns up (above), not on every sweep that reconfirms the
+  // same stuck entry.
+  let midRefreshTimedOut = false;
+  if (loginPresentButMidRefresh) {
+    if (midRefreshFirstSeenAt === null) {
+      midRefreshFirstSeenAt = nowMs;
+    } else if (nowMs - midRefreshFirstSeenAt >= KEYCHAIN_MID_REFRESH_MAX_MS) {
+      midRefreshTimedOut = true;
+      loginPresentButMidRefresh = false;
+      lastSweepFoundMidRefresh = false;
+      midRefreshFirstSeenAt = null;
+    }
+  }
+
+  if (loginPresentButMidRefresh) {
+    ctx.log?.(
+      "info",
+      `claude: login entry present but mid refresh, will look again in ${
+        KEYCHAIN_SWEEP_RETRY_MS / 60000
+      } minutes`
+    );
+  } else if (midRefreshTimedOut) {
+    ctx.log?.(
+      "warn",
+      `claude: login entry has carried no access token for over ${
+        KEYCHAIN_MID_REFRESH_MAX_MS / 60000
+      } minutes; Claude Code did not finish refreshing it`
+    );
+  } else {
+    ctx.log?.(
+      "warn",
+      sawOauthBlock
+        ? "claude: no Keychain entry holds a usable login — open Terminal, run claude, then type /login"
+        : "claude: no Keychain entry contains a Claude login at all — Claude Code keeps it somewhere this app cannot read, so the official percentages are unavailable and the local snapshot is the source"
+    );
+  }
+  return { oauth: null, sawOauthBlock, loginPresentButMidRefresh, midRefreshTimedOut };
 }
 
 async function collectLimitsViaOAuth(ctx) {
-  const { oauth, sawOauthBlock } = await resolveOauth(ctx);
+  const { oauth, sawOauthBlock, loginPresentButMidRefresh, midRefreshTimedOut } =
+    await resolveOauth(ctx);
 
   if (!oauth) {
-    // Two very different situations wear the same "no token" face, and telling them apart
-    // is what keeps the app from crying wolf. A stored login that has expired is Anthony's
-    // to fix with /login. No stored login *anywhere* means Claude Code has simply moved its
-    // credentials out of reach (2.1.223's native install did exactly that on this Mac) —
-    // he is signed in perfectly well, and telling him to sign in again would be nonsense.
+    // Three very different situations wear the same "no token" face, and telling them
+    // apart is what keeps the app from crying wolf. A stored login that has expired is
+    // Anthony's to fix with /login. No stored login *anywhere* means Claude Code has
+    // simply moved its credentials out of reach (2.1.223's native install did exactly
+    // that on this Mac), he is signed in perfectly well, and telling him to sign in
+    // again would be nonsense. And a login entry that is present but caught mid refresh
+    // (its claudeAiOauth block exists with no accessToken yet) is not broken either, it
+    // just needs the sweep to look again in a few minutes, unless it has now done that
+    // for over KEYCHAIN_MID_REFRESH_MAX_MS, in which case it is treated as a real
+    // failure again (see resolveOauth()).
+    if (loginPresentButMidRefresh) {
+      // ProviderError's constructor only recognizes retryAfterSec and
+      // credentialsUnreadable in its opts today, so the distinguishing detail is also
+      // set directly on the instance (matching how credentialsUnreadable is read
+      // downstream) rather than editing that shared class from this lane.
+      const err = new ProviderError(
+        "auth",
+        "Claude Code login entry present but mid refresh; waiting for a fresh access token",
+        { loginPresentButMidRefresh: true }
+      );
+      err.loginPresentButMidRefresh = true;
+      throw err;
+    }
+    if (midRefreshTimedOut) {
+      throw new ProviderError(
+        "auth",
+        `login entry has carried no access token for over ${
+          KEYCHAIN_MID_REFRESH_MAX_MS / 60000
+        } minutes; Claude Code did not finish refreshing it`
+      );
+    }
     throw sawOauthBlock
       ? new ProviderError("auth", "no Claude Code OAuth access token found in Keychain")
       : new ProviderError(
@@ -341,7 +478,7 @@ async function collectLimitsViaOAuth(ctx) {
   if (typeof expiresAt === "number" && expiresAt < Date.now()) {
     // Whatever entry we settled on has gone stale; let the next poll look again.
     resolvedKeychainEntry = null;
-    keychainSweepDone = false;
+    lastKeychainSweepAt = null;
     throw new ProviderError("auth", "token expired; waiting for Claude Code to refresh it");
   }
 
@@ -490,7 +627,14 @@ async function tryStatuslineFallback(ctx, authError) {
   // cycle), and because a stale `true` silenced authFailed, the "sign in again" dialog
   // never fired while the dashboard quietly served frozen numbers all morning.
   const credentialsUnreadable = Boolean(authError?.credentialsUnreadable);
-  let authFailed = Boolean(authError) && !credentialsUnreadable;
+  // A login entry that is present but caught mid refresh is not a broken sign-in either,
+  // it just needs the sweep to look again in a few minutes (see resolveOauth()). Keeping
+  // authFailed false here is what keeps status-writer.js from telling Anthony to run
+  // claude, then /login, for a sign-in that was never broken. This is only the immediate
+  // live-read guess, though: the state-file check below is an independent, authoritative
+  // signal and is allowed to override it.
+  let loginPresentButMidRefresh = Boolean(authError?.loginPresentButMidRefresh);
+  let authFailed = Boolean(authError) && !credentialsUnreadable && !loginPresentButMidRefresh;
   let authErrorMsg = authError?.message || null;
   const trustMinutes = Number.isFinite(ctx.config?.providers?.claude?.authStateTrustMinutes)
     ? ctx.config.providers.claude.authStateTrustMinutes
@@ -503,8 +647,20 @@ async function tryStatuslineFallback(ctx, authError) {
       // When we already know there is no stored login to expire, an older run's verdict
       // ("sign-in expired — run /login") is not just unhelpful, it is wrong. Keep our own
       // message so nothing downstream repeats it.
+      //
+      // This state file is written every 4 hours by scripts/refresh-claude-auth.sh and is
+      // an independent, authoritative signal: it can catch a login that is really dead
+      // (a spent refresh token whose replacement was never written, the 2026-08-04 outage
+      // shape) even during the window where the live Keychain read alone would guess "mid
+      // refresh". So it wins over that live-read guess: only credentialsUnreadable (this
+      // app cannot even read the Keychain, so nothing it infers is trustworthy) still
+      // holds it back. Clearing loginPresentButMidRefresh here too, not just setting
+      // authFailed, matters because status-writer.js checks that flag before authFailed
+      // and would otherwise keep showing the neutral "waiting to refresh" wording over
+      // top of a login this authoritative source says is actually gone.
       if (!credentialsUnreadable) {
         authFailed = true;
+        loginPresentButMidRefresh = false;
         if (st.reason) authErrorMsg = st.reason;
       }
     } else if (st && st.authenticated === true) {
@@ -536,6 +692,7 @@ async function tryStatuslineFallback(ctx, authError) {
       authFailed,
       authError: authErrorMsg,
       credentialsUnreadable,
+      loginPresentButMidRefresh,
     },
     source: "statusline_file",
   };

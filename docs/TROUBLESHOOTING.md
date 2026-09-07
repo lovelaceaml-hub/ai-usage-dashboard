@@ -56,6 +56,17 @@ grep "using Keychain entry" ~/Projects/ai-usage-dashboard/data/collector.log | t
 **Do not delete the extra Keychain item.** It belongs to one of the MCP connectors, and
 deleting it would sign you out of that connector for no benefit.
 
+**A separate self-heal (added 2026-09-07):** sometimes the login item is found but happens
+to be mid refresh for a moment, holding no usable token yet. That used to look exactly like
+an expired sign-in and stayed stuck until the collector was restarted by hand. Now the
+collector looks again on its own every 15 minutes instead of giving up after the first try,
+so the dashboard should say "waiting for Claude Code to finish refreshing its login" and
+clear on its own within about 15 minutes. That neutral message is not open-ended, though: it
+gives way to the normal sign-in expired alert after about an hour of the login still carrying
+no token, or sooner if the refresh helper (scripts/refresh-claude-auth.sh) confirms on its own
+4-hourly check that the login is actually gone. If you see the normal "sign-in expired" alert
+instead of the neutral message, treat it as real and follow the /login steps above.
+
 ## Claude shows "–% looks stuck" or the number seems old
 
 This is the tool being honest with you, not a bug. It means Claude's own official usage
