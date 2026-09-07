@@ -115,8 +115,7 @@ export function moveLane(layout, laneId, targetTeamId) {
  * @param {string} [anchor]
  * @returns {{ x1: number, y1: number, x2: number, y2: number, width: number, height: number }}
  */
-function estimateBBox(text, x, y, anchor = 'start') {
-  const charWidth = 6.8;
+function estimateBBox(text, x, y, anchor = 'start', charWidth = 6.8) {
   const width = Math.max(16, Math.round(String(text || '').length * charWidth));
   const height = 14;
   let x1 = x;
@@ -126,6 +125,74 @@ function estimateBBox(text, x, y, anchor = 'start') {
   const y1 = Math.round(y - 11);
   const y2 = Math.round(y + 3);
   return { x1, y1, x2, y2, width, height };
+}
+
+/**
+ * Truncates SVG text to the available width using the same fixed average
+ * character width used by estimateBBox. This keeps geometry checks useful in
+ * plain Node tests where browser font measurement is unavailable.
+ * @param {any} value
+ * @param {number} maxWidth
+ * @param {number} charWidth
+ * @returns {string}
+ */
+function truncateSvgText(value, maxWidth, charWidth) {
+  const text = String(value || '');
+  if (text.length * charWidth <= maxWidth) return text;
+  const ellipsis = '\u2026';
+  const availableChars = Math.max(
+    1,
+    Math.floor((maxWidth - charWidth) / charWidth)
+  );
+  return `${text.slice(0, availableChars).trimEnd()}${ellipsis}`;
+}
+
+/**
+ * Adds the team and lane title labels that are also rendered in the SVG.
+ * @param {any[]} teams
+ * @param {(id: string, text: string, x: number, y: number, textAnchor?: string, className?: string, charWidth?: number) => any} addLabel
+ */
+function addNodeLabels(teams, addLabel) {
+  // These fixed average widths represent the 15px team and 13px card fonts.
+  // Browser font measurement is not available to the pure geometry function.
+  const teamCharWidth = 7.5;
+  const cardCharWidth = 6.8;
+
+  teams.forEach((team) => {
+    const teamTitle = truncateSvgText(
+      team.name || team.id || 'Team',
+      Math.max(16, team.width - 36 - 104),
+      teamCharWidth
+    );
+    team.displayName = teamTitle;
+    addLabel(
+      `team-${team.id}`,
+      teamTitle,
+      team.x + 36,
+      team.y + 33,
+      'start',
+      'n-title',
+      teamCharWidth
+    );
+
+    team.lanes.forEach((lane) => {
+      const laneTitle = truncateSvgText(
+        lane.title || 'untitled',
+        Math.max(16, lane.width - 56),
+        cardCharWidth
+      );
+      lane.displayTitle = laneTitle;
+      addLabel(
+        `lane-${lane.id}`,
+        laneTitle,
+        lane.x + 40,
+        lane.y + 22,
+        'start',
+        'n-card-title',
+        cardCharWidth
+      );
+    });
+  });
 }
 
 /**
@@ -310,6 +377,8 @@ export function layoutChart(layout, options = {}) {
       computedTeams.push(computedTeam);
       currentY += teamHeight + 48;
     });
+
+    addNodeLabels(computedTeams, addLabel);
 
     const edges = [];
 
@@ -595,6 +664,8 @@ export function layoutChart(layout, options = {}) {
     computedTeams.push(computedIntegration);
   }
 
+  addNodeLabels(computedTeams, addLabel);
+
   const edges = [];
 
   // 1. Launch edges from Orchestrator to worker teams
@@ -840,6 +911,7 @@ async function defaultFetchJson(url) {
  *   getLayout: () => any,
  *   onLayoutChange?: (nextLayout: any) => void,
  *   fetchJson?: (url: string) => Promise<any>,
+ *   getRunTreePath?: () => string,
  *   runTreePath?: string,
  *   width?: number
  * }} deps
@@ -870,6 +942,7 @@ export function mountTeamChart(container, deps) {
   let isDestroyed = false;
   let activeMenu = null;
   let activeMenuCard = null;
+  let pendingFocusLaneId = null;
   const liveStateMap = new Map();
 
   function clearElement(el) {
@@ -893,6 +966,12 @@ export function mountTeamChart(container, deps) {
   scrollHint.className = 'lp-team-chart__scroll-hint';
   scrollHint.textContent = 'Scroll the chart sideways to see all teams and the loop.';
   container.appendChild(scrollHint);
+
+  const liveRegion = doc.createElement('div');
+  liveRegion.className = 'sr-only';
+  liveRegion.setAttribute('aria-live', 'polite');
+  liveRegion.setAttribute('role', 'status');
+  container.appendChild(liveRegion);
 
   // Build Legend
   const legend = doc.createElement('div');
@@ -931,7 +1010,7 @@ export function mountTeamChart(container, deps) {
     itemEl.className = 'lp-team-chart__legend-item';
 
     const swatchSvg = createSvgElement(doc, 'svg');
-    swatchSvg.className = 'lp-team-chart__legend-swatch';
+    swatchSvg.setAttribute('class', 'lp-team-chart__legend-swatch');
     swatchSvg.setAttribute('viewBox', '0 0 34 10');
     swatchSvg.setAttribute('aria-hidden', 'true');
 
@@ -975,6 +1054,10 @@ export function mountTeamChart(container, deps) {
     const currentLayout = deps.getLayout();
     const nextLayout = moveLane(currentLayout, laneId, targetTeamId);
     if (nextLayout !== currentLayout) {
+      const movedLane = (currentLayout.lanes || []).find((lane) => lane.id === laneId);
+      const targetTeam = (currentLayout.teams || []).find((team) => team.id === targetTeamId);
+      pendingFocusLaneId = laneId;
+      liveRegion.textContent = `Moved ${(movedLane && movedLane.title) || laneId} to ${(targetTeam && (targetTeam.name || targetTeam.id)) || targetTeamId}`;
       onLayoutChange(nextLayout);
     }
   }
@@ -1051,10 +1134,10 @@ export function mountTeamChart(container, deps) {
     }
   }
 
-  function renderChart() {
+  function renderChart(renderLayout) {
     clearElement(scrollWrap);
 
-    const layout = deps.getLayout();
+    const layout = renderLayout || deps.getLayout();
     const containerWidth =
       deps.width ||
       (container.getBoundingClientRect && container.getBoundingClientRect().width) ||
@@ -1073,7 +1156,7 @@ export function mountTeamChart(container, deps) {
     });
 
     const svg = createSvgElement(doc, 'svg');
-    svg.className = 'lp-team-chart__svg';
+    svg.setAttribute('class', 'lp-team-chart__svg');
     svg.setAttribute('viewBox', geom.viewBox.string);
     svg.setAttribute('role', 'img');
     svg.setAttribute('aria-labelledby', 'chart-title chart-desc');
@@ -1115,7 +1198,7 @@ export function mountTeamChart(container, deps) {
 
     // Edges layer
     const edgesGroup = createSvgElement(doc, 'g');
-    edgesGroup.className = 'lp-team-chart__edges';
+    edgesGroup.setAttribute('class', 'lp-team-chart__edges');
     geom.edges.forEach((edge) => {
       if (edge.d) {
         const path = createSvgElement(doc, 'path');
@@ -1129,7 +1212,7 @@ export function mountTeamChart(container, deps) {
       }
       if (edge.label) {
         const txt = createSvgElement(doc, 'text');
-        txt.className = edge.label.className || 'n-edge';
+        txt.setAttribute('class', edge.label.className || 'n-edge');
         txt.setAttribute('x', String(edge.label.x));
         txt.setAttribute('y', String(edge.label.y));
         if (edge.label.textAnchor) {
@@ -1144,10 +1227,10 @@ export function mountTeamChart(container, deps) {
     // Orchestrator node
     const orch = geom.orchestrator;
     const orchGroup = createSvgElement(doc, 'g');
-    orchGroup.className = 'lp-orchestrator-node';
+    orchGroup.setAttribute('class', 'lp-orchestrator-node');
 
     const orchBg = createSvgElement(doc, 'rect');
-    orchBg.className = 'lp-orchestrator-node__bg';
+    orchBg.setAttribute('class', 'lp-orchestrator-node__bg');
     orchBg.setAttribute('x', String(orch.x));
     orchBg.setAttribute('y', String(orch.y));
     orchBg.setAttribute('width', String(orch.width));
@@ -1156,7 +1239,7 @@ export function mountTeamChart(container, deps) {
     orchGroup.appendChild(orchBg);
 
     const orchBar = createSvgElement(doc, 'rect');
-    orchBar.className = 'lp-orchestrator-node__bar';
+    orchBar.setAttribute('class', 'lp-orchestrator-node__bar');
     orchBar.setAttribute('x', String(orch.x));
     orchBar.setAttribute('y', String(orch.y));
     orchBar.setAttribute('width', String(orch.width));
@@ -1165,21 +1248,21 @@ export function mountTeamChart(container, deps) {
     orchGroup.appendChild(orchBar);
 
     const orchEyebrow = createSvgElement(doc, 'text');
-    orchEyebrow.className = 'n-eyebrow';
+    orchEyebrow.setAttribute('class', 'n-eyebrow');
     orchEyebrow.setAttribute('x', String(orch.x + 20));
     orchEyebrow.setAttribute('y', String(orch.y + 26));
     orchEyebrow.textContent = orch.eyebrow;
     orchGroup.appendChild(orchEyebrow);
 
     const orchTitle = createSvgElement(doc, 'text');
-    orchTitle.className = 'n-big';
+    orchTitle.setAttribute('class', 'n-big');
     orchTitle.setAttribute('x', String(orch.x + 20));
     orchTitle.setAttribute('y', String(orch.y + 50));
     orchTitle.textContent = orch.title;
     orchGroup.appendChild(orchTitle);
 
     const orchSub = createSvgElement(doc, 'text');
-    orchSub.className = 'n-sub';
+    orchSub.setAttribute('class', 'n-sub');
     orchSub.setAttribute('x', String(orch.x + 20));
     orchSub.setAttribute('y', String(orch.y + 72));
     orchSub.textContent = orch.subtitle;
@@ -1189,11 +1272,11 @@ export function mountTeamChart(container, deps) {
 
     // Teams layer
     const teamsGroup = createSvgElement(doc, 'g');
-    teamsGroup.className = 'lp-team-chart__teams';
+    teamsGroup.setAttribute('class', 'lp-team-chart__teams');
 
     geom.teams.forEach((t) => {
       const teamG = createSvgElement(doc, 'g');
-      teamG.className = 'lp-team-group';
+      teamG.setAttribute('class', 'lp-team-group');
       teamG.setAttribute('data-team-id', t.id);
 
       // Drag and drop target for teams
@@ -1214,7 +1297,7 @@ export function mountTeamChart(container, deps) {
       }
 
       const teamBg = createSvgElement(doc, 'rect');
-      teamBg.className = 'lp-team-group__bg';
+      teamBg.setAttribute('class', 'lp-team-group__bg');
       teamBg.setAttribute('x', String(t.x));
       teamBg.setAttribute('y', String(t.y));
       teamBg.setAttribute('width', String(t.width));
@@ -1223,17 +1306,17 @@ export function mountTeamChart(container, deps) {
       teamG.appendChild(teamBg);
 
       const dot = createSvgElement(doc, 'circle');
-      dot.className = `lp-team-group__dot lp-team-group__dot--${t.dotTone || 'accent'}`;
+      dot.setAttribute('class', `lp-team-group__dot lp-team-group__dot--${t.dotTone || 'accent'}`);
       dot.setAttribute('cx', String(t.x + 22));
       dot.setAttribute('cy', String(t.y + 28));
       dot.setAttribute('r', '5');
       teamG.appendChild(dot);
 
       const titleTxt = createSvgElement(doc, 'text');
-      titleTxt.className = 'n-title';
+      titleTxt.setAttribute('class', 'n-title');
       titleTxt.setAttribute('x', String(t.x + 36));
       titleTxt.setAttribute('y', String(t.y + 33));
-      titleTxt.textContent = t.name;
+      titleTxt.textContent = t.displayName || t.name;
       teamG.appendChild(titleTxt);
 
       const chipRect = createSvgElement(doc, 'rect');
@@ -1246,7 +1329,7 @@ export function mountTeamChart(container, deps) {
       teamG.appendChild(chipRect);
 
       const chipTxt = createSvgElement(doc, 'text');
-      chipTxt.className = 'n-chip';
+      chipTxt.setAttribute('class', 'n-chip');
       chipTxt.setAttribute('x', String(t.x + t.width - 54));
       chipTxt.setAttribute('y', String(t.y + 31.5));
       chipTxt.setAttribute('text-anchor', 'middle');
@@ -1255,7 +1338,7 @@ export function mountTeamChart(container, deps) {
       teamG.appendChild(chipTxt);
 
       const revTxt = createSvgElement(doc, 'text');
-      revTxt.className = 'n-sub';
+      revTxt.setAttribute('class', 'n-sub');
       revTxt.setAttribute('x', String(t.x + 16));
       revTxt.setAttribute('y', String(t.y + 55));
       revTxt.textContent = t.reviewText;
@@ -1264,7 +1347,7 @@ export function mountTeamChart(container, deps) {
       // Lane cards
       t.lanes.forEach((lane) => {
         const cardG = createSvgElement(doc, 'g');
-        cardG.className = 'lp-lane-card';
+        cardG.setAttribute('class', 'lp-lane-card');
         cardG.setAttribute('data-lane-id', lane.id);
         cardG.setAttribute('data-team-id', t.id);
 
@@ -1313,7 +1396,7 @@ export function mountTeamChart(container, deps) {
         }
 
         const cardBg = createSvgElement(doc, 'rect');
-        cardBg.className = 'lp-lane-card__bg';
+        cardBg.setAttribute('class', 'lp-lane-card__bg');
         cardBg.setAttribute('x', String(lane.x));
         cardBg.setAttribute('y', String(lane.y));
         cardBg.setAttribute('width', String(lane.width));
@@ -1322,21 +1405,21 @@ export function mountTeamChart(container, deps) {
         cardG.appendChild(cardBg);
 
         const idTxt = createSvgElement(doc, 'text');
-        idTxt.className = 'n-lane-id';
+        idTxt.setAttribute('class', 'n-lane-id');
         idTxt.setAttribute('x', String(lane.x + 16));
         idTxt.setAttribute('y', String(lane.y + 22));
         idTxt.textContent = lane.id;
         cardG.appendChild(idTxt);
 
         const cardTitle = createSvgElement(doc, 'text');
-        cardTitle.className = 'n-card-title';
+        cardTitle.setAttribute('class', 'n-card-title');
         cardTitle.setAttribute('x', String(lane.x + 40));
         cardTitle.setAttribute('y', String(lane.y + 22));
-        cardTitle.textContent = lane.title || 'untitled';
+        cardTitle.textContent = lane.displayTitle || lane.title || 'untitled';
         cardG.appendChild(cardTitle);
 
         const cardMeta = createSvgElement(doc, 'text');
-        cardMeta.className = 'n-card-meta';
+        cardMeta.setAttribute('class', 'n-card-meta');
         cardMeta.setAttribute('x', String(lane.x + 16));
         cardMeta.setAttribute('y', String(lane.y + 42));
         cardMeta.textContent =
@@ -1353,6 +1436,13 @@ export function mountTeamChart(container, deps) {
 
     svg.appendChild(teamsGroup);
     scrollWrap.appendChild(svg);
+
+    if (pendingFocusLaneId) {
+      const laneId = pendingFocusLaneId;
+      pendingFocusLaneId = null;
+      const movedCard = svg.querySelector(`[data-lane-id="${laneId}"]`);
+      if (movedCard && typeof movedCard.focus === 'function') movedCard.focus();
+    }
   }
 
   async function setMode(newMode) {
@@ -1362,12 +1452,19 @@ export function mountTeamChart(container, deps) {
 
     if (currentMode === 'live') {
       const layout = deps.getLayout();
-      const docsDir = layout.targetDocsDir || '/Users/anthony/Projects/docs';
-      const planId = layout.planId || '';
-      const runPath =
-        deps.runTreePath ||
-        layout.runTreePath ||
-        (planId ? `${docsDir.replace(/\/+$/, '')}/runs/${planId.trim()}` : '');
+      let runPath = '';
+      if (typeof deps.getRunTreePath === 'function') {
+        const providedPath = deps.getRunTreePath();
+        if (typeof providedPath === 'string' && providedPath.trim()) {
+          runPath = providedPath;
+        }
+      }
+      if (!runPath && typeof deps.runTreePath === 'string' && deps.runTreePath.trim()) {
+        runPath = deps.runTreePath;
+      }
+      if (!runPath && typeof layout.runTreePath === 'string' && layout.runTreePath.trim()) {
+        runPath = layout.runTreePath;
+      }
 
       liveStateMap.clear();
 
@@ -1402,7 +1499,7 @@ export function mountTeamChart(container, deps) {
   function update(newLayout) {
     if (isDestroyed) return;
     closeMenu();
-    renderChart();
+    renderChart(newLayout);
   }
 
   function destroy() {

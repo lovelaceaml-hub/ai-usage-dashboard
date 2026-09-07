@@ -29,24 +29,24 @@ const EN_DASH = '\u2013';
 function classListFor(el) {
   return {
     add(...names) {
-      const set = new Set((el.className || '').split(/\s+/).filter(Boolean));
+      const set = new Set((el.getAttribute('class') || '').split(/\s+/).filter(Boolean));
       names.forEach((n) => set.add(n));
-      el.className = Array.from(set).join(' ');
+      el.setAttribute('class', Array.from(set).join(' '));
     },
     remove(...names) {
-      const set = new Set((el.className || '').split(/\s+/).filter(Boolean));
+      const set = new Set((el.getAttribute('class') || '').split(/\s+/).filter(Boolean));
       names.forEach((n) => set.delete(n));
-      el.className = Array.from(set).join(' ');
+      el.setAttribute('class', Array.from(set).join(' '));
     },
     contains(name) {
-      return (el.className || '').split(/\s+/).includes(name);
+      return (el.getAttribute('class') || '').split(/\s+/).includes(name);
     },
   };
 }
 
 function matchesSelector(el, selector) {
   if (selector.startsWith('#')) return el.id === selector.slice(1);
-  if (selector.startsWith('.')) return (el.className || '').split(/\s+/).includes(selector.slice(1));
+  if (selector.startsWith('.')) return (el.getAttribute('class') || el.className || '').split(/\s+/).includes(selector.slice(1));
   if (selector.startsWith('[')) {
     const m = selector.match(/\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]/);
     if (m) {
@@ -78,15 +78,35 @@ function findAllDescendants(node, selector, out = []) {
 }
 
 class FakeElement {
-  constructor(ownerDocument, tagName) {
+  constructor(ownerDocument, tagName, namespaceURI = null) {
     this.ownerDocument = ownerDocument;
     this.tagName = String(tagName || 'div').toLowerCase();
+    this.namespaceURI = namespaceURI;
     this.children = [];
     this.parentNode = null;
     this.attributes = {};
     this.style = {};
     this.dataset = {};
-    this.className = '';
+    this._className = '';
+    if (namespaceURI === 'http://www.w3.org/2000/svg') {
+      Object.defineProperty(this, 'className', {
+        configurable: true,
+        enumerable: true,
+        get: () => this._className,
+        set: () => {
+          throw new TypeError('SVGElement.className is read-only in this fake browser');
+        },
+      });
+    } else {
+      Object.defineProperty(this, 'className', {
+        configurable: true,
+        enumerable: true,
+        get: () => this._className,
+        set: (value) => {
+          this._className = String(value);
+        },
+      });
+    }
     this.id = '';
     this.value = '';
     this.hidden = false;
@@ -101,7 +121,7 @@ class FakeElement {
   setAttribute(name, val) {
     this.attributes[name] = String(val);
     if (name === 'id') this.id = String(val);
-    if (name === 'class') this.className = String(val);
+    if (name === 'class') this._className = String(val);
     if (name.startsWith('data-')) {
       const key = name.slice(5);
       this.dataset[key] = String(val);
@@ -194,7 +214,7 @@ class FakeDocument {
   }
 
   createElementNS(_ns, tag) {
-    return new FakeElement(this, tag);
+    return new FakeElement(this, tag, _ns);
   }
 
   getElementById(id) {
@@ -478,9 +498,112 @@ test('layoutChart: responsive stacked mode below 700px keeps all labels inside v
   }
 });
 
+test('layoutChart: long team names and lane titles are labeled, contained, and truncated', () => {
+  const longTeamName = 'T'.repeat(60);
+  const longLaneTitle = 'L'.repeat(80);
+  const layout = {
+    teams: [
+      { id: 'long-team', name: longTeamName, members: ['long-lane'] },
+      { id: 'beside', name: 'Beside', members: [] },
+    ],
+    lanes: [
+      { id: 'long-lane', teamId: 'long-team', title: longLaneTitle, role: 'writer' },
+    ],
+  };
+
+  const geom = layoutChart(layout, { width: 920 });
+  const teamLabel = geom.labels.find((label) => label.id === 'team-long-team');
+  const laneLabel = geom.labels.find((label) => label.id === 'lane-long-lane');
+
+  assert.ok(teamLabel, 'team name label is present');
+  assert.ok(laneLabel, 'lane title label is present');
+  assert.ok(teamLabel.text.includes('\u2026'), 'team name is truncated with an ellipsis');
+  assert.ok(laneLabel.text.includes('\u2026'), 'lane title is truncated with an ellipsis');
+
+  geom.labels.forEach((label) => {
+    assert.ok(label.bbox.x1 >= geom.viewBox.x);
+    assert.ok(label.bbox.x2 <= geom.viewBox.x + geom.viewBox.width);
+    assert.ok(label.bbox.y1 >= geom.viewBox.y);
+    assert.ok(label.bbox.y2 <= geom.viewBox.y + geom.viewBox.height);
+  });
+
+  for (let i = 0; i < geom.labels.length; i++) {
+    for (let j = i + 1; j < geom.labels.length; j++) {
+      const a = geom.labels[i];
+      const b = geom.labels[j];
+      const overlap = !(
+        a.bbox.x2 < b.bbox.x1 ||
+        a.bbox.x1 > b.bbox.x2 ||
+        a.bbox.y2 < b.bbox.y1 ||
+        a.bbox.y1 > b.bbox.y2
+      );
+      assert.strictEqual(overlap, false, `Labels overlap: "${a.text}" and "${b.text}"`);
+    }
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Component Tests: mountTeamChart in Planned Mode
 // ---------------------------------------------------------------------------
+
+test('mountTeamChart: SVG namespace elements render in planned and live mode with browser-safe classes', async () => {
+  const { container } = makeContainer();
+  const layout = {
+    title: 'Namespace Test',
+    runTreePath: '/tmp/run-tree',
+    teams: [{ id: 'recon', name: 'Recon', members: ['L0'] }],
+    lanes: [{ id: 'L0', teamId: 'recon', title: 'Attack', role: 'critic' }],
+  };
+
+  const chart = mountTeamChart(container, {
+    getLayout: () => layout,
+    fetchJson: async () => ({ lanes: [] }),
+  });
+
+  assert.ok(container.querySelector('svg'), 'planned SVG rendered');
+  await chart.setMode('live');
+  assert.ok(container.querySelector('svg'), 'live SVG rendered');
+  assert.strictEqual(
+    container.querySelector('svg').getAttribute('class'),
+    'lp-team-chart__svg'
+  );
+  chart.destroy();
+});
+
+test('mountTeamChart: restores focus after a moved lane is re-rendered and announces the move', () => {
+  const { doc, container } = makeContainer();
+  let currentLayout = {
+    teams: [
+      { id: 'recon', name: 'Recon', members: ['L0'] },
+      { id: 'build', name: 'Build', members: [] },
+    ],
+    lanes: [{ id: 'L0', teamId: 'recon', title: 'Attack plan', role: 'critic' }],
+  };
+
+  const chart = mountTeamChart(container, {
+    getLayout: () => currentLayout,
+    onLayoutChange: (nextLayout) => {
+      currentLayout = nextLayout;
+    },
+  });
+
+  const card = container.querySelector('[data-lane-id="L0"]');
+  card.trigger('keydown', { key: 'Enter', preventDefault: () => {} });
+  const moveButton = container.querySelector('.lp-team-chart__menu-item');
+  moveButton.trigger('click', { stopPropagation: () => {} });
+
+  const liveRegion = container.querySelector('[aria-live="polite"]');
+  assert.strictEqual(liveRegion.getAttribute('role'), 'status');
+  assert.strictEqual(liveRegion.textContent, 'Moved Attack plan to Build');
+
+  chart.update(currentLayout);
+  assert.strictEqual(doc.activeElement, container.querySelector('[data-lane-id="L0"]'));
+  assert.strictEqual(
+    container.querySelector('[data-lane-id="L0"]').getAttribute('data-team-id'),
+    'build'
+  );
+  chart.destroy();
+});
 
 test('mountTeamChart: renders orchestrator, teams, lane cards, and legend', () => {
   const { container } = makeContainer();
@@ -613,6 +736,30 @@ test('mountTeamChart: keyboard menu and drag-drop produce identical nextLayout a
 // Component Tests: mountTeamChart in Live Mode
 // ---------------------------------------------------------------------------
 
+test('mountTeamChart: getRunTreePath takes precedence over other live path options', async () => {
+  const { container } = makeContainer();
+  const layout = {
+    teams: [{ id: 'recon', name: 'Recon', members: ['L0'] }],
+    lanes: [{ id: 'L0', teamId: 'recon', title: 'Attack', role: 'critic' }],
+    runTreePath: '/layout/path',
+  };
+  let requestedUrl = '';
+  const chart = mountTeamChart(container, {
+    getLayout: () => layout,
+    getRunTreePath: () => '/live/path',
+    runTreePath: '/dependency/path',
+    fetchJson: async (url) => {
+      requestedUrl = url;
+      return { lanes: [] };
+    },
+  });
+
+  await chart.setMode('live');
+  assert.ok(requestedUrl.includes(encodeURIComponent('/live/path')));
+  assert.ok(!requestedUrl.includes(encodeURIComponent('/dependency/path')));
+  chart.destroy();
+});
+
 test('mountTeamChart: live mode disables move controls, never calls onLayoutChange, and colors cards by state', async () => {
   const { container } = makeContainer();
   const layout = {
@@ -620,6 +767,7 @@ test('mountTeamChart: live mode disables move controls, never calls onLayoutChan
     title: 'Live Run Test',
     planId: '2026-09-07-live',
     targetDocsDir: '/Users/anthony/Projects/docs',
+    runTreePath: '/Users/anthony/Projects/docs/runs/2026-09-07-live',
     teams: [
       { id: 'recon', name: 'Recon', members: ['L0'] },
       { id: 'build', name: 'Build', members: ['L1', 'L2'] },
