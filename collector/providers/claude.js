@@ -293,7 +293,7 @@ export function rankKeychainCandidates(entries, configuredService, username) {
  * reported the login as missing while it sat in the Keychain, valid, the whole time.
  *
  * So: enumerate (service, account) pairs and pick the one that actually contains a login.
- * Once found it is remembered, so the sweep runs at most once per collector start.
+ * Once found it is remembered; while nothing is found the sweep retries every KEYCHAIN_SWEEP_RETRY_MS.
  */
 async function resolveOauth(ctx) {
   const configured =
