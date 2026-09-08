@@ -3201,13 +3201,19 @@ export function addTeam(name) {
   const maxTeamIdLength = 40;
   const maxCollisionSuffixLength = 3;
   const maxSlugLength = maxTeamIdLength - teamIdPrefix.length - maxCollisionSuffixLength;
-  const slug = requestedName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, maxSlugLength) || 'team';
+  const slug = requestedName.toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, maxSlugLength)
+    .replace(/^-+|-+$/g, '')
+    .replace(/-+/g, '-') || 'team';
   const baseId = requestedName ? `team-${slug}` : 'team';
   let id = baseId;
   let counter = 2;
   while (state.teams.some((t) => t.id === id)) {
     const suffix = `-${counter}`;
-    id = `${baseId.slice(0, maxTeamIdLength - suffix.length)}${suffix}`;
+    const collisionBase = baseId.slice(0, maxTeamIdLength - suffix.length).replace(/-+$/g, '');
+    id = `${collisionBase}${suffix}`;
     counter += 1;
   }
   const team = makeTeam({ id, name: teamName });

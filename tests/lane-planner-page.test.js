@@ -3040,6 +3040,20 @@ test('correction 17: long team names produce distinct catalog-valid ids within 4
   assert.notEqual(one.id, two.id);
 });
 
+test('long team names trimmed at the slug limit do not end ids with hyphens', async () => {
+  const app = await freshApp();
+  const longName = `${'a'.repeat(31)} ${'b'.repeat(28)}`;
+  const one = app.addTeam(longName);
+  const two = app.addTeam(longName);
+
+  for (const team of [one, two]) {
+    assert.ok(team.id.length <= 40);
+    assert.doesNotMatch(team.id, /-$/);
+    assert.doesNotMatch(team.id, /--/);
+  }
+  assert.notEqual(one.id, two.id);
+});
+
 test('correction 13: save and reload preserves teams, lane teamIds, and team warning overrides', async () => {
   const app = await freshApp();
   const kept = app.addTeam('Kept Team');
