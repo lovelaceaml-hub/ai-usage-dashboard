@@ -453,6 +453,27 @@ test('team fields collapse embedded newlines during rendering and parse back as 
   assert.deepStrictEqual(parsePlanTeams(text).teams[0].mandate, 'ship the skeleton then verify the landing review');
 });
 
+test('parsePlanTeams preserves uppercase NONE mandates and round trips the lowercase empty sentinel', () => {
+  const firstSection = renderTeamsSection({
+    teams: [
+      { id: 'literal-none', name: 'Literal None', mandate: 'NONE' },
+      { id: 'empty', name: 'Empty', mandate: '' },
+    ],
+  });
+  const firstParsed = parsePlanTeams(firstSection).teams;
+
+  assert.ok(firstSection.includes('Mandate: NONE'));
+  assert.ok(firstSection.includes('Mandate: none'));
+  assert.strictEqual(firstParsed[0].mandate, 'NONE');
+  assert.strictEqual(firstParsed[1].mandate, '');
+
+  const secondSection = renderTeamsSection({ teams: firstParsed });
+  const secondParsed = parsePlanTeams(secondSection).teams;
+  assert.strictEqual(secondSection, firstSection);
+  assert.strictEqual(secondParsed[0].mandate, 'NONE');
+  assert.strictEqual(secondParsed[1].mandate, '');
+});
+
 test('parsePlanTeams ignores unrecognised team prose and keeps the first duplicate id', () => {
   const text = [
     '## Teams',

@@ -10,7 +10,7 @@
  * - loop: team review loops back to orchestrator until stop condition is met
  *
  * Two modes:
- * - planned: interactive editor where dragging a card or pressing Enter
+ * - planned: interactive editor where clicking a card or pressing Enter
  *   to open the "move to team" menu moves a lane from one team to another.
  * - live: read-only view that maps lane states from /api/lane-planner/run,
  *   coloring cards by state. Unknown or missing state renders as neutral,
@@ -991,6 +991,7 @@ export function mountTeamChart(container, deps) {
   if (!doc) {
     throw new Error('document is required to mount team chart');
   }
+  const view = doc.defaultView || globalThis;
 
   const instanceId = ++nextChartInstanceId;
   const elementId = (baseId) => `${baseId}-${instanceId}`;
@@ -1008,6 +1009,9 @@ export function mountTeamChart(container, deps) {
   let activeMenuCard = null;
   let pendingFocusLaneId = null;
   let liveRequestCounter = 0;
+  let resizeObserver = null;
+  let resizeListener = null;
+  let resizeTimer = null;
   const liveStateMap = new Map();
 
   function clearElement(el) {
@@ -1382,23 +1386,6 @@ export function mountTeamChart(container, deps) {
       teamG.setAttribute('class', 'lp-team-group');
       teamG.setAttribute('data-team-id', t.id);
 
-      // Drag and drop target for teams
-      if (currentMode === 'planned') {
-        teamG.addEventListener('dragover', (e) => {
-          if (e && typeof e.preventDefault === 'function') e.preventDefault();
-        });
-        teamG.addEventListener('drop', (e) => {
-          if (e && typeof e.preventDefault === 'function') e.preventDefault();
-          const draggedLaneId =
-            e && e.dataTransfer && typeof e.dataTransfer.getData === 'function'
-              ? e.dataTransfer.getData('text/plain')
-              : null;
-          if (draggedLaneId) {
-            handleMove(draggedLaneId, t.id);
-          }
-        });
-      }
-
       const teamBg = createSvgElement(doc, 'rect');
       teamBg.setAttribute('class', 'lp-team-group__bg');
       teamBg.setAttribute('x', String(t.x));
@@ -1473,13 +1460,6 @@ export function mountTeamChart(container, deps) {
             'aria-label',
             `Lane ${lane.id}: ${lane.title || 'untitled'} (Team: ${t.name}). Press Enter to move.`
           );
-          cardG.setAttribute('draggable', 'true');
-
-          cardG.addEventListener('dragstart', (e) => {
-            if (e && e.dataTransfer && typeof e.dataTransfer.setData === 'function') {
-              e.dataTransfer.setData('text/plain', lane.id);
-            }
-          });
 
           cardG.addEventListener('keydown', (e) => {
             if (!e) return;
@@ -1489,13 +1469,13 @@ export function mountTeamChart(container, deps) {
             }
           });
 
+          // SVG g elements do not support browser drag events, so moving uses keyboard and click paths.
           cardG.addEventListener('click', () => {
             openMoveMenu(cardG, lane.id, t.id);
           });
         } else {
           cardG.setAttribute('tabindex', '-1');
           cardG.setAttribute('aria-disabled', 'true');
-          cardG.setAttribute('draggable', 'false');
           cardG.setAttribute(
             'aria-label',
             `Lane ${lane.id}: ${lane.title || 'untitled'} (${cardState})`
@@ -1619,9 +1599,48 @@ export function mountTeamChart(container, deps) {
     renderChart(newLayout);
   }
 
+  function scheduleResizeRender() {
+    if (resizeTimer !== null) {
+      clearResizeTimer(resizeTimer);
+    }
+    resizeTimer = scheduleResizeTimer(() => {
+      resizeTimer = null;
+      if (!isDestroyed) renderChart();
+    }, 150);
+  }
+
+  const scheduleResizeTimer =
+    typeof view.setTimeout === 'function'
+      ? view.setTimeout.bind(view)
+      : globalThis.setTimeout.bind(globalThis);
+  const clearResizeTimer =
+    typeof view.clearTimeout === 'function'
+      ? view.clearTimeout.bind(view)
+      : globalThis.clearTimeout.bind(globalThis);
+
+  if (typeof view.ResizeObserver === 'function') {
+    resizeObserver = new view.ResizeObserver(scheduleResizeRender);
+    resizeObserver.observe(container);
+  } else if (typeof view.addEventListener === 'function') {
+    resizeListener = scheduleResizeRender;
+    view.addEventListener('resize', resizeListener);
+  }
+
   function destroy() {
     isDestroyed = true;
     closeMenu();
+    if (resizeObserver) {
+      resizeObserver.disconnect();
+      resizeObserver = null;
+    }
+    if (resizeListener && typeof view.removeEventListener === 'function') {
+      view.removeEventListener('resize', resizeListener);
+      resizeListener = null;
+    }
+    if (resizeTimer !== null) {
+      clearResizeTimer(resizeTimer);
+      resizeTimer = null;
+    }
     clearElement(container);
   }
 

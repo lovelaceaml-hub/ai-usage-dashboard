@@ -181,12 +181,8 @@
 
 /* Lane cards */
 .lp-lane-card {
-  cursor: grab;
+  cursor: pointer;
   outline: none;
-}
-
-.lp-lane-card:active {
-  cursor: grabbing;
 }
 
 .lp-lane-card rect.lp-lane-card__bg {

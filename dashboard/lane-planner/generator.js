@@ -1362,7 +1362,7 @@ export function parsePlanTeams(planText) {
       const mandateMatch = /^Mandate:\s*(.*)$/i.exec(line);
       if (mandateMatch) {
         const val = mandateMatch[1].trim();
-        mandate = val.toLowerCase() === 'none' ? '' : val;
+        mandate = val === 'none' ? '' : val;
         continue;
       }
 

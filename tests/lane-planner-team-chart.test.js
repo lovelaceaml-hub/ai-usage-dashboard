@@ -229,6 +229,64 @@ function makeContainer() {
   return { doc, container };
 }
 
+function makeResizeView(withObserver) {
+  const timers = new Map();
+  let nextTimerId = 0;
+  const view = {
+    setTimeout(callback, delay) {
+      assert.strictEqual(delay, 150);
+      const id = ++nextTimerId;
+      timers.set(id, callback);
+      return id;
+    },
+    clearTimeout(id) {
+      timers.delete(id);
+    },
+    flushTimers() {
+      const callbacks = [...timers.values()];
+      timers.clear();
+      callbacks.forEach((callback) => callback());
+    },
+  };
+
+  if (withObserver) {
+    view.ResizeObserver = class FakeResizeObserver {
+      constructor(callback) {
+        this.callback = callback;
+        this.target = null;
+        this.disconnected = false;
+        view.observer = this;
+      }
+
+      observe(target) {
+        this.target = target;
+      }
+
+      disconnect() {
+        this.disconnected = true;
+      }
+
+      notify() {
+        this.callback([{ target: this.target }]);
+      }
+    };
+  } else {
+    const listeners = new Set();
+    view.addEventListener = (type, listener) => {
+      if (type === 'resize') listeners.add(listener);
+    };
+    view.removeEventListener = (type, listener) => {
+      if (type === 'resize') listeners.delete(listener);
+    };
+    view.dispatchResize = () => {
+      [...listeners].forEach((listener) => listener());
+    };
+    view.resizeListenerCount = () => listeners.size;
+  }
+
+  return view;
+}
+
 function deepFreeze(obj) {
   if (obj && typeof obj === 'object') {
     Object.freeze(obj);
@@ -708,7 +766,7 @@ test('mountTeamChart: scopes every SVG id and reference per chart instance', () 
   secondChart.destroy();
 });
 
-test('mountTeamChart: keyboard menu and drag-drop produce identical nextLayout and call onLayoutChange', () => {
+test('mountTeamChart: keyboard menu moves a lane and calls onLayoutChange', () => {
   const { container } = makeContainer();
   let currentLayout = {
     schemaVersion: 2,
@@ -738,6 +796,7 @@ test('mountTeamChart: keyboard menu and drag-drop produce identical nextLayout a
   assert.ok(cardL0, 'lane card L0 exists');
   assert.strictEqual(cardL0.getAttribute('tabindex'), '0');
   assert.strictEqual(cardL0.getAttribute('role'), 'button');
+  assert.strictEqual(container.querySelectorAll('[draggable]').length, 0);
 
   // Pressing Enter on L0 opens move menu
   cardL0.trigger('keydown', { key: 'Enter', preventDefault: () => {} });
@@ -760,43 +819,95 @@ test('mountTeamChart: keyboard menu and drag-drop produce identical nextLayout a
   assert.deepStrictEqual(keyboardResult.teams[1].members, ['L1', 'L0']);
   assert.strictEqual(keyboardResult.lanes[0].teamId, 'build');
 
-  // 2. Drag-and-drop equivalent
-  // Reset layout
-  currentLayout = {
-    schemaVersion: 2,
-    title: 'Interactive Test',
+  chart.destroy();
+});
+
+test('mountTeamChart: ResizeObserver re-renders with the measured width and stops after destroy', () => {
+  const { doc, container } = makeContainer();
+  let measuredWidth = 375;
+  let measurementCount = 0;
+  container.getBoundingClientRect = () => {
+    measurementCount += 1;
+    return { width: measuredWidth, height: 600, top: 0, left: 0 };
+  };
+  const view = makeResizeView(true);
+  doc.defaultView = view;
+  const layout = {
+    title: 'Resize Test',
     teams: [
       { id: 'recon', name: 'Recon', members: ['L0'] },
       { id: 'build', name: 'Build', members: ['L1'] },
-      { id: 'tooling', name: 'Tooling', members: [] },
     ],
     lanes: [
       { id: 'L0', teamId: 'recon', role: 'critic', title: 'Attack' },
       { id: 'L1', teamId: 'build', role: 'writer', title: 'Parser' },
     ],
   };
-  chart.update();
 
-  const buildGroup = container.querySelector('[data-team-id="build"]');
-  assert.ok(buildGroup, 'build group exists');
+  const chart = mountTeamChart(container, { getLayout: () => layout });
+  assert.strictEqual(container.querySelector('svg').getAttribute('viewBox').split(' ')[2], '375');
+  assert.ok(container.classList.contains('lp-team-chart--stacked'));
 
-  const fakeDataTransfer = {
-    _data: {},
-    setData(k, v) { this._data[k] = v; },
-    getData(k) { return this._data[k]; },
-  };
+  measuredWidth = 920;
+  view.observer.notify();
+  assert.strictEqual(measurementCount, 1);
+  view.flushTimers();
 
-  const refreshedCardL0 = container.querySelector('[data-lane-id="L0"]');
-  refreshedCardL0.trigger('dragstart', { dataTransfer: fakeDataTransfer });
-  buildGroup.trigger('drop', { dataTransfer: fakeDataTransfer, preventDefault: () => {} });
-
-  assert.strictEqual(emittedLayouts.length, 2);
-  const dragResult = emittedLayouts[1];
-
-  // Drag and keyboard selection produced identical output
-  assert.deepStrictEqual(dragResult, keyboardResult);
+  const svg = container.querySelector('svg');
+  assert.strictEqual(svg.getAttribute('viewBox').split(' ')[2], '920');
+  assert.ok(!container.classList.contains('lp-team-chart--stacked'));
+  const teamGroups = container.querySelectorAll('.lp-team-group');
+  assert.notStrictEqual(teamGroups[0].querySelector('rect').getAttribute('x'), teamGroups[1].querySelector('rect').getAttribute('x'));
 
   chart.destroy();
+  const measurementsAfterDestroy = measurementCount;
+  assert.ok(view.observer.disconnected);
+  view.observer.notify();
+  view.flushTimers();
+  assert.strictEqual(measurementCount, measurementsAfterDestroy);
+});
+
+test('mountTeamChart: resize event fallback re-renders with the measured width and is removed on destroy', () => {
+  const { doc, container } = makeContainer();
+  let measuredWidth = 375;
+  let measurementCount = 0;
+  container.getBoundingClientRect = () => {
+    measurementCount += 1;
+    return { width: measuredWidth, height: 600, top: 0, left: 0 };
+  };
+  const view = makeResizeView(false);
+  doc.defaultView = view;
+  const layout = {
+    title: 'Resize Event Test',
+    teams: [
+      { id: 'recon', name: 'Recon', members: ['L0'] },
+      { id: 'build', name: 'Build', members: ['L1'] },
+    ],
+    lanes: [
+      { id: 'L0', teamId: 'recon', role: 'critic', title: 'Attack' },
+      { id: 'L1', teamId: 'build', role: 'writer', title: 'Parser' },
+    ],
+  };
+
+  const chart = mountTeamChart(container, { getLayout: () => layout });
+  assert.strictEqual(view.resizeListenerCount(), 1);
+  measuredWidth = 920;
+  view.dispatchResize();
+  assert.strictEqual(measurementCount, 1);
+  view.flushTimers();
+
+  const svg = container.querySelector('svg');
+  assert.strictEqual(svg.getAttribute('viewBox').split(' ')[2], '920');
+  assert.ok(!container.classList.contains('lp-team-chart--stacked'));
+  const teamGroups = container.querySelectorAll('.lp-team-group');
+  assert.notStrictEqual(teamGroups[0].querySelector('rect').getAttribute('x'), teamGroups[1].querySelector('rect').getAttribute('x'));
+
+  chart.destroy();
+  const measurementsAfterDestroy = measurementCount;
+  assert.strictEqual(view.resizeListenerCount(), 0);
+  view.dispatchResize();
+  view.flushTimers();
+  assert.strictEqual(measurementCount, measurementsAfterDestroy);
 });
 
 test('mountTeamChart: lane id text uses the accessible ink fill', () => {
@@ -935,7 +1046,6 @@ test('mountTeamChart: live mode disables move controls, never calls onLayoutChan
   // Verify move controls are disabled in live mode
   assert.strictEqual(cardL0.getAttribute('tabindex'), '-1');
   assert.strictEqual(cardL0.getAttribute('aria-disabled'), 'true');
-  assert.strictEqual(cardL0.getAttribute('draggable'), 'false');
 
   // Enter key does not open menu
   cardL0.trigger('keydown', { key: 'Enter' });
@@ -955,7 +1065,8 @@ test('mountTeamChart: live mode disables move controls, never calls onLayoutChan
   assert.strictEqual(chart.getMode(), 'planned');
   const restoredCardL0 = container.querySelector('[data-lane-id="L0"]');
   assert.strictEqual(restoredCardL0.getAttribute('tabindex'), '0');
-  assert.strictEqual(restoredCardL0.getAttribute('draggable'), 'true');
+  assert.strictEqual(restoredCardL0.getAttribute('role'), 'button');
+  assert.strictEqual(restoredCardL0.getAttribute('aria-haspopup'), 'menu');
 
   chart.destroy();
 });
