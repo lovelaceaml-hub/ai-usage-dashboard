@@ -1079,10 +1079,13 @@ function defaultMigrationTeam(id, name) {
 }
 
 function defaultMigrationTeams(lanes) {
-  const teams = [defaultMigrationTeam('all-lanes', 'All lanes')];
-  if (lanes.some((lane) => lane && lane.role === ROLES.INTEGRATION)) {
-    teams.push(defaultMigrationTeam('integration', 'Integration'));
+  const hasIntegration = lanes.some((lane) => lane && lane.role === ROLES.INTEGRATION);
+  const hasNonIntegration = lanes.some((lane) => lane && lane.role !== ROLES.INTEGRATION);
+  const teams = [];
+  if (lanes.length === 0 || hasNonIntegration) {
+    teams.push(defaultMigrationTeam('all-lanes', 'All lanes'));
   }
+  if (hasIntegration) teams.push(defaultMigrationTeam('integration', 'Integration'));
   return teams;
 }
 
@@ -1096,9 +1099,15 @@ function rebuildTeamMembership(lanes, inputTeams) {
     loop: team.loop ? { ...team.loop, judge: team.loop.judge ? { ...team.loop.judge } : null } : undefined,
   }));
   let allLanesTeam = teams.find((team) => team.id === 'all-lanes');
-  if (!allLanesTeam) {
+  const needsAllLanes = lanes.length === 0 || lanes.some((lane) => lane && lane.role !== ROLES.INTEGRATION);
+  if (!allLanesTeam && needsAllLanes) {
     allLanesTeam = defaultMigrationTeam('all-lanes', 'All lanes');
     teams.push(allLanesTeam);
+  }
+  let integrationTeam = teams.find((team) => team.id === 'integration');
+  if (!integrationTeam && lanes.some((lane) => lane && lane.role === ROLES.INTEGRATION)) {
+    integrationTeam = defaultMigrationTeam('integration', 'Integration');
+    teams.push(integrationTeam);
   }
   const teamById = new Map(teams.map((team) => [team.id, team]));
 
@@ -1131,6 +1140,10 @@ function asciiTeamText(value) {
   return String(value).replace(/[\u2014\u2013]/g, '-');
 }
 
+function singleLineTeamText(value) {
+  return asciiTeamText(value).replace(/[\r\n]+/g, ' ');
+}
+
 function teamsForRendering(layout) {
   const sourceTeams = layout && Array.isArray(layout.teams) && layout.teams.length > 0
     ? layout.teams
@@ -1151,8 +1164,28 @@ function teamsForRendering(layout) {
   return { teams, dropped };
 }
 
+function teamsSectionHasProse(sectionLines) {
+  const teamHeader = /^### Team:\s*.*?(?:\s*\([a-z0-9][a-z0-9-]{1,39}\))?\s*$/;
+  const teamField = /^(Mandate|Members|Review|Loop|Hands to|Depends on):/;
+  let inTeam = false;
+  for (const line of sectionLines) {
+    if (!line.trim() || line === '## Teams' || line === TEAM_POLICY_LINE) continue;
+    if (teamHeader.test(line)) {
+      inTeam = true;
+      continue;
+    }
+    if (inTeam && teamField.test(line)) continue;
+    return true;
+  }
+  return false;
+}
+
 /**
  * Renders the full ## Teams Markdown section from a Layout JSON object.
+ * Grammar: the fixed first line is followed by team blocks in this order:
+ * Mandate, Members, Review, Loop, Hands to, and Depends on. An absent
+ * value renders as "none". Every field is single-line, and dash characters
+ * are replaced with a plain hyphen. parsePlanTeams reads only this shape.
  * Returns a complete Markdown string ending with a single newline.
  */
 export function renderTeamsSection(layout) {
@@ -1163,11 +1196,13 @@ export function renderTeamsSection(layout) {
   for (let i = 0; i < teams.length; i++) {
     const team = teams[i];
     const teamId = team.id || `team-${i + 1}`;
-    const teamName = asciiTeamText(team.name || teamId);
+    const teamName = singleLineTeamText(team.name || teamId).trim();
     const headerTitle = teamName === teamId ? teamName : `${teamName} (${teamId})`;
     lines.push(`### Team: ${headerTitle}`);
 
-    const mandateText = team.mandate && team.mandate.trim() ? asciiTeamText(team.mandate.trim()) : 'none';
+    const mandateText = team.mandate && String(team.mandate).trim()
+      ? singleLineTeamText(team.mandate.trim())
+      : 'none';
     lines.push(`Mandate: ${mandateText}`);
 
     const membersText =
@@ -1189,7 +1224,7 @@ export function renderTeamsSection(layout) {
       const judgeEffort = team.loop.judge.effort || 'high';
       judgeText = `${runtimeLabelFor(judgeModel)}/${labelFor(team.loop.judge.modelId)} ${DOT} ${judgeEffort}`;
     }
-    const stopOnText = team.loop?.stopOn ? asciiTeamText(team.loop.stopOn) : 'none';
+    const stopOnText = team.loop?.stopOn ? singleLineTeamText(team.loop.stopOn).trim() : 'none';
     const roundWord = maxRounds === 1 ? 'round' : 'rounds';
     lines.push(`Loop: max ${maxRounds} ${roundWord}; judge: ${judgeText}; stop on: ${stopOnText}`);
 
@@ -1261,15 +1296,6 @@ export function parsePlanTeams(planText) {
       let rawName = match ? (match[1] || '').trim() : '';
       let rawId = match && match[2] ? match[2].trim() : '';
 
-      if (!rawId && rawName.includes(':')) {
-        const parts = rawName.split(':');
-        const candidateId = parts[0].trim().toLowerCase();
-        if (/^[a-z0-9][a-z0-9-]{1,39}$/.test(candidateId)) {
-          rawId = candidateId;
-          rawName = parts.slice(1).join(':').trim();
-        }
-      }
-
       teamHeaders.push({
         lineIndex: i,
         name: rawName,
@@ -1279,9 +1305,27 @@ export function parsePlanTeams(planText) {
   }
 
   const teams = [];
+  const seenTeamIds = new Set();
   for (let h = 0; h < teamHeaders.length; h++) {
     const current = teamHeaders[h];
     const boundary = h + 1 < teamHeaders.length ? teamHeaders[h + 1].lineIndex : regionEnd;
+
+    const headerId = current.id || current.name
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    if (headerId && seenTeamIds.has(headerId)) {
+      warnings.push({
+        code: 'team-duplicate-id',
+        teamId: headerId,
+        message: `Duplicate team id "${headerId}" was ignored; the first team block was kept.`,
+        toString() {
+          return `team-duplicate-id: ${this.message}`;
+        },
+      });
+      continue;
+    }
+    if (headerId) seenTeamIds.add(headerId);
 
     let mandate = '';
     let members = [];
@@ -1298,18 +1342,6 @@ export function parsePlanTeams(planText) {
       if (fenced[i]) continue;
       const line = lines[i].trim();
       if (!line) continue;
-
-      const idMatch = /^Id:\s*([a-z0-9][a-z0-9-]{1,39})\s*$/i.exec(line);
-      if (idMatch) {
-        explicitId = idMatch[1].toLowerCase();
-        continue;
-      }
-
-      const nameMatch = /^Name:\s*(.+)$/i.exec(line);
-      if (nameMatch) {
-        explicitName = nameMatch[1].trim();
-        continue;
-      }
 
       const mandateMatch = /^Mandate:\s*(.*)$/i.exec(line);
       if (mandateMatch) {
@@ -1352,23 +1384,6 @@ export function parsePlanTeams(planText) {
           const stopVal = stopOnMatch[1].trim();
           stopOn = stopVal.toLowerCase() === 'none' ? null : stopVal;
         }
-        continue;
-      }
-
-      const loopRoundsMatch = /^Loop max rounds:\s*(\d+)/i.exec(line);
-      if (loopRoundsMatch) {
-        maxRounds = parseInt(loopRoundsMatch[1], 10);
-        continue;
-      }
-      const loopJudgeMatch = /^Loop judge:\s*(.*)$/i.exec(line);
-      if (loopJudgeMatch) {
-        judge = extractReviewerModel(loopJudgeMatch[1].trim());
-        continue;
-      }
-      const loopStopMatch = /^Loop stop on:\s*(.*)$/i.exec(line);
-      if (loopStopMatch) {
-        const stopVal = loopStopMatch[1].trim();
-        stopOn = stopVal.toLowerCase() === 'none' ? null : stopVal;
         continue;
       }
 
@@ -1584,6 +1599,7 @@ export function renderLanesPatch(existingPlanText, layout) {
     unresolved: [],
     teamsRewritten: false,
     teamMembersDropped: [],
+    teamsProseDropped: false,
   };
   const editRanges = [];
 
@@ -1609,6 +1625,7 @@ export function renderLanesPatch(existingPlanText, layout) {
     if (teamsHeadingIndex !== -1) {
       const teamsRegionEnd = nextTopHeadingAfter(teamsHeadingIndex + 1);
       const existingSectionLines = lines.slice(teamsHeadingIndex, teamsRegionEnd);
+      report.teamsProseDropped = teamsSectionHasProse(existingSectionLines);
       if (!sameLines(existingSectionLines, replacementLines)) {
         editRanges.push({
           label: 'Teams section',

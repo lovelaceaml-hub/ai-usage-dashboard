@@ -3,7 +3,7 @@ import assert from 'node:assert';
 
 import { TEAM_DEFAULTS, makeTeam } from '../dashboard/lane-planner/catalog.js';
 import { checkLayout } from '../dashboard/lane-planner/rules.js';
-import { parsePlanTeams } from '../dashboard/lane-planner/generator.js';
+import { parsePlanTeams, renderTeamsSection } from '../dashboard/lane-planner/generator.js';
 
 const EM_DASH = String.fromCharCode(0x2014);
 const EN_DASH = String.fromCharCode(0x2013);
@@ -33,7 +33,7 @@ test('makeTeam returns a fully defaulted team object and never mutates its argum
   assert.deepStrictEqual(team.review, { modelId: 'sonnet-5', effort: 'high' });
   assert.strictEqual(team.loop.maxRounds, 3);
   assert.strictEqual(team.loop.judge, null);
-  assert.strictEqual(team.loop.stopOn, 'the landing review returns PASS');
+  assert.strictEqual(team.loop.stopOn, null);
   assert.deepStrictEqual(team.handsTo, []);
   assert.deepStrictEqual(team.dependsOn, []);
 
@@ -75,6 +75,28 @@ test('makeTeam respects explicitly provided partial fields', () => {
   assert.deepStrictEqual(team.handsTo, ['integration']);
   assert.deepStrictEqual(team.dependsOn, ['recon']);
   assert.strictEqual(team.customField, 'preserved');
+});
+
+test('makeTeam leaves a bare loop unset and fills stopOn only for a judged loop', () => {
+  const bare = makeTeam({ id: 'bare', name: 'Bare' });
+  assert.deepStrictEqual(bare.loop, {
+    maxRounds: TEAM_DEFAULTS.maxRounds,
+    judge: null,
+    stopOn: null,
+  });
+  const bareWarnings = checkLayout({ lanes: [], teams: [bare] }, {});
+  assert.ok(!bareWarnings.some((warning) => warning.code === 'team-loop-half-set'));
+
+  const judged = makeTeam({
+    id: 'judged',
+    name: 'Judged',
+    loop: { judge: { modelId: 'opus-5', effort: 'high' } },
+  });
+  assert.strictEqual(judged.loop.stopOn, TEAM_DEFAULTS.stopOn);
+  assert.strictEqual(
+    makeTeam({ id: 'unjudged', loop: { stopOn: '' } }).loop.stopOn,
+    null
+  );
 });
 
 test('checkLayout fires team-empty when a team has no members', () => {
@@ -376,4 +398,54 @@ test('parsePlanTeams produces a team-nested warning for a #### header inside ## 
   assert.ok(nestedWarning, 'expected team-nested warning');
   assert.match(nestedWarning.message, /Subteam/);
   assertNoEmOrEnDash(nestedWarning.message, 'team-nested message');
+});
+
+test('team fields collapse embedded newlines during rendering and parse back as one line', () => {
+  const mandate = 'ship the skeleton\nthen verify the landing review';
+  const text = renderTeamsSection({
+    lanes: [{ id: 'L0', modelId: 'sonnet-5' }],
+    teams: [{
+      id: 'build',
+      name: 'Build',
+      mandate,
+      members: ['L0'],
+      review: null,
+      loop: { maxRounds: 3, judge: null, stopOn: null },
+      handsTo: [],
+      dependsOn: [],
+    }],
+  });
+  assert.ok(text.includes('Mandate: ship the skeleton then verify the landing review'));
+  assert.deepStrictEqual(parsePlanTeams(text).teams[0].mandate, 'ship the skeleton then verify the landing review');
+});
+
+test('parsePlanTeams ignores unrecognised team prose and keeps the first duplicate id', () => {
+  const text = [
+    '## Teams',
+    '',
+    '### Team: First (build)',
+    'Mandate: first mandate',
+    'Unrecognised note that is not a team field',
+    'Members: L0',
+    'Review: none',
+    'Loop: max 3 rounds; judge: none; stop on: none',
+    'Hands to: none',
+    'Depends on: none',
+    '',
+    '### Team: Second (build)',
+    'Mandate: second mandate',
+    'Members: L1',
+    'Review: none',
+    'Loop: max 3 rounds; judge: none; stop on: none',
+    'Hands to: none',
+    'Depends on: none',
+    '',
+    '## Lanes',
+  ].join('\n');
+  const parsed = parsePlanTeams(text);
+  assert.deepStrictEqual(parsed.teams.map((team) => team.id), ['build']);
+  assert.strictEqual(parsed.teams[0].mandate, 'first mandate');
+  const duplicateWarning = parsed.warnings.find((warning) => warning.code === 'team-duplicate-id');
+  assert.ok(duplicateWarning);
+  assert.strictEqual(duplicateWarning.teamId, 'build');
 });

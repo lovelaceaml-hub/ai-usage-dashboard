@@ -2195,7 +2195,7 @@ test('layoutFromParsedPlan creates an update mode Layout JSON object preserving 
     existingPlanPath: targetPath,
   });
 
-  assert.strictEqual(reconstructed.schemaVersion, 1);
+  assert.strictEqual(reconstructed.schemaVersion, 2);
   assert.strictEqual(reconstructed.mode, 'update');
   assert.strictEqual(reconstructed.title, 'Custom Title');
   assert.strictEqual(reconstructed.planId, 'round-trip-test');
@@ -2807,6 +2807,20 @@ test('parsePlanLanes then layoutFromParsedPlan then renderLanesPatch keeps a wri
 
   const { text } = renderLanesPatch(existingText, layout);
 
+  const withoutTeamsSection = (value) => {
+    const lines = value.split('\n');
+    const start = lines.findIndex((line) => line === '## Teams');
+    if (start === -1) return value;
+    let end = lines.length;
+    for (let i = start + 1; i < lines.length; i++) {
+      if (/^## /.test(lines[i])) {
+        end = i;
+        break;
+      }
+    }
+    return [...lines.slice(0, start), ...lines.slice(end)].join('\n');
+  };
+
   // Before the fix this line was rewritten to "independent=none",
   // dropping the plan's agreed independent reviewer even though
   // nothing was actually edited.
@@ -2815,7 +2829,11 @@ test('parsePlanLanes then layoutFromParsedPlan then renderLanesPatch keeps a wri
       'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=Claude/Opus 5 · high'
     )
   );
-  assert.strictEqual(text, existingText);
+  assert.strictEqual(withoutTeamsSection(text), withoutTeamsSection(existingText));
+  assert.strictEqual(
+    text.match(/^Reviewers:.*$/m)?.[0],
+    existingText.match(/^Reviewers:.*$/m)?.[0]
+  );
 });
 
 test('parsePlanLanes derives a writer\'s reviewer from DEFAULTS when the controller line names no model and the Review: field says controller', () => {
@@ -3063,25 +3081,17 @@ test('migrateLayout migrates a real v1 saved layout to v2, asserting no lane is 
   assert.strictEqual(v1Layout.schemaVersion, 1);
   assert.strictEqual(v1Layout.teams, undefined);
 
-  assert.strictEqual(migrated.teams.length, 2);
+  assert.strictEqual(migrated.teams.length, 1);
   const allLanesTeam = migrated.teams.find((t) => t.id === 'all-lanes');
-  const integrationTeam = migrated.teams.find((t) => t.id === 'integration');
   assert.ok(allLanesTeam, 'expected all-lanes team');
-  assert.ok(integrationTeam, 'expected integration team');
   assert.strictEqual(allLanesTeam.name, 'All lanes');
-  assert.strictEqual(integrationTeam.name, 'Integration');
 
   assert.strictEqual(migrated.lanes.length, originalLanesCount);
 
   for (const lane of migrated.lanes) {
     assert.ok(lane.teamId, `lane ${lane.id} is missing teamId`);
-    if (lane.role === 'integration') {
-      assert.strictEqual(lane.teamId, 'integration');
-      assert.ok(integrationTeam.members.includes(lane.id));
-    } else {
-      assert.strictEqual(lane.teamId, 'all-lanes');
-      assert.ok(allLanesTeam.members.includes(lane.id));
-    }
+    assert.strictEqual(lane.teamId, 'all-lanes');
+    assert.ok(allLanesTeam.members.includes(lane.id));
   }
 
   assert.strictEqual(migrated.title, v1Layout.title);
@@ -3097,6 +3107,18 @@ test('migrateLayout migrates a real v1 saved layout to v2, asserting no lane is 
   assert.deepStrictEqual(l1Migrated.reviewer, l1Orig.reviewer);
   assert.strictEqual(l1Migrated.title, l1Orig.title);
   assertNoEmOrEnDash(JSON.stringify(migrated), 'migrated v1 layout');
+});
+
+test('migrateLayout creates both default teams for the integration fixture', () => {
+  const planText = readFileSync(REAL_PLAN_FIXTURE, 'utf8');
+  const parsed = parsePlanLanes(planText);
+  const layout = layoutFromParsedPlan(parsed, {
+    planId: 'fixture-integration',
+    targetDocsDir: '/Users/anthony/Projects/docs',
+  });
+  const migrated = migrateLayout(layout);
+  assert.deepStrictEqual(migrated.teams.map((team) => team.id), ['all-lanes', 'integration']);
+  assert.ok(migrated.teams.find((team) => team.id === 'integration').members.includes('L5'));
 });
 
 test('migrateLayout migrates a layout parsed from the real Lane Planner plan copy, asserting no lane is lost and every lane has exactly one teamId', () => {
@@ -3303,7 +3325,63 @@ test('migrateLayout creates only the default teams required by the lanes, includ
     lanes: [{ id: 'L0', role: 'writer' }, { id: 'L1', role: 'integration' }],
   });
   assert.deepStrictEqual(withIntegration.teams.map((team) => team.id), ['all-lanes', 'integration']);
+  const integrationOnly = migrateLayout({
+    schemaVersion: 1,
+    lanes: [{ id: 'L1', role: 'integration' }],
+  });
+  assert.deepStrictEqual(integrationOnly.teams.map((team) => team.id), ['integration']);
   assert.deepStrictEqual(migrateLayout(null).teams.map((team) => team.id), ['all-lanes']);
+});
+
+test('migrateLayout is idempotent for a v2 layout with two non-default teams and does not mutate input', () => {
+  const input = {
+    schemaVersion: 2,
+    title: 'Idempotent teams',
+    planId: 'idempotent-teams',
+    targetDocsDir: '/Users/anthony/Projects/docs',
+    mode: 'update',
+    runner: 'coordinator',
+    coordinator: { modelId: 'fable-5-1' },
+    teams: [
+      {
+        id: 'build',
+        name: 'Build',
+        mandate: 'ship the build',
+        members: ['L0'],
+        review: { modelId: 'sonnet-5', effort: 'high' },
+        loop: {
+          maxRounds: 2,
+          judge: { modelId: 'opus-5', effort: 'high' },
+          stopOn: 'tests pass',
+        },
+        handsTo: ['verify'],
+        dependsOn: [],
+      },
+      {
+        id: 'verify',
+        name: 'Verify',
+        mandate: 'verify the result',
+        members: ['L1'],
+        review: { modelId: 'opus-5', effort: 'high' },
+        loop: {
+          maxRounds: 1,
+          judge: { modelId: 'sonnet-5', effort: 'high' },
+          stopOn: 'review passes',
+        },
+        handsTo: [],
+        dependsOn: ['build'],
+      },
+    ],
+    lanes: [
+      { id: 'L0', role: 'writer', modelId: 'sonnet-5', teamId: 'build' },
+      { id: 'L1', role: 'critic', modelId: 'opus-5', teamId: 'verify' },
+    ],
+  };
+  const before = JSON.parse(JSON.stringify(input));
+  const once = migrateLayout(input);
+  const twice = migrateLayout(once);
+  assert.deepStrictEqual(twice, once);
+  assert.deepStrictEqual(input, before);
 });
 
 test('layoutFromParsedPlan returns v2 teams, preserves team policy fields, and assigns every lane once', () => {
@@ -3378,6 +3456,7 @@ test('renderLanesPatch reports dropped team members and tracks identical versus 
   const existing = `# Teams\n\n${section}\n\n## Lanes\n\nRunner: coordinator\n`;
   const identical = renderLanesPatch(existing, baseLayout);
   assert.strictEqual(identical.report.teamsRewritten, false);
+  assert.strictEqual(identical.report.teamsProseDropped, false);
   assert.deepStrictEqual(identical.report.teamMembersDropped, []);
   assert.strictEqual(identical.text, existing);
 
@@ -3395,6 +3474,11 @@ test('renderLanesPatch reports dropped team members and tracks identical versus 
   assert.deepStrictEqual(dropped.report.teamMembersDropped, ['L1']);
   assert.match(dropped.text, /Members: L0/);
   assert.doesNotMatch(dropped.text, /Members: L0, L1/);
+
+  const withProse = existing.replace('### Team: Build (build)', 'A hand-written sentence that must be dropped.\n\n### Team: Build (build)');
+  const proseResult = renderLanesPatch(withProse, baseLayout);
+  assert.strictEqual(proseResult.report.teamsProseDropped, true);
+  assert.ok(!proseResult.text.includes('A hand-written sentence that must be dropped.'));
 });
 
 test('renderNewPlan and parsePlanTeams round trip the fixed Teams policy line without parsing it as a team', () => {

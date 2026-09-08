@@ -214,11 +214,20 @@ export function makeTeam(partial = {}) {
     review = { ...TEAM_DEFAULTS.review };
   }
 
-  const loopPartial = p.loop || {};
+  const loopPartial = p.loop && typeof p.loop === 'object' ? p.loop : null;
+  const judge = loopPartial?.judge ? { ...loopPartial.judge } : null;
+  const suppliedStopOn = loopPartial?.stopOn;
+  const emptyStopOn = suppliedStopOn == null ||
+    (typeof suppliedStopOn === 'string' && suppliedStopOn.trim() === '');
+  const stopOn = !loopPartial
+    ? null
+    : judge
+      ? (emptyStopOn ? TEAM_DEFAULTS.stopOn : suppliedStopOn)
+      : (emptyStopOn ? null : suppliedStopOn);
   const loop = {
-    maxRounds: loopPartial.maxRounds ?? TEAM_DEFAULTS.maxRounds,
-    judge: loopPartial.judge ? { ...loopPartial.judge } : null,
-    stopOn: 'stopOn' in loopPartial ? loopPartial.stopOn : TEAM_DEFAULTS.stopOn,
+    maxRounds: loopPartial?.maxRounds ?? TEAM_DEFAULTS.maxRounds,
+    judge,
+    stopOn,
   };
 
   return {
