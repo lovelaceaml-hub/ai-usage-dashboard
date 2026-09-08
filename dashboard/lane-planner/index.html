@@ -61,7 +61,14 @@
     </section>
 
     <section class="lp-board" id="lane-board" aria-label="Lane columns"></section>
-    <div class="lp-chart-container" id="team-chart-container" aria-label="Team chart" hidden></div>
+    <div id="team-chart-view" hidden>
+      <div class="lp-chart-mode" id="team-chart-mode" role="group" aria-label="Chart mode">
+        <span class="lp-tray__label">Chart mode</span>
+        <button type="button" id="chart-mode-planned" aria-pressed="true">Planned</button>
+        <button type="button" id="chart-mode-live" aria-pressed="false">Live</button>
+      </div>
+      <div class="lp-chart-container" id="team-chart-container" aria-label="Team chart" hidden></div>
+    </div>
 
     <section class="lp-preview" aria-label="Generated plan preview">
       <div class="lp-preview__head">
@@ -130,6 +137,12 @@
             <input type="checkbox" id="write-title-differs-ack">
             I understand these lanes will be rewritten
           </label>
+        </div>
+        <div id="write-teams-prose-warning" class="lp-overwrite-warning" hidden role="alert">
+          <p class="lp-tray__label">Warnings</p>
+          <ul class="lp-report-list" id="write-teams-prose-warning-list">
+            <li class="lp-overwrite-warning__text">The Teams section in the file contained text outside the generated format and will be replaced.</li>
+          </ul>
         </div>
         <pre id="write-preview-pre" hidden></pre>
         <div id="write-report" hidden>

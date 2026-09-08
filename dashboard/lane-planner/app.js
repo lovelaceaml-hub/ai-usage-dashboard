@@ -39,11 +39,11 @@ function makeTeam(partial) {
     members: Array.isArray(p.members) ? [...p.members] : [],
     review: p.review === null
       ? null
-      : (p.review ? { modelId: p.review.modelId, effort: p.review.effort || 'high' } : { modelId: 'sonnet-5', effort: 'high' }),
+      : (p.review ? { modelId: p.review.modelId, effort: p.review.effort || 'high' } : null),
     loop: {
-      maxRounds: p.loop && typeof p.loop.maxRounds === 'number' ? p.loop.maxRounds : TEAM_DEFAULTS.maxRounds,
+      maxRounds: p.loop && typeof p.loop.maxRounds === 'number' ? p.loop.maxRounds : 3,
       judge: p.loop && p.loop.judge ? { modelId: p.loop.judge.modelId, effort: p.loop.judge.effort || 'high' } : null,
-      stopOn: p.loop && p.loop.stopOn != null ? String(p.loop.stopOn) : TEAM_DEFAULTS.stopOn,
+      stopOn: p.loop && p.loop.stopOn != null ? String(p.loop.stopOn) : null,
     },
     handsTo: Array.isArray(p.handsTo) ? p.handsTo.filter((id) => id !== p.id) : [],
     dependsOn: Array.isArray(p.dependsOn) ? p.dependsOn.filter((id) => id !== p.id) : [],
@@ -82,9 +82,9 @@ function migrateLayout(layout) {
     name: 'All lanes',
     mandate: '',
     members: nonIntegrationLanes.map((lane) => lane.id),
-    review: { modelId: 'sonnet-5', effort: 'high' },
-    loop: { maxRounds: 3, judge: null, stopOn: 'the landing review returns PASS' },
-    handsTo: ['integration'],
+    review: null,
+    loop: { maxRounds: 3, judge: null, stopOn: null },
+    handsTo: [],
     dependsOn: [],
   };
   const teamInt = {
@@ -93,13 +93,15 @@ function migrateLayout(layout) {
     mandate: '',
     members: integrationLanes.map((lane) => lane.id),
     review: null,
-    loop: { maxRounds: 3, judge: null, stopOn: 'the landing review returns PASS' },
+    loop: { maxRounds: 3, judge: null, stopOn: null },
     handsTo: [],
-    dependsOn: ['all-lanes'],
+    dependsOn: [],
   };
   for (const lane of nonIntegrationLanes) lane.teamId = 'all-lanes';
   for (const lane of integrationLanes) lane.teamId = 'integration';
-  l.teams = [teamAll, teamInt];
+  l.teams = [];
+  if (nonIntegrationLanes.length > 0 || lanes.length === 0) l.teams.push(teamAll);
+  if (integrationLanes.length > 0) l.teams.push(teamInt);
   l.lanes = lanes;
   return l;
 }
@@ -111,9 +113,27 @@ function parsePlanTeams(planText) {
   const teams = [];
   const warnings = [];
   if (!planText || typeof planText !== 'string') return { teams, warnings };
+  const sectionMatch = /(?:^|\n)##\s+Teams\b[ \t]*\n?([\s\S]*?)(?=\n##\s+|$)/i.exec(planText);
+  const teamsText = sectionMatch ? sectionMatch[1] : '';
   const teamHeaderRegex = /^### Team:\s*(.+)$/gm;
+  let inTeams = true;
+  const lines = teamsText.split('\n');
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^##\s+Teams\b/i.test(trimmed)) {
+      inTeams = true;
+      continue;
+    }
+    if (inTeams && /^##\s+/.test(trimmed) && !/^###/.test(trimmed)) {
+      inTeams = false;
+      continue;
+    }
+    if (inTeams && /^####\s+/.test(trimmed)) {
+      warnings.push(`team-nested: nested heading is not part of the generated Teams format: ${trimmed}`);
+    }
+  }
   let match;
-  while ((match = teamHeaderRegex.exec(planText)) !== null) {
+  while ((match = teamHeaderRegex.exec(teamsText)) !== null) {
     const name = match[1].trim();
     const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'team';
     teams.push({
@@ -126,6 +146,11 @@ function parsePlanTeams(planText) {
       handsTo: [],
       dependsOn: [],
     });
+  }
+  const seenIds = new Set();
+  for (const team of teams) {
+    if (seenIds.has(team.id)) warnings.push(`team-duplicate-id: duplicate team id "${team.id}"`);
+    seenIds.add(team.id);
   }
   return { teams, warnings };
 }
@@ -173,6 +198,7 @@ export function mountTeamChart(container, options) {
 
 let runViewInstance = null;
 let chartInstance = null;
+let chartMode = 'planned';
 
 export function getRunViewInstance() {
   return runViewInstance;
@@ -182,6 +208,10 @@ export function getChartInstance() {
   return chartInstance;
 }
 
+export function setChartInstanceForTests(instance) {
+  chartInstance = instance;
+}
+
 /** Coordinator ruling (2026-09-06 plan critique, run view mount contract):
  * mountRunView's defaultRunTreePath is `<targetDocsDir>/runs/<planId>` when
  * the page has both, else null. Pure so boot()'s wiring is unit testable
@@ -189,6 +219,12 @@ export function getChartInstance() {
 export function computeDefaultRunTreePath(targetDocsDir, planId) {
   if (!targetDocsDir || !planId) return null;
   return `${targetDocsDir}/runs/${planId}`;
+}
+
+export function getRunTreePath() {
+  const input = document.getElementById('run-tree-path-input');
+  const typedPath = input && typeof input.value === 'string' ? input.value.trim() : '';
+  return typedPath || computeDefaultRunTreePath(state.targetDocsDir, state.planId);
 }
 
 // ---------------------------------------------------------------------
@@ -408,6 +444,12 @@ function focusKeyAncestorOf(key) {
   // button that opens/closes the panel.
   if (key === 'layouts-save') return 'layouts-toggle';
 
+  // Team cards are removed as whole records. Any focused team control must
+  // move to the next surviving team's first control, then to Add team.
+  if (/^team-[^:]+:/.test(key)) {
+    return 'teams-next-card';
+  }
+
   return null;
 }
 
@@ -454,6 +496,14 @@ export function resolveFocusKey(key, presentKeys) {
         if (/^layouts-load:/.test(k) && !PRESET_LOAD_KEYS.has(k)) return k;
       }
       candidate = 'layouts-save';
+      continue;
+    }
+    if (candidate === 'teams-next-card') {
+      for (const k of keySet) {
+        if (/^team-name:/.test(k)) return k;
+      }
+      if (has('add-team')) return 'add-team';
+      candidate = null;
       continue;
     }
     if (has(candidate)) return candidate;
@@ -2897,17 +2947,18 @@ export function renderTeamsStrip(layout, warnings) {
   const lanes = (layout && layout.lanes) || [];
 
   for (const team of teams) {
+    const teamState = state.teams.find((candidate) => candidate.id === team.id) || team;
     const teamMemberLanes = lanes.filter((l) => l.teamId === team.id || (team.members || []).includes(l.id));
     const teamWarnings = (warnings || []).filter((w) => w.teamId === team.id);
 
     const nameInput = el('input', {
       type: 'text',
-      value: team.name || '',
+      value: teamState.name || '',
       'aria-label': `Team ${team.name} name`,
       'data-focus-key': `team-name:${team.id}`,
       onclick: (ev) => ev.stopPropagation(),
       oninput: (ev) => {
-        team.name = ev.target.value;
+        teamState.name = ev.target.value;
         renderPreview();
       },
       onchange: () => renderAll(),
@@ -2915,18 +2966,18 @@ export function renderTeamsStrip(layout, warnings) {
 
     const mandateInput = el('input', {
       type: 'text',
-      value: team.mandate || '',
+      value: teamState.mandate || '',
       placeholder: 'e.g. Core features',
       'aria-label': `Team ${team.name} mandate`,
       'data-focus-key': `team-mandate:${team.id}`,
       onclick: (ev) => ev.stopPropagation(),
       oninput: (ev) => {
-        team.mandate = ev.target.value;
+        teamState.mandate = ev.target.value;
         renderPreview();
       },
     });
 
-    const currentReviewModel = team.review ? team.review.modelId : '';
+    const currentReviewModel = teamState.review ? teamState.review.modelId : '';
     const reviewModelSelect = el('select', {
       'aria-label': `Team ${team.name} review model`,
       'data-focus-key': `team-review-model:${team.id}`,
@@ -2934,12 +2985,12 @@ export function renderTeamsStrip(layout, warnings) {
       onchange: (ev) => {
         const val = ev.target.value;
         if (!val) {
-          team.review = null;
+          teamState.review = null;
         } else {
           const m = modelById(val);
-          team.review = {
+          teamState.review = {
             modelId: val,
-            effort: team.review && m && m.efforts.includes(team.review.effort) ? team.review.effort : defaultEffortFor(m),
+            effort: teamState.review && m && m.efforts.includes(teamState.review.effort) ? teamState.review.effort : defaultEffortFor(m),
           };
         }
         renderAll();
@@ -2953,19 +3004,19 @@ export function renderTeamsStrip(layout, warnings) {
       })),
     ]);
 
-    const reviewEffortSelect = team.review ? el('select', {
+    const reviewEffortSelect = teamState.review ? el('select', {
       'aria-label': `Team ${team.name} review effort`,
       'data-focus-key': `team-review-effort:${team.id}`,
       onclick: (ev) => ev.stopPropagation(),
       onchange: (ev) => {
-        if (team.review) {
-          team.review.effort = ev.target.value;
+        if (teamState.review) {
+          teamState.review.effort = ev.target.value;
           renderAll();
         }
       },
-    }, (modelById(team.review.modelId)?.efforts || ['high', 'medium', 'low']).map((eff) => el('option', {
+    }, (modelById(teamState.review.modelId)?.efforts || ['high', 'medium', 'low']).map((eff) => el('option', {
       value: eff,
-      selected: eff === team.review.effort ? true : undefined,
+      selected: eff === teamState.review.effort ? true : undefined,
       text: eff,
     }))) : null;
 
@@ -2973,34 +3024,38 @@ export function renderTeamsStrip(layout, warnings) {
       type: 'number',
       min: '1',
       max: '12',
-      value: String(team.loop ? team.loop.maxRounds : 3),
+      value: String(teamState.loop ? teamState.loop.maxRounds : 3),
       'aria-label': `Team ${team.name} max rounds`,
       'data-focus-key': `team-loop-rounds:${team.id}`,
       onclick: (ev) => ev.stopPropagation(),
       oninput: (ev) => {
-        if (!team.loop) team.loop = { maxRounds: 3, judge: null, stopOn: '' };
+        if (!teamState.loop) teamState.loop = { maxRounds: 3, judge: null, stopOn: null };
         const val = parseInt(ev.target.value, 10);
-        team.loop.maxRounds = Math.min(12, Math.max(1, isNaN(val) ? 3 : val));
+        teamState.loop.maxRounds = Math.min(12, Math.max(1, isNaN(val) ? 3 : val));
         renderPreview();
       },
     });
 
-    const currentJudgeModel = team.loop && team.loop.judge ? team.loop.judge.modelId : '';
+    const currentJudgeModel = teamState.loop && teamState.loop.judge ? teamState.loop.judge.modelId : '';
     const judgeModelSelect = el('select', {
       'aria-label': `Team ${team.name} judge model`,
       'data-focus-key': `team-judge-model:${team.id}`,
       onclick: (ev) => ev.stopPropagation(),
       onchange: (ev) => {
         const val = ev.target.value;
-        if (!team.loop) team.loop = { maxRounds: 3, judge: null, stopOn: '' };
+        if (!teamState.loop) teamState.loop = { maxRounds: 3, judge: null, stopOn: null };
         if (!val) {
-          team.loop.judge = null;
+          teamState.loop.judge = null;
         } else {
           const m = modelById(val);
-          team.loop.judge = {
+          const shouldFillStopOn = !String(teamState.loop.stopOn || '').trim();
+          teamState.loop.judge = {
             modelId: val,
-            effort: team.loop.judge && m && m.efforts.includes(team.loop.judge.effort) ? team.loop.judge.effort : defaultEffortFor(m),
+            effort: teamState.loop.judge && m && m.efforts.includes(teamState.loop.judge.effort) ? teamState.loop.judge.effort : defaultEffortFor(m),
           };
+          if (shouldFillStopOn) {
+            teamState.loop.stopOn = TEAM_DEFAULTS.stopOn || 'the landing review returns PASS';
+          }
         }
         renderAll();
       },
@@ -3013,32 +3068,32 @@ export function renderTeamsStrip(layout, warnings) {
       })),
     ]);
 
-    const judgeEffortSelect = team.loop && team.loop.judge ? el('select', {
+    const judgeEffortSelect = teamState.loop && teamState.loop.judge ? el('select', {
       'aria-label': `Team ${team.name} judge effort`,
       'data-focus-key': `team-judge-effort:${team.id}`,
       onclick: (ev) => ev.stopPropagation(),
       onchange: (ev) => {
-        if (team.loop && team.loop.judge) {
-          team.loop.judge.effort = ev.target.value;
+        if (teamState.loop && teamState.loop.judge) {
+          teamState.loop.judge.effort = ev.target.value;
           renderAll();
         }
       },
-    }, (modelById(team.loop.judge.modelId)?.efforts || ['high', 'medium', 'low']).map((eff) => el('option', {
+    }, (modelById(teamState.loop.judge.modelId)?.efforts || ['high', 'medium', 'low']).map((eff) => el('option', {
       value: eff,
-      selected: eff === team.loop.judge.effort ? true : undefined,
+      selected: eff === teamState.loop.judge.effort ? true : undefined,
       text: eff,
     }))) : null;
 
     const stopOnInput = el('input', {
       type: 'text',
-      value: (team.loop && team.loop.stopOn) || '',
+      value: (teamState.loop && teamState.loop.stopOn) || '',
       placeholder: 'e.g. the landing review returns PASS',
       'aria-label': `Team ${team.name} stop condition`,
       'data-focus-key': `team-stop-on:${team.id}`,
       onclick: (ev) => ev.stopPropagation(),
       oninput: (ev) => {
-        if (!team.loop) team.loop = { maxRounds: 3, judge: null, stopOn: '' };
-        team.loop.stopOn = ev.target.value;
+        if (!teamState.loop) teamState.loop = { maxRounds: 3, judge: null, stopOn: null };
+        teamState.loop.stopOn = ev.target.value;
         renderPreview();
       },
     });
@@ -3048,12 +3103,39 @@ export function renderTeamsStrip(layout, warnings) {
       class: 'lp-btn lp-btn--danger lp-team-card__delete',
       'data-team-id': team.id,
       'data-focus-key': `team-delete:${team.id}`,
+      'aria-label': `Delete team ${teamState.name || team.id}`,
       disabled: state.teams.length <= 1 ? true : undefined,
       onclick: (ev) => {
         ev.stopPropagation();
         deleteTeam(team.id);
       },
     }, ['Delete']);
+
+    function edgeFieldset(label, fieldName) {
+      const otherTeams = state.teams.filter((other) => other.id !== teamState.id);
+      const selectedIds = new Set(Array.isArray(teamState[fieldName]) ? teamState[fieldName] : []);
+      return el('fieldset', { class: 'lp-team-card__edges' }, [
+        el('legend', { text: label }),
+        ...otherTeams.map((other) => el('label', { class: 'lp-team-card__edge-option' }, [
+          el('input', {
+            type: 'checkbox',
+            value: other.id,
+            checked: selectedIds.has(other.id) ? true : undefined,
+            'aria-label': `${label} ${other.name || other.id}`,
+            'data-focus-key': `team-${fieldName}:${teamState.id}:${other.id}`,
+            onclick: (ev) => ev.stopPropagation(),
+            onchange: (ev) => {
+              const ids = new Set(Array.isArray(teamState[fieldName]) ? teamState[fieldName] : []);
+              if (ev.target.checked) ids.add(other.id);
+              else ids.delete(other.id);
+              teamState[fieldName] = [...ids].filter((id) => id !== teamState.id);
+              renderAll();
+            },
+          }),
+          document.createTextNode(other.name || other.id),
+        ])),
+      ]);
+    }
 
     const memberSummary = teamMemberLanes.length > 0
       ? teamMemberLanes.map((l) => `${l.id} (${l.title || l.role})`).join(', ')
@@ -3097,6 +3179,8 @@ export function renderTeamsStrip(layout, warnings) {
           ...(judgeEffortSelect ? [judgeEffortSelect] : []),
         ]),
         el('div', { class: 'lp-field' }, [el('label', { text: 'Stop on' }), stopOnInput]),
+        edgeFieldset('Hands to', 'handsTo'),
+        edgeFieldset('Depends on', 'dependsOn'),
         el('div', { class: 'lp-team-card__actions' }, [deleteBtn]),
       ]),
       el('div', { class: 'lp-team-card__members' }, [
@@ -3111,13 +3195,16 @@ export function renderTeamsStrip(layout, warnings) {
 }
 
 export function addTeam(name) {
-  let counter = state.teams.length + 1;
-  let id = `team-${counter}`;
+  const requestedName = String(name || '').trim();
+  const teamName = requestedName || `Team ${state.teams.length + 1}`;
+  const slug = requestedName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'team';
+  const baseId = requestedName ? `team-${slug}` : 'team';
+  let id = baseId;
+  let counter = 2;
   while (state.teams.some((t) => t.id === id)) {
+    id = `${baseId}-${counter}`;
     counter += 1;
-    id = `team-${counter}`;
   }
-  const teamName = name || `Team ${counter}`;
   const team = makeTeam({ id, name: teamName });
   state.teams.push(team);
   renderAll();
@@ -3169,7 +3256,8 @@ export function handleChartLayoutChange(nextLayout) {
       } else {
         const slotUid = lane._slotUid || currentLayout.lanes.find((cl) => cl.id === lane.id)?._slotUid;
         if (slotUid) {
-          const slot = findSlot(slotUid);
+          const found = findSlot(slotUid);
+          const slot = found ? found.slot : null;
           if (slot && lane.teamId) {
             slot.teamId = lane.teamId;
           }
@@ -3193,6 +3281,7 @@ export function applyView(view) {
   const chartBtn = document.getElementById('view-toggle-chart');
   const boardEl = document.getElementById('lane-board');
   const chartEl = document.getElementById('team-chart-container');
+  const chartViewEl = document.getElementById('team-chart-view');
 
   if (boardBtn) {
     boardBtn.classList.toggle('is-active', currentView === 'board');
@@ -3216,7 +3305,29 @@ export function applyView(view) {
       chartEl.setAttribute('hidden', '');
     }
   }
+  if (chartViewEl) {
+    if (currentView === 'chart') chartViewEl.removeAttribute('hidden');
+    else chartViewEl.setAttribute('hidden', '');
+  }
   return currentView;
+}
+
+export function applyChartMode(mode) {
+  chartMode = mode === 'live' ? 'live' : 'planned';
+  for (const id of ['chart-mode-planned', 'chart-mode-live']) {
+    const button = document.getElementById(id);
+    if (button) button.setAttribute('aria-pressed', id === `chart-mode-${chartMode}` ? 'true' : 'false');
+  }
+  if (chartInstance && typeof chartInstance.setMode === 'function') {
+    chartInstance.setMode(chartMode);
+  }
+  return chartMode;
+}
+
+function initChartMode() {
+  applyChartMode('planned');
+  document.getElementById('chart-mode-planned')?.addEventListener('click', () => applyChartMode('planned'));
+  document.getElementById('chart-mode-live')?.addEventListener('click', () => applyChartMode('live'));
 }
 
 export function initView() {
@@ -3251,14 +3362,6 @@ function renderBoard() {
     warnings = checkLayout(layout, state.status) || [];
   } catch {
     warnings = [];
-  }
-  if (typeof rulesMod.checkTeamRules === 'function') {
-    try {
-      const teamWarnings = rulesMod.checkTeamRules(layout) || [];
-      warnings = warnings.concat(teamWarnings);
-    } catch {
-      // ignore
-    }
   }
 
   const board = document.getElementById('lane-board');
@@ -3341,11 +3444,6 @@ function renderAll() {
   try {
     warnings = checkLayout(layout, state.status) || [];
   } catch {}
-  if (typeof rulesMod.checkTeamRules === 'function') {
-    try {
-      warnings = warnings.concat(rulesMod.checkTeamRules(layout) || []);
-    } catch {}
-  }
   renderTeamsStrip(layout, warnings);
   renderPreview();
   if (chartInstance && typeof chartInstance.update === 'function') {
@@ -3859,7 +3957,10 @@ export function loadPlanIntoBoard(parsed, planText) {
     if (heading) heading.textContent = state.title || 'Lane Planner';
   }
 
-  const parsedTeamsResult = typeof parsePlanTeams === 'function' ? parsePlanTeams(planText) : { teams: [] };
+  const parsedTeamsResult = typeof parsePlanTeams === 'function' ? parsePlanTeams(planText) : { teams: [], warnings: [] };
+  const teamWarnings = parsedTeamsResult && Array.isArray(parsedTeamsResult.warnings) ? parsedTeamsResult.warnings : [];
+  parsed.warnings = [...(Array.isArray(parsed.warnings) ? parsed.warnings : []), ...teamWarnings];
+  state.writeDialog.importWarnings = [...parsed.warnings];
   const importedTeams = parsedTeamsResult && Array.isArray(parsedTeamsResult.teams) ? parsedTeamsResult.teams : [];
   const layoutToMigrate = {
     schemaVersion: importedTeams.length > 0 ? 2 : 1,
@@ -4201,6 +4302,7 @@ function initWriteDialog() {
   const titleDiffersWarningText = document.getElementById('write-title-differs-warning-text');
   const titleDiffersAckCheckbox = /** @type {HTMLInputElement} */ (document.getElementById('write-title-differs-ack'));
   const targetPathsLine = document.getElementById('write-target-paths-line');
+  const teamsProseWarning = document.getElementById('write-teams-prose-warning');
 
   // The full { path, title, lanes } records from the latest /plans fetch,
   // kept so the existing-plan select's change handler and the zero-lanes
@@ -4296,6 +4398,14 @@ function initWriteDialog() {
     // the title gate clearing on its own.
     previewBtn?.removeAttribute('disabled');
     return false;
+  }
+
+  function renderTeamsProseWarning(data) {
+    if (!teamsProseWarning) return;
+    const reportDropped = data && data.report && data.report.teamsProseDropped === true;
+    const dropped = Boolean(data && data.teamsProseDropped === true) || reportDropped;
+    if (dropped) teamsProseWarning.removeAttribute('hidden');
+    else teamsProseWarning.setAttribute('hidden', '');
   }
 
   /** Shared by every place that resets the dialog's results and needs to
@@ -4487,6 +4597,7 @@ function initWriteDialog() {
     if (titleDiffersWarning) titleDiffersWarning.setAttribute('hidden', '');
     if (titleDiffersWarningText) titleDiffersWarningText.textContent = '';
     if (titleDiffersAckCheckbox) titleDiffersAckCheckbox.checked = false;
+    if (teamsProseWarning) teamsProseWarning.setAttribute('hidden', '');
     if (targetPathsLine) { targetPathsLine.textContent = ''; targetPathsLine.setAttribute('hidden', ''); }
     disableConfirmButton();
     state.writeDialog.previewSha256 = null;
@@ -4560,6 +4671,7 @@ function initWriteDialog() {
     // against a previous preview must never carry forward and silently
     // clear a gate on this one, in either write mode.
     state.writeDialog.previewExists = !!data.exists;
+    renderTeamsProseWarning(data);
     state.writeDialog.overwriteAcked = false;
     if (overwriteAckCheckbox) overwriteAckCheckbox.checked = false;
     // Coordinator ruling (2026-09-06 plan critique, unresolved imports): the
@@ -4689,6 +4801,7 @@ function initWriteDialog() {
       return;
     }
     const data = res.json;
+    renderTeamsProseWarning(data);
     if (resultBox) {
       resultBox.removeAttribute('hidden');
       const ul = document.getElementById('write-result-paths');
@@ -4908,11 +5021,13 @@ async function boot() {
         getLayout: () => toApiLayout(buildLayout()),
         onLayoutChange: handleChartLayoutChange,
         fetchJson: runViewFetchJson,
+        getRunTreePath,
       });
     } catch {
       // Graceful isolation
     }
   }
+  initChartMode();
   // renderAll() -> renderBoard() already starts the countdown tick (see
   // restartCountdownTick) at the same COUNTDOWN_TICK_MS/60000 cadence as
   // pollStatus below - one interval per concern, both on the existing 60
@@ -4936,6 +5051,7 @@ export {
   state,
   makeSlot,
   findSlot,
+  parsePlanTeams,
   assignToSlot,
   defaultFallbackFor,
   loadPreset,

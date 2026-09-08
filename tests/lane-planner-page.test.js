@@ -2231,7 +2231,7 @@ function installWriteFlowDom() {
     'write-overwrite-warning-text', 'write-overwrite-ack', 'existing-plan-zero-lanes-warning',
     'load-plan-to-board-btn', 'load-plan-warnings', 'load-plan-warnings-list',
     'write-title-differs-warning', 'write-title-differs-warning-text', 'write-title-differs-ack',
-    'write-target-paths-line',
+    'write-target-paths-line', 'write-teams-prose-warning', 'write-teams-prose-warning-list',
   ]);
   const doc = {
     activeElement: null,
@@ -2719,3 +2719,274 @@ test('mountTeamChart options contract: accepts getLayout, onLayoutChange, and fe
   assert.throws(() => app.mountTeamChart(null), /container element is required/);
 });
 
+function installTeamRenderDom() {
+  const oldGet = globalThis.document.getElementById;
+  const oldCreate = globalThis.document.createElement;
+  const oldCreateText = globalThis.document.createTextNode;
+  const doc = globalThis.document;
+  const created = [];
+  const teamsList = {
+    innerHTML: '',
+    children: [],
+    appendChild(child) { this.children.push(child); return child; },
+  };
+  Object.defineProperty(teamsList, 'innerHTML', {
+    get() { return this._innerHTML || ''; },
+    set(value) { this._innerHTML = String(value); this.children = []; },
+  });
+  const makeNode = (tag) => {
+    const attrs = new Map();
+    const listeners = new Map();
+    const node = {
+      tagName: String(tag).toUpperCase(), value: '', checked: false, textContent: '', children: [],
+      classList: { toggle() {}, contains() { return false; } },
+      setAttribute(name, value) { attrs.set(name, String(value)); if (name === 'checked') node.checked = true; },
+      getAttribute(name) { return attrs.has(name) ? attrs.get(name) : null; },
+      removeAttribute(name) { attrs.delete(name); if (name === 'checked') node.checked = false; },
+      hasAttribute(name) { return attrs.has(name); },
+      appendChild(child) { node.children.push(child); return child; },
+      addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); },
+      focus() { doc.activeElement = node; },
+      async dispatch(type, event) {
+        const ev = event || { target: node, stopPropagation() {} };
+        for (const fn of listeners.get(type) || []) await fn(ev);
+      },
+    };
+    created.push(node);
+    return node;
+  };
+  const walk = (node, result = []) => {
+    for (const child of node.children || []) {
+      result.push(child);
+      walk(child, result);
+    }
+    return result;
+  };
+  doc.getElementById = (id) => id === 'teams-list' ? teamsList : null;
+  doc.createElement = (tag) => makeNode(tag);
+  doc.createTextNode = (text) => ({ textContent: String(text) });
+  doc.querySelectorAll = () => walk(teamsList).filter((node) => typeof node.getAttribute === 'function');
+  return {
+    teamsList,
+    nodes: () => walk(teamsList),
+    restore() {
+      doc.getElementById = oldGet;
+      doc.createElement = oldCreate;
+      doc.createTextNode = oldCreateText;
+      doc.querySelectorAll = () => [];
+    },
+  };
+}
+
+test('correction 1: chart lane moves update the real slot object and buildLayout teamId', async () => {
+  const app = await freshApp();
+  const slot = app.state.slots.critic[0];
+  app.assignToSlot(slot.uid, 'opus-5');
+  const target = app.addTeam('Critic Review');
+  const lane = app.buildLayout().lanes.find((item) => item._slotUid === slot.uid);
+  app.handleChartLayoutChange({ lanes: [{ id: lane.id, role: 'critic', teamId: target.id }] });
+  assert.equal(slot.teamId, target.id);
+  assert.equal(app.buildLayout().lanes.find((item) => item._slotUid === slot.uid).teamId, target.id);
+});
+
+test('correction 2: team parser warnings merge into parsed warnings and import warnings', async () => {
+  const app = await freshApp();
+  const markdown = '# Plan\n\n## Teams\n\n### Team: Alpha\n#### Extra heading\n\n## Lanes\n';
+  const parsed = { title: 'Plan', lanes: [], warnings: ['lane-warning'] };
+  const teamResult = app.parsePlanTeams(markdown);
+  assert.ok(teamResult.warnings.some((warning) => warning.startsWith('team-nested:')));
+  app.loadPlanIntoBoard(parsed, markdown);
+  assert.ok(parsed.warnings.some((warning) => warning.startsWith('team-nested:')));
+  assert.deepEqual(app.state.writeDialog.importWarnings, parsed.warnings);
+});
+
+test('correction 3: chart getRunTreePath prefers the input and otherwise computes the default', async () => {
+  const app = await freshApp();
+  const input = { value: '' };
+  const oldGet = globalThis.document.getElementById;
+  globalThis.document.getElementById = (id) => id === 'run-tree-path-input' ? input : null;
+  try {
+    app.state.targetDocsDir = '/docs';
+    app.state.planId = 'imported-plan';
+    assert.equal(app.getRunTreePath(), '/docs/runs/imported-plan');
+    input.value = '/docs/runs/typed-plan';
+    assert.equal(app.getRunTreePath(), '/docs/runs/typed-plan');
+  } finally {
+    globalThis.document.getElementById = oldGet;
+  }
+});
+
+test('correction 4: Chart mode buttons call chart.setMode and reflect aria-pressed', async () => {
+  const app = await freshApp();
+  const buttons = new Map([
+    ['chart-mode-planned', { attrs: new Map(), setAttribute(k, v) { this.attrs.set(k, String(v)); }, getAttribute(k) { return this.attrs.get(k); } }],
+    ['chart-mode-live', { attrs: new Map(), setAttribute(k, v) { this.attrs.set(k, String(v)); }, getAttribute(k) { return this.attrs.get(k); } }],
+  ]);
+  const oldGet = globalThis.document.getElementById;
+  globalThis.document.getElementById = (id) => buttons.get(id) || null;
+  const modes = [];
+  app.setChartInstanceForTests({ setMode(mode) { modes.push(mode); } });
+  try {
+    app.applyChartMode('planned');
+    app.applyChartMode('live');
+    assert.deepEqual(modes, ['planned', 'live']);
+    assert.equal(buttons.get('chart-mode-live').getAttribute('aria-pressed'), 'true');
+    assert.equal(buttons.get('chart-mode-planned').getAttribute('aria-pressed'), 'false');
+  } finally {
+    globalThis.document.getElementById = oldGet;
+  }
+});
+
+test('correction 5: team edge checkboxes update layout edges and deletion cleans them', async () => {
+  const app = await freshApp();
+  const dom = installTeamRenderDom();
+  try {
+    const alpha = app.addTeam('Alpha');
+    const beta = app.addTeam('Beta');
+    app.renderTeamsStrip(app.buildLayout(), []);
+    const hands = dom.nodes().find((node) => typeof node.getAttribute === 'function' && node.getAttribute('data-focus-key') === `team-handsTo:${alpha.id}:${beta.id}`);
+    assert.ok(hands, 'expected a Hands to checkbox for the other team');
+    hands.checked = true;
+    await hands.dispatch('change');
+    assert.deepEqual(app.buildLayout().teams.find((team) => team.id === alpha.id).handsTo, [beta.id]);
+    app.deleteTeam(beta.id);
+    assert.ok(!app.state.teams.some((team) => (team.handsTo || []).includes(beta.id)));
+    assert.ok(!app.state.teams.some((team) => (team.dependsOn || []).includes(beta.id)));
+  } finally {
+    dom.restore();
+  }
+});
+
+test('correction 6: a new team has no half-set loop and choosing a judge fills empty stopOn', async () => {
+  const app = await freshApp();
+  const dom = installTeamRenderDom();
+  try {
+    const team = app.addTeam('Loop Team');
+    assert.equal(team.loop.judge, null);
+    assert.equal(team.loop.stopOn, null);
+    app.renderTeamsStrip(app.buildLayout(), []);
+    const judge = dom.nodes().find((node) => typeof node.getAttribute === 'function' && node.getAttribute('aria-label') === `Team ${team.name} judge model`);
+    judge.value = 'sonnet-5';
+    await judge.dispatch('change');
+    assert.equal(team.loop.stopOn, 'the landing review returns PASS');
+  } finally {
+    dom.restore();
+  }
+});
+
+test('correction 7: team ids use the name slug, collide with suffixes, and survive renaming', async () => {
+  const app = await freshApp();
+  const one = app.addTeam('Same Name');
+  const two = app.addTeam('Same Name');
+  assert.equal(one.id, 'team-same-name');
+  assert.equal(two.id, 'team-same-name-2');
+  const emptyName = app.addTeam('');
+  assert.equal(emptyName.id, 'team');
+  app.state.teams[0].handsTo = [one.id];
+  one.name = 'Renamed Team';
+  assert.equal(one.id, 'team-same-name');
+  assert.ok(app.buildLayout().teams[0].handsTo.includes(one.id));
+});
+
+test('correction 8: v1 migration fallback creates only the required default teams and exact defaults', async () => {
+  const app = await freshApp();
+  app.applySavedLayout({ schemaVersion: 1, title: 'V1', planId: 'v1-plan', lanes: [{ id: 'L0', role: 'writer', modelId: 'sonnet-5' }] });
+  assert.deepEqual(app.state.teams.map((team) => team.id), ['all-lanes']);
+  const team = app.state.teams[0];
+  assert.equal(team.review, null);
+  assert.deepEqual(team.loop, { maxRounds: 3, judge: null, stopOn: null });
+  assert.deepEqual(team.handsTo, []);
+  assert.deepEqual(team.dependsOn, []);
+});
+
+test('correction 9: deleting a focused team restores focus to a surviving card or Add team', async () => {
+  const app = await freshApp();
+  const dom = installTeamRenderDom();
+  try {
+    const removable = app.addTeam('Removable');
+    app.addTeam('Survivor');
+    app.renderTeamsStrip(app.buildLayout(), []);
+    const deleteButton = dom.nodes().find((node) => typeof node.getAttribute === 'function' && node.getAttribute('data-focus-key') === `team-delete:${removable.id}`);
+    deleteButton.focus();
+    await deleteButton.dispatch('click');
+    assert.notEqual(globalThis.document.activeElement, globalThis.document.body);
+    assert.match(globalThis.document.activeElement.getAttribute('data-focus-key'), /^team-name:|^add-team$/);
+  } finally {
+    dom.restore();
+  }
+});
+
+test('correction 10: app does not call the removed checkTeamRules export', () => {
+  const { js } = readAll();
+  assert.ok(!js.includes('checkTeamRules'), 'checkLayout is the sole team warning source');
+});
+
+test('correction 11: every rendered team Delete button has the team name aria-label', async () => {
+  const app = await freshApp();
+  const dom = installTeamRenderDom();
+  try {
+    app.renderTeamsStrip(app.buildLayout(), []);
+    const buttons = dom.nodes().filter((node) => typeof node.getAttribute === 'function' && node.getAttribute('data-focus-key')?.startsWith('team-delete:'));
+    assert.ok(buttons.length > 0);
+    for (const button of buttons) {
+      const teamId = button.getAttribute('data-team-id');
+      const team = app.state.teams.find((candidate) => candidate.id === teamId);
+      assert.equal(button.getAttribute('aria-label'), `Delete team ${team.name}`);
+    }
+  } finally {
+    dom.restore();
+  }
+});
+
+test('correction 12: a preview with teamsProseDropped shows the warning before Confirm', async () => {
+  const doc = installWriteFlowDom();
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('/api/lane-planner/preview')) {
+      return { ok: true, status: 200, json: async () => ({ exists: false, text: '# preview', teamsProseDropped: true }) };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  try {
+    const app = await import(`${pathToFileURL(APP_JS_PATH).href}?t=${Date.now()}-${Math.random()}`);
+    await doc.getElementById('write-preview-btn').dispatch('click');
+    assert.ok(!doc.getElementById('write-teams-prose-warning').hasAttribute('hidden'));
+    assert.match(fs.readFileSync(HTML_PATH, 'utf8'), /The Teams section in the file contained text outside the generated format and will be replaced\./);
+    void app;
+  } finally {
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test('correction 13: save and reload preserves teams, lane teamIds, and team warning overrides', async () => {
+  const app = await freshApp();
+  const kept = app.addTeam('Kept Team');
+  kept.mandate = 'Protect the interface';
+  kept.review = { modelId: 'sonnet-5', effort: 'xhigh' };
+  kept.loop = { maxRounds: 7, judge: { modelId: 'opus-5', effort: 'high' }, stopOn: 'typed stop' };
+  kept.handsTo = ['integration'];
+  kept.dependsOn = ['all-lanes'];
+  app.state.slots.critic[0].assigned = { modelId: 'opus-5', title: 'Critic', effort: 'high' };
+  app.state.slots.critic[0].teamId = kept.id;
+  app.state.overrides.push({ slotUid: `team:${kept.id}`, teamId: kept.id, code: 'team-empty', message: 'kept', keptAt: '2026-09-07T00:00:00Z' });
+  const saved = JSON.parse(JSON.stringify(app.toSavedLayoutPayload(app.buildLayoutForSave())));
+  const fresh = await freshApp();
+  fresh.applySavedLayout(saved);
+  const reloaded = fresh.state.teams.find((team) => team.id === kept.id);
+  for (const field of ['id', 'name', 'mandate', 'review', 'loop', 'handsTo', 'dependsOn']) {
+    assert.deepEqual(reloaded[field], kept[field], `expected saved team field ${field} to survive reload`);
+  }
+  assert.equal(fresh.buildLayout().lanes.find((lane) => lane.title === 'Critic').teamId, kept.id);
+  assert.ok(fresh.buildLayout().overrides.some((override) => override.teamId === kept.id && override.code === 'team-empty'));
+});
+
+test('correction 14: docs describe Chart controls, team edges, loop fill, and stable ids', () => {
+  const manual = fs.readFileSync(path.join(ROOT, 'docs', 'USER-MANUAL.md'), 'utf8');
+  const handoff = fs.readFileSync(path.join(ROOT, 'docs', 'HANDOFF.md'), 'utf8');
+  assert.match(manual, /Planned \/ Live control/);
+  assert.match(manual, /Hands to and Depends on/);
+  assert.match(manual, /fills in `the landing review returns PASS`/);
+  assert.match(manual, /never changes its id/);
+  assert.match(handoff, /Verified with 137 tests passing from `node --test tests\/lane-planner-page\.test\.js`/);
+  assert.doesNotMatch(handoff, /119 unit tests|671-test test suite/);
+});

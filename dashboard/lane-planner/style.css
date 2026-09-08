@@ -349,6 +349,29 @@ a { color: var(--accent); }
   display: flex;
   align-items: flex-end;
 }
+.lp-team-card__edges {
+  min-width: 0;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.lp-team-card__edges legend {
+  padding: 0 4px;
+  color: var(--ink-muted);
+  font-size: 0.78rem;
+}
+.lp-team-card__edge-option {
+  display: block;
+  min-height: 32px;
+  padding: 5px 0;
+}
+.lp-team-card__edge-option input {
+  width: 16px;
+  height: 16px;
+  margin-right: 6px;
+  vertical-align: -3px;
+}
 .lp-team-card__warnings {
   margin-top: var(--space-2);
   display: flex;
@@ -361,6 +384,24 @@ a { color: var(--accent); }
   width: 100%;
   overflow-x: auto;
   margin-bottom: var(--space-5);
+}
+.lp-chart-mode {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 10px;
+}
+.lp-chart-mode button {
+  min-height: 32px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+}
+.lp-chart-mode button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 /* ---- model tray ---- */
