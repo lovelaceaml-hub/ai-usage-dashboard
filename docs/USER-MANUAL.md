@@ -519,6 +519,8 @@ built-in "Last run shape" preset, which mirrors the 2026-09-04 parallel run.
 
 **Teams and Chart view:** the page supports organizing lanes into distinct teams and switching between views:
 
+Writing a plan replaces an existing Teams section in full and drops any hand-written text inside it. The Write dialog warns before that happens.
+
 - **View toggle:** in the header next to the theme toggle, you can switch between the standard column **Board** and the visual **Chart** view. Your selection is remembered in your browser.
 - **Teams strip:** located above the model tray, the Teams strip displays all defined teams. You can add new teams with the "+ Add team" button, or edit each team's name, mandate, reviewer model and effort, and loop review parameters (max rounds, judge model and effort, and stop condition).
 - **Assigning lanes to teams:** each slot on the board and the Integration lane has a Team dropdown so you can assign lanes to any team.

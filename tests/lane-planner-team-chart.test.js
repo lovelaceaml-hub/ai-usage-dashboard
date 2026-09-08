@@ -498,6 +498,28 @@ test('layoutChart: responsive stacked mode below 700px keeps all labels inside v
   }
 });
 
+test('layoutChart and mountTeamChart keep every narrow stacked rect width positive', () => {
+  const layout = {
+    title: 'Narrow Chart',
+    teams: [{ id: 'build', name: 'Build', members: ['L0'] }],
+    lanes: [{ id: 'L0', teamId: 'build', role: 'writer', title: 'Task' }],
+  };
+  for (const width of [34, 20]) {
+    const geom = layoutChart(layout, { width, stacked: true });
+    [...geom.teams, ...geom.lanes, geom.orchestrator].forEach((item) => {
+      assert.ok(item.width > 0, `expected positive geometry width at ${width}px`);
+    });
+  }
+
+  const { container } = makeContainer();
+  container.getBoundingClientRect = () => ({ width: 34, height: 600, top: 0, left: 0 });
+  const chart = mountTeamChart(container, { getLayout: () => layout });
+  container.querySelectorAll('rect').forEach((rect) => {
+    assert.ok(Number(rect.getAttribute('width')) > 0, 'expected every rendered rect width to be positive');
+  });
+  chart.destroy();
+});
+
 test('layoutChart: long team names and lane titles are labeled, contained, and truncated', () => {
   const longTeamName = 'T'.repeat(60);
   const longLaneTitle = 'L'.repeat(80);
@@ -561,12 +583,18 @@ test('mountTeamChart: SVG namespace elements render in planned and live mode wit
   });
 
   assert.ok(container.querySelector('svg'), 'planned SVG rendered');
+  assert.strictEqual(container.querySelector('svg').getAttribute('role'), 'group');
+  assert.ok(container.querySelector('svg').getAttribute('aria-labelledby'));
   await chart.setMode('live');
   assert.ok(container.querySelector('svg'), 'live SVG rendered');
   assert.strictEqual(
     container.querySelector('svg').getAttribute('class'),
     'lp-team-chart__svg'
   );
+  const liveCard = container.querySelector('[data-lane-id="L0"]');
+  assert.strictEqual(liveCard.getAttribute('role'), null);
+  assert.ok(liveCard.getAttribute('aria-label'));
+  assert.strictEqual(liveCard.getAttribute('aria-disabled'), 'true');
   chart.destroy();
 });
 

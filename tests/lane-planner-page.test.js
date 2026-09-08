@@ -2420,7 +2420,9 @@ test('index.html links /lane-planner/team-chart.css and defines view toggle, tea
   assert.match(html, /id="view-toggle-board"/, 'expected #view-toggle-board button');
   assert.match(html, /id="view-toggle-chart"/, 'expected #view-toggle-chart button');
   assert.match(html, /id="team-chart-container"[^>]*hidden/, 'expected #team-chart-container with hidden attribute');
+  assert.match(html, /id="team-chart-container"[^>]*role="region"[^>]*aria-label="Team chart"/, 'expected the chart container region label');
   assert.match(html, /id="teams-strip"/, 'expected #teams-strip section');
+  assert.match(html, /id="teams-strip"[^>]*role="region"[^>]*aria-label="Teams"/, 'expected the Teams strip region label');
   assert.match(html, /id="add-team-btn"/, 'expected #add-team-btn button');
   assert.match(html, /id="teams-list"/, 'expected #teams-list container');
 });
@@ -3160,6 +3162,7 @@ test('correction 14: docs describe Chart controls, team edges, loop fill, and st
   assert.match(manual, /Hands to and Depends on/);
   assert.match(manual, /fills in `the landing review returns PASS`/);
   assert.match(manual, /never changes its id/);
-  assert.match(handoff, /Verified with 137 tests passing from `node --test tests\/lane-planner-page\.test\.js`/);
+  assert.match(manual, /Writing a plan replaces an existing Teams section in full and drops any hand-written text inside it\. The Write dialog warns before that happens\./);
+  assert.match(handoff, /Verified with 142 tests passing from `node --test tests\/lane-planner-page\.test\.js`/);
   assert.doesNotMatch(handoff, /119 unit tests|671-test test suite/);
 });

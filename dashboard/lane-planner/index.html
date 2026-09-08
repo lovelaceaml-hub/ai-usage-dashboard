@@ -46,7 +46,7 @@
         <input type="text" id="plan-id-input" value="" aria-describedby="plan-id-error">
         <p class="lp-field__error" id="plan-id-error" hidden></p>
       </div>
-      <div class="lp-teams-strip" id="teams-strip" aria-label="Teams">
+      <div class="lp-teams-strip" id="teams-strip" role="region" aria-label="Teams">
         <div class="lp-teams-strip__head">
           <span class="lp-tray__label">Teams</span>
           <button type="button" class="lp-btn" id="add-team-btn" data-focus-key="add-team">+ Add team</button>
@@ -67,7 +67,7 @@
         <button type="button" id="chart-mode-planned" aria-pressed="true">Planned</button>
         <button type="button" id="chart-mode-live" aria-pressed="false">Live</button>
       </div>
-      <div class="lp-chart-container" id="team-chart-container" aria-label="Team chart" hidden></div>
+      <div class="lp-chart-container" id="team-chart-container" role="region" aria-label="Team chart" hidden></div>
     </div>
 
     <section class="lp-preview" aria-label="Generated plan preview">

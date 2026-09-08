@@ -41,6 +41,8 @@ export const STATE_STYLES = {
   unknown: { bg: '#E4EAF0', text: '#57697F', border: '#B9C6D6' },
 };
 
+const MIN_GEOMETRY_WIDTH = 1;
+
 let nextChartInstanceId = 0;
 
 /**
@@ -323,7 +325,7 @@ export function layoutChart(layout, options = {}) {
     // Stacked mode: below 700px width (e.g. 375px phone)
     const svgWidth = options.width || 375;
     const marginX = 16;
-    const contentWidth = svgWidth - 2 * marginX;
+    const contentWidth = Math.max(120, svgWidth - 2 * marginX);
 
     const orch = {
       x: marginX,
@@ -376,7 +378,7 @@ export function layoutChart(layout, options = {}) {
           ...l,
           x: marginX + 12,
           y: currentY + 72 + j * 70,
-          width: contentWidth - 24,
+          width: Math.max(MIN_GEOMETRY_WIDTH, contentWidth - 24),
           height: 58,
           meta: `${l.modelId || 'none'}${l.effort ? ` \u00B7 ${l.effort}` : ''} \u00B7 ${l.role || 'writer'}`,
         };
@@ -624,7 +626,7 @@ export function layoutChart(layout, options = {}) {
         ...l,
         x: teamX + 16,
         y: workerTopY + 72 + j * 70,
-        width: teamWidth - 32,
+        width: Math.max(MIN_GEOMETRY_WIDTH, teamWidth - 32),
         height: 58,
         meta: `${l.modelId || 'none'}${l.effort ? ` \u00B7 ${l.effort}` : ''} \u00B7 ${l.role || 'writer'}`,
       };
@@ -657,7 +659,10 @@ export function layoutChart(layout, options = {}) {
 
     const depGap = 64;
     const intY = maxWorkerBottom + depGap;
-    const intWidth = Math.min(teamWidth + 60, workerTotalWidth);
+    const intWidth = Math.max(
+      MIN_GEOMETRY_WIDTH,
+      Math.min(teamWidth + 60, workerTotalWidth)
+    );
     const intX = marginX + Math.round((workerTotalWidth - intWidth) / 2);
 
     const chip = computeTeamChip(integrationTeam, teamLanes);
@@ -682,7 +687,7 @@ export function layoutChart(layout, options = {}) {
         ...l,
         x: intX + 16,
         y: intY + 72 + j * 70,
-        width: intWidth - 32,
+        width: Math.max(MIN_GEOMETRY_WIDTH, intWidth - 32),
         height: 58,
         meta: `${l.modelId || 'none'}${l.effort ? ` \u00B7 ${l.effort}` : ''} \u00B7 ${l.role || 'writer'}`,
       };
@@ -1238,7 +1243,7 @@ export function mountTeamChart(container, deps) {
     const svg = createSvgElement(doc, 'svg');
     svg.setAttribute('class', 'lp-team-chart__svg');
     svg.setAttribute('viewBox', geom.viewBox.string);
-    svg.setAttribute('role', 'img');
+    svg.setAttribute('role', 'group');
     svg.setAttribute(
       'aria-labelledby',
       `${elementId('chart-title')} ${elementId('chart-desc')}`
@@ -1482,7 +1487,6 @@ export function mountTeamChart(container, deps) {
           });
         } else {
           cardG.setAttribute('tabindex', '-1');
-          cardG.setAttribute('role', 'listitem');
           cardG.setAttribute('aria-disabled', 'true');
           cardG.setAttribute('draggable', 'false');
           cardG.setAttribute(

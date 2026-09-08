@@ -1860,12 +1860,18 @@ export function renderLanesPatch(existingPlanText, layout) {
     }
   }
 
-  editRanges.sort((a, b) => a.start - b.start);
+  editRanges.sort((a, b) => {
+    if (a.start !== b.start) return a.start - b.start;
+    const aIsInsert = a.start === a.end;
+    const bIsInsert = b.start === b.end;
+    if (aIsInsert !== bIsInsert) return aIsInsert ? -1 : 1;
+    return 0;
+  });
   for (let i = 1; i < editRanges.length; i++) {
     const previous = editRanges[i - 1];
     const current = editRanges[i];
     const overlapping = current.start < previous.end ||
-      (current.start === previous.start && (current.end > current.start || previous.end > previous.start));
+      (current.start === previous.start && current.end > current.start && previous.end > previous.start);
     if (overlapping) {
       throw new Error(
         `Overlapping edit ranges: ${previous.label || `${previous.start}:${previous.end}`} and ${current.label || `${current.start}:${current.end}`}`

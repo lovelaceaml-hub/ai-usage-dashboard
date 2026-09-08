@@ -3604,3 +3604,90 @@ test('renderLanesPatch inserts a new Decisions log after Teams when Teams follow
   };
   assert.strictEqual(removeRegions(patched), removeRegions(original));
 });
+
+test('renderLanesPatch appends lanes before a following Teams replacement for adjacent section shapes', () => {
+  const fixturePath = join(FIXTURES_DIR, 'teams-below-lanes.md');
+  const original = readFileSync(fixturePath, 'utf8');
+  const parsedLanes = parsePlanLanes(original);
+  const parsedTeams = parsePlanTeams(original).teams;
+  const baseLayout = layoutFromParsedPlan(
+    { ...parsedLanes, teams: parsedTeams },
+    { planId: 'fixture', targetDocsDir: '/Users/anthony/Projects/docs' }
+  );
+  const appendedLane = {
+    id: 'L1',
+    role: 'writer',
+    title: 'Appended writer',
+    modelId: 'sonnet-5',
+    effort: 'high',
+    teamId: baseLayout.teams[0].id,
+    dependsOn: [],
+  };
+  const layout = {
+    ...baseLayout,
+    lanes: [...baseLayout.lanes, appendedLane],
+    teams: baseLayout.teams.map((team, index) => (
+      index === 0 ? { ...team, members: [...team.members, appendedLane.id] } : team
+    )),
+  };
+  const buildLogPlan = `${original.trimEnd()}\n\n## Build log\n\nBuild log stays byte identical.\n`;
+  const removeSections = (text, headings) => {
+    const lines = text.split('\n');
+    const kept = [];
+    for (let i = 0; i < lines.length;) {
+      if (headings.includes(lines[i].replace(/^## /, ''))) {
+        i++;
+        while (i < lines.length && !/^## /.test(lines[i])) i++;
+      } else {
+        kept.push(lines[i]);
+        i++;
+      }
+    }
+    return kept.join('\n');
+  };
+  const assertAppendedLanePlacement = (planText, label) => {
+    let result;
+    assert.doesNotThrow(() => {
+      result = renderLanesPatch(planText, layout);
+    }, label);
+    const patched = result.text;
+    const lanesIndex = patched.indexOf('## Lanes');
+    const teamsIndex = patched.indexOf('## Teams');
+    const appendedIndex = patched.indexOf('### Lane 1: Appended writer');
+    assert.strictEqual((patched.match(/^## Lanes$/gm) || []).length, 1, label);
+    assert.strictEqual((patched.match(/^## Teams$/gm) || []).length, 1, label);
+    assert.ok(appendedIndex > lanesIndex && appendedIndex < teamsIndex, label);
+    assert.strictEqual(
+      removeSections(patched, ['Lanes', 'Teams']),
+      removeSections(planText, ['Lanes', 'Teams']),
+      label
+    );
+    return patched;
+  };
+
+  assertAppendedLanePlacement(original, 'Teams directly follows Lanes');
+  const buildLogPatched = assertAppendedLanePlacement(buildLogPlan, 'Build log follows Teams');
+  assert.ok(buildLogPatched.indexOf('## Build log') > buildLogPatched.indexOf('## Teams'));
+
+  const overrideLayout = {
+    ...layout,
+    overrides: [{
+      slotId: 'L0',
+      code: 'pool-full',
+      message: 'kept for the fixture.',
+      keptAt: '2026-09-07T00:00Z',
+    }],
+  };
+  const overridden = renderLanesPatch(original, overrideLayout).text;
+  const overriddenTeamsIndex = overridden.indexOf('## Teams');
+  const overriddenDecisionsIndex = overridden.indexOf('## Decisions log');
+  assert.strictEqual((overridden.match(/^## Lanes$/gm) || []).length, 1);
+  assert.strictEqual((overridden.match(/^## Teams$/gm) || []).length, 1);
+  assert.strictEqual((overridden.match(/^## Decisions log$/gm) || []).length, 1);
+  assert.ok(overridden.indexOf('### Lane 1: Appended writer') < overriddenTeamsIndex);
+  assert.ok(overriddenDecisionsIndex > overriddenTeamsIndex);
+  assert.strictEqual(
+    removeSections(overridden, ['Lanes', 'Teams', 'Decisions log']),
+    removeSections(original, ['Lanes', 'Teams', 'Decisions log'])
+  );
+});
