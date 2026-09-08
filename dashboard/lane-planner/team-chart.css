@@ -1,0 +1,346 @@
+/* Team chart styles for the Lane Planner.
+   Self-contained: reuses color tokens from style.css.
+   No new design tokens, no web fonts, no external libraries. */
+
+.lp-team-chart {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+  box-shadow: 0 1px 2px rgba(22, 35, 58, 0.08), 0 8px 20px rgba(22, 35, 58, 0.07);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  position: relative;
+  font-family: var(--font-sans);
+  color: var(--ink);
+}
+
+.lp-team-chart__scroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  width: 100%;
+}
+
+.lp-team-chart__svg {
+  display: block;
+  min-width: 700px;
+  width: 100%;
+  height: auto;
+}
+
+.lp-team-chart--stacked .lp-team-chart__svg {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.lp-team-chart__scroll-hint {
+  display: none;
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+  margin: 0;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (max-width: 900px) {
+  .lp-team-chart__scroll-hint {
+    display: block;
+  }
+}
+
+/* SVG typography classes */
+.n-eyebrow {
+  font-family: var(--font-sans);
+  font-weight: 700;
+  font-size: 10px;
+  letter-spacing: 1.3px;
+  fill: var(--ink-muted);
+}
+
+.n-title {
+  font-family: var(--font-sans);
+  font-weight: 750;
+  font-size: 15px;
+  fill: var(--ink);
+}
+
+.n-big {
+  font-family: var(--font-sans);
+  font-weight: 800;
+  font-size: 17px;
+  fill: var(--ink);
+  letter-spacing: -0.2px;
+}
+
+.n-sub {
+  font-family: var(--font-mono);
+  font-weight: 400;
+  font-size: 11.5px;
+  fill: var(--ink-muted);
+}
+
+.n-card-title {
+  font-family: var(--font-sans);
+  font-weight: 650;
+  font-size: 13px;
+  fill: var(--ink);
+}
+
+.n-card-meta {
+  font-family: var(--font-mono);
+  font-weight: 400;
+  font-size: 11px;
+  fill: var(--ink-muted);
+}
+
+.n-chip {
+  font-family: var(--font-sans);
+  font-weight: 650;
+  font-size: 10.5px;
+  letter-spacing: 0.4px;
+}
+
+.n-edge {
+  font-family: var(--font-sans);
+  font-weight: 600;
+  font-size: 11px;
+  fill: var(--ink-muted);
+}
+
+.n-edge-accent {
+  font-family: var(--font-sans);
+  font-weight: 700;
+  font-size: 11px;
+  fill: var(--accent);
+}
+
+.n-edge-teal {
+  font-family: var(--font-sans);
+  font-weight: 600;
+  font-size: 11px;
+  fill: var(--teal);
+}
+
+.n-lane-id {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 11px;
+  fill: var(--accent);
+}
+
+/* Orchestrator node */
+.lp-orchestrator-node rect.lp-orchestrator-node__bg {
+  fill: var(--surface);
+  stroke: var(--accent);
+  stroke-width: 2.2;
+}
+
+.lp-orchestrator-node rect.lp-orchestrator-node__bar {
+  fill: var(--accent);
+}
+
+/* Team groups */
+.lp-team-group rect.lp-team-group__bg {
+  fill: var(--panel);
+  stroke: var(--border);
+  stroke-width: 1.4;
+}
+
+.lp-team-group[data-team-id="integration"] rect.lp-team-group__bg {
+  stroke: var(--accent);
+  stroke-width: 1.6;
+}
+
+.lp-team-group circle.lp-team-group__dot--teal {
+  fill: var(--teal);
+}
+
+.lp-team-group circle.lp-team-group__dot--accent {
+  fill: var(--accent);
+}
+
+/* Lane cards */
+.lp-lane-card {
+  cursor: grab;
+  outline: none;
+}
+
+.lp-lane-card:active {
+  cursor: grabbing;
+}
+
+.lp-lane-card rect.lp-lane-card__bg {
+  fill: var(--surface);
+  stroke: var(--border);
+  stroke-width: 1;
+  transition: stroke 0.15s ease, fill 0.15s ease;
+}
+
+.lp-lane-card:hover rect.lp-lane-card__bg {
+  stroke: var(--border-strong);
+}
+
+.lp-lane-card:focus-visible rect.lp-lane-card__bg {
+  stroke: var(--focus-ring);
+  stroke-width: 2.5px;
+}
+
+.lp-lane-card[aria-disabled="true"] {
+  cursor: default;
+}
+
+/* Live mode state styling */
+.lp-lane-card[data-state="planned"] rect.lp-lane-card__bg {
+  stroke: var(--border-strong);
+  fill: var(--surface-2);
+}
+
+.lp-lane-card[data-state="running"] rect.lp-lane-card__bg {
+  stroke: var(--accent);
+  fill: var(--accent-soft);
+}
+
+.lp-lane-card[data-state="landed"] rect.lp-lane-card__bg {
+  stroke: var(--teal);
+  fill: var(--teal-soft);
+}
+
+.lp-lane-card[data-state="reviewed"] rect.lp-lane-card__bg {
+  stroke: var(--teal);
+  fill: var(--teal-soft);
+}
+
+.lp-lane-card[data-state="merged"] rect.lp-lane-card__bg {
+  stroke: var(--teal);
+  fill: var(--teal-soft);
+}
+
+.lp-lane-card[data-state="deployed"] rect.lp-lane-card__bg {
+  stroke: var(--teal);
+  fill: var(--teal-soft);
+}
+
+.lp-lane-card[data-state="blocked"] rect.lp-lane-card__bg {
+  stroke: var(--danger);
+  fill: var(--danger-soft);
+}
+
+.lp-lane-card[data-state="unknown"] rect.lp-lane-card__bg {
+  stroke: var(--border);
+  fill: var(--surface-2);
+}
+
+/* Keyboard move menu */
+.lp-team-chart__menu {
+  position: absolute;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  padding: var(--space-2);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 200px;
+}
+
+.lp-team-chart__menu[hidden] {
+  display: none !important;
+}
+
+.lp-team-chart__menu-title {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+  margin: 0 0 4px;
+  padding: 2px 6px;
+}
+
+.lp-team-chart__menu-item {
+  appearance: none;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  padding: 6px 10px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+}
+
+.lp-team-chart__menu-item:hover,
+.lp-team-chart__menu-item:focus-visible {
+  background: var(--accent-soft);
+  color: var(--ink);
+  border-color: var(--accent);
+  outline: none;
+}
+
+.lp-team-chart__menu-cancel {
+  appearance: none;
+  background: transparent;
+  border: none;
+  color: var(--ink-muted);
+  padding: 4px 8px;
+  font-size: 0.75rem;
+  cursor: pointer;
+  text-align: center;
+  margin-top: 4px;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.lp-team-chart__menu-cancel:hover {
+  color: var(--ink);
+}
+
+/* Legend */
+.lp-team-chart__legend {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+  gap: 14px 26px;
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.lp-team-chart__legend-item {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 0.8rem;
+}
+
+.lp-team-chart__legend-swatch {
+  flex: 0 0 34px;
+  height: 10px;
+  position: relative;
+  top: -3px;
+}
+
+.lp-team-chart__legend-item strong {
+  font-weight: 700;
+}
+
+.lp-team-chart__legend-item span {
+  color: var(--ink-muted);
+}
