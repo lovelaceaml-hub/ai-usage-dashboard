@@ -3970,8 +3970,9 @@ export function loadPlanIntoBoard(parsed, planText) {
 
   const parsedTeamsResult = typeof parsePlanTeams === 'function' ? parsePlanTeams(planText) : { teams: [], warnings: [] };
   const teamWarnings = parsedTeamsResult && Array.isArray(parsedTeamsResult.warnings) ? parsedTeamsResult.warnings : [];
-  parsed.warnings = [...(Array.isArray(parsed.warnings) ? parsed.warnings : []), ...teamWarnings];
-  state.writeDialog.importWarnings = [...parsed.warnings];
+  const normalizedTeamWarnings = teamWarnings.map((warning) => String(warning));
+  parsed.warnings = [...(Array.isArray(parsed.warnings) ? parsed.warnings : []), ...normalizedTeamWarnings];
+  state.writeDialog.importWarnings = parsed.warnings.map((warning) => String(warning));
   const importedTeams = parsedTeamsResult && Array.isArray(parsedTeamsResult.teams) ? parsedTeamsResult.teams : [];
   const layoutToMigrate = {
     schemaVersion: importedTeams.length > 0 ? 2 : 1,
@@ -4566,10 +4567,12 @@ function initWriteDialog() {
     // show them (already handled below) and require the overwrite
     // acknowledgement checkbox before Confirm while any remain (see
     // showPreview and updateConfirmAvailability).
-    state.writeDialog.importWarnings = Array.isArray(parsed.warnings) ? parsed.warnings : [];
-    if (parsed.warnings && parsed.warnings.length && loadPlanWarnings && loadPlanWarningsList) {
+    const importWarnings = Array.isArray(parsed.warnings) ? parsed.warnings.map((warning) => String(warning)) : [];
+    parsed.warnings = importWarnings;
+    state.writeDialog.importWarnings = [...importWarnings];
+    if (importWarnings.length && loadPlanWarnings && loadPlanWarningsList) {
       loadPlanWarningsList.innerHTML = '';
-      parsed.warnings.forEach((w) => {
+      importWarnings.forEach((w) => {
         loadPlanWarningsList.appendChild(el('li', { text: w }));
       });
       loadPlanWarnings.removeAttribute('hidden');

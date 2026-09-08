@@ -2709,13 +2709,70 @@ test('loadPlanIntoBoard without Teams section migrates to All lanes and Integrat
 
 test('mountTeamChart options contract: accepts getLayout, onLayoutChange, and fetchJson', async () => {
   const app = await freshApp();
-  const dummyContainer = { nodeType: 1 };
-  const res = app.mountTeamChart(dummyContainer, {
-    getLayout: () => ({ schemaVersion: 2 }),
+  const makeNode = (tagName, ownerDocument) => {
+    const children = [];
+    const attributes = new Map();
+    const classes = new Set();
+    const node = {
+      nodeType: 1,
+      tagName,
+      ownerDocument,
+      children,
+      textContent: '',
+      className: '',
+      classList: {
+        add(name) { classes.add(name); },
+        remove(name) { classes.delete(name); },
+      },
+      setAttribute(name, value) { attributes.set(name, String(value)); },
+      getAttribute(name) { return attributes.get(name) || null; },
+      removeAttribute(name) { attributes.delete(name); },
+      appendChild(child) {
+        child.parentNode = node;
+        children.push(child);
+        return child;
+      },
+      removeChild(child) {
+        const index = children.indexOf(child);
+        if (index >= 0) children.splice(index, 1);
+        child.parentNode = null;
+        return child;
+      },
+      querySelector() { return null; },
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    Object.defineProperty(node, 'firstChild', {
+      get() { return children[0] || null; },
+    });
+    return node;
+  };
+  const chartDocument = {
+    createElement(tagName) { return makeNode(tagName, chartDocument); },
+    createElementNS(_namespace, tagName) { return makeNode(tagName, chartDocument); },
+  };
+  const container = makeNode('div', chartDocument);
+  const res = app.mountTeamChart(container, {
+    getLayout: () => ({
+      schemaVersion: 2,
+      coordinator: { modelId: 'opus-5', effort: 'high' },
+      teams: [
+        { id: 'alpha', name: 'Alpha', members: ['L0'], loop: { maxRounds: 3, stopOn: null } },
+        { id: 'integration', name: 'Integration', members: ['L1'], loop: { maxRounds: 1, stopOn: null } },
+      ],
+      lanes: [
+        { id: 'L0', title: 'Critic', role: 'critic', modelId: 'opus-5', teamId: 'alpha' },
+        { id: 'L1', title: 'Integration', role: 'integration', modelId: 'fable-5-1', teamId: 'integration' },
+      ],
+    }),
     onLayoutChange: () => {},
     fetchJson: async () => ({}),
   });
-  assert.equal(res, null);
+  assert.equal(typeof res.update, 'function');
+  assert.equal(typeof res.setMode, 'function');
+  assert.equal(typeof res.destroy, 'function');
+  res.destroy();
+  assert.equal(container.children.length, 0);
   assert.throws(() => app.mountTeamChart(null), /container element is required/);
 });
 
@@ -2794,10 +2851,11 @@ test('correction 2: team parser warnings merge into parsed warnings and import w
   const markdown = '# Plan\n\n## Teams\n\n### Team: Alpha\n#### Extra heading\n\n## Lanes\n';
   const parsed = { title: 'Plan', lanes: [], warnings: ['lane-warning'] };
   const teamResult = app.parsePlanTeams(markdown);
-  assert.ok(teamResult.warnings.some((warning) => warning.startsWith('team-nested:')));
+  assert.ok(teamResult.warnings.some((warning) => String(warning).startsWith('team-nested:')));
   app.loadPlanIntoBoard(parsed, markdown);
   assert.ok(parsed.warnings.some((warning) => warning.startsWith('team-nested:')));
   assert.deepEqual(app.state.writeDialog.importWarnings, parsed.warnings);
+  assert.ok(app.state.writeDialog.importWarnings.every((warning) => typeof warning === 'string'));
 });
 
 test('correction 3: chart getRunTreePath prefers the input and otherwise computes the default', async () => {
