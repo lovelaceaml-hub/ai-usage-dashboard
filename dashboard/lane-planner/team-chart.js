@@ -41,6 +41,8 @@ export const STATE_STYLES = {
   unknown: { bg: '#E4EAF0', text: '#57697F', border: '#B9C6D6' },
 };
 
+let nextChartInstanceId = 0;
+
 /**
  * Returns the color scheme for a given lane state.
  * @param {string} state
@@ -985,6 +987,13 @@ export function mountTeamChart(container, deps) {
     throw new Error('document is required to mount team chart');
   }
 
+  const instanceId = ++nextChartInstanceId;
+  const elementId = (baseId) => `${baseId}-${instanceId}`;
+  const markerReference = (reference) =>
+    String(reference || '').replace(
+      /^url\(#([^)]*)\)$/,
+      (_match, baseId) => `url(#${elementId(baseId)})`
+    );
   const fetchJson = deps.fetchJson || defaultFetchJson;
   const onLayoutChange = deps.onLayoutChange || (() => {});
 
@@ -1077,7 +1086,8 @@ export function mountTeamChart(container, deps) {
     if (item.marker) {
       const swatchDefs = createSvgElement(doc, 'defs');
       const marker = createSvgElement(doc, 'marker');
-      marker.setAttribute('id', item.marker);
+      const markerId = elementId(item.marker);
+      marker.setAttribute('id', markerId);
       marker.setAttribute('viewBox', '0 0 10 10');
       marker.setAttribute('refX', '9');
       marker.setAttribute('refY', '5');
@@ -1090,7 +1100,7 @@ export function mountTeamChart(container, deps) {
       marker.appendChild(markerPath);
       swatchDefs.appendChild(marker);
       swatchSvg.appendChild(swatchDefs);
-      line.setAttribute('marker-end', `url(#${item.marker})`);
+      line.setAttribute('marker-end', `url(#${markerId})`);
     }
     swatchSvg.appendChild(line);
 
@@ -1229,15 +1239,18 @@ export function mountTeamChart(container, deps) {
     svg.setAttribute('class', 'lp-team-chart__svg');
     svg.setAttribute('viewBox', geom.viewBox.string);
     svg.setAttribute('role', 'img');
-    svg.setAttribute('aria-labelledby', 'chart-title chart-desc');
+    svg.setAttribute(
+      'aria-labelledby',
+      `${elementId('chart-title')} ${elementId('chart-desc')}`
+    );
 
     const titleEl = createSvgElement(doc, 'title');
-    titleEl.id = 'chart-title';
+    titleEl.setAttribute('id', elementId('chart-title'));
     titleEl.textContent = layout.title || 'Lane Planner Team Chart';
     svg.appendChild(titleEl);
 
     const descEl = createSvgElement(doc, 'desc');
-    descEl.id = 'chart-desc';
+    descEl.setAttribute('id', elementId('chart-desc'));
     descEl.textContent =
       'Chart illustrating orchestrator node, teams, lane cards, and launch, handoff, dependency, and loop relationships.';
     svg.appendChild(descEl);
@@ -1251,7 +1264,7 @@ export function mountTeamChart(container, deps) {
     ];
     markers.forEach((m) => {
       const marker = createSvgElement(doc, 'marker');
-      marker.setAttribute('id', m.id);
+      marker.setAttribute('id', elementId(m.id));
       marker.setAttribute('viewBox', '0 0 10 10');
       marker.setAttribute('refX', '9');
       marker.setAttribute('refY', '5');
@@ -1279,7 +1292,9 @@ export function mountTeamChart(container, deps) {
         path.setAttribute('stroke', edge.stroke);
         path.setAttribute('stroke-width', String(edge.strokeWidth || 1.8));
         if (edge.dash) path.setAttribute('stroke-dasharray', edge.dash);
-        if (edge.marker) path.setAttribute('marker-end', edge.marker);
+        if (edge.marker) {
+          path.setAttribute('marker-end', markerReference(edge.marker));
+        }
         if (edge.title) {
           const edgeTitleEl = createSvgElement(doc, 'title');
           edgeTitleEl.textContent = edge.title;

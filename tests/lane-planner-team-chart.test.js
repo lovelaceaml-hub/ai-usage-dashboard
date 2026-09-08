@@ -641,6 +641,45 @@ test('mountTeamChart: renders orchestrator, teams, lane cards, and legend', () =
   assert.strictEqual(container.children.length, 0);
 });
 
+test('mountTeamChart: scopes every SVG id and reference per chart instance', () => {
+  const doc = new FakeDocument();
+  const firstContainer = doc.createElement('div');
+  const secondContainer = doc.createElement('div');
+  doc.body.appendChild(firstContainer);
+  doc.body.appendChild(secondContainer);
+  const layout = {
+    title: 'Scoped IDs',
+    teams: [
+      { id: 'recon', name: 'Recon', members: ['L0'], handsTo: ['build'] },
+      { id: 'build', name: 'Build', members: ['L1'], dependsOn: ['recon'], loop: { maxRounds: 2 } },
+    ],
+    lanes: [
+      { id: 'L0', teamId: 'recon', title: 'Recon lane' },
+      { id: 'L1', teamId: 'build', title: 'Build lane' },
+    ],
+  };
+
+  const firstChart = mountTeamChart(firstContainer, { getLayout: () => layout });
+  const secondChart = mountTeamChart(secondContainer, { getLayout: () => layout });
+  const allIds = findAllDescendants(doc.body, '[id]').map((element) => element.id);
+
+  assert.strictEqual(new Set(allIds).size, allIds.length);
+  [firstContainer, secondContainer].forEach((container) => {
+    const svg = container.querySelector('svg');
+    const labelledBy = svg.getAttribute('aria-labelledby').split(/\s+/);
+    assert.strictEqual(labelledBy.length, 2);
+    labelledBy.forEach((id) => assert.ok(svg.querySelector(`#${id}`)));
+    svg.querySelectorAll('[marker-end]').forEach((element) => {
+      const match = element.getAttribute('marker-end').match(/^url\(#([^)]*)\)$/);
+      assert.ok(match);
+      assert.ok(svg.querySelector(`#${match[1]}`));
+    });
+  });
+
+  firstChart.destroy();
+  secondChart.destroy();
+});
+
 test('mountTeamChart: keyboard menu and drag-drop produce identical nextLayout and call onLayoutChange', () => {
   const { container } = makeContainer();
   let currentLayout = {
@@ -949,6 +988,59 @@ test('mountTeamChart: stale live responses cannot overwrite the latest request',
   pending[0]({ lanes: [{ id: 'L0', state: 'running' }] });
   await earlier;
   assert.strictEqual(container.querySelector('[data-lane-id="L0"]').getAttribute('data-state'), 'landed');
+  chart.destroy();
+});
+
+test('mountTeamChart: stale rejection after a newer live response is ignored', async () => {
+  const { container } = makeContainer();
+  const layout = {
+    runTreePath: '/tmp/live-rejection-race',
+    teams: [{ id: 'recon', name: 'Recon', members: ['L0'] }],
+    lanes: [{ id: 'L0', teamId: 'recon', title: 'Attack' }],
+  };
+  const pending = [];
+  const chart = mountTeamChart(container, {
+    getLayout: () => layout,
+    fetchJson: () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
+  });
+
+  const earlier = chart.setMode('live');
+  const later = chart.setMode('live');
+  assert.strictEqual(pending.length, 2);
+
+  pending[1].resolve({ lanes: [{ id: 'L0', state: 'landed' }] });
+  await later;
+  assert.strictEqual(container.querySelector('[data-lane-id="L0"]').getAttribute('data-state'), 'landed');
+
+  pending[0].reject(new Error('stale request failed'));
+  await assert.doesNotReject(earlier);
+  assert.strictEqual(container.querySelector('[data-lane-id="L0"]').getAttribute('data-state'), 'landed');
+  chart.destroy();
+});
+
+test('mountTeamChart: a second live mode after planned mode fetches and renders fresh state', async () => {
+  const { container } = makeContainer();
+  const layout = {
+    runTreePath: '/tmp/live-mode-cycle',
+    teams: [{ id: 'recon', name: 'Recon', members: ['L0'] }],
+    lanes: [{ id: 'L0', teamId: 'recon', title: 'Attack' }],
+  };
+  let fetchCount = 0;
+  const chart = mountTeamChart(container, {
+    getLayout: () => layout,
+    fetchJson: async () => {
+      fetchCount += 1;
+      return { lanes: [{ id: 'L0', state: fetchCount === 1 ? 'running' : 'deployed' }] };
+    },
+  });
+
+  await chart.setMode('live');
+  assert.strictEqual(fetchCount, 1);
+  assert.strictEqual(container.querySelector('[data-lane-id="L0"]').getAttribute('data-state'), 'running');
+  await chart.setMode('planned');
+  await chart.setMode('live');
+  assert.strictEqual(fetchCount, 2);
+  assert.strictEqual(container.querySelector('[data-lane-id="L0"]').getAttribute('data-state'), 'deployed');
   chart.destroy();
 });
 
