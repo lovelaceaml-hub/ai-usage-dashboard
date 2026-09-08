@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lane Planner</title>
 <link rel="stylesheet" href="/lane-planner/style.css">
+<link rel="stylesheet" href="/lane-planner/team-chart.css">
 </head>
 <body>
 <div class="lp-page">
@@ -15,6 +16,10 @@
     </div>
     <div class="lp-header__actions">
       <a class="lp-back-link" href="/">Back to dashboard</a>
+      <div class="view-toggle" role="group" aria-label="View">
+        <button type="button" id="view-toggle-board" data-set-view="board" aria-pressed="true">Board</button>
+        <button type="button" id="view-toggle-chart" data-set-view="chart" aria-pressed="false">Chart</button>
+      </div>
       <div class="theme-toggle" role="group" aria-label="Theme">
         <button type="button" data-set-theme="" aria-pressed="true">Auto</button>
         <button type="button" data-set-theme="light" aria-pressed="false">Light</button>
@@ -41,6 +46,13 @@
         <input type="text" id="plan-id-input" value="" aria-describedby="plan-id-error">
         <p class="lp-field__error" id="plan-id-error" hidden></p>
       </div>
+      <div class="lp-teams-strip" id="teams-strip" aria-label="Teams">
+        <div class="lp-teams-strip__head">
+          <span class="lp-tray__label">Teams</span>
+          <button type="button" class="lp-btn" id="add-team-btn" data-focus-key="add-team">+ Add team</button>
+        </div>
+        <div class="lp-teams-strip__list" id="teams-list"></div>
+      </div>
     </section>
 
     <section class="lp-tray" aria-label="Model cards">
@@ -49,6 +61,14 @@
     </section>
 
     <section class="lp-board" id="lane-board" aria-label="Lane columns"></section>
+    <div id="team-chart-view" hidden>
+      <div class="lp-chart-mode" id="team-chart-mode" role="group" aria-label="Chart mode">
+        <span class="lp-tray__label">Chart mode</span>
+        <button type="button" id="chart-mode-planned" aria-pressed="true">Planned</button>
+        <button type="button" id="chart-mode-live" aria-pressed="false">Live</button>
+      </div>
+      <div class="lp-chart-container" id="team-chart-container" aria-label="Team chart" hidden></div>
+    </div>
 
     <section class="lp-preview" aria-label="Generated plan preview">
       <div class="lp-preview__head">
@@ -117,6 +137,12 @@
             <input type="checkbox" id="write-title-differs-ack">
             I understand these lanes will be rewritten
           </label>
+        </div>
+        <div id="write-teams-prose-warning" class="lp-overwrite-warning" hidden role="alert">
+          <p class="lp-tray__label">Warnings</p>
+          <ul class="lp-report-list" id="write-teams-prose-warning-list">
+            <li class="lp-overwrite-warning__text">The Teams section in the file contained text outside the generated format and will be replaced.</li>
+          </ul>
         </div>
         <pre id="write-preview-pre" hidden></pre>
         <div id="write-report" hidden>
