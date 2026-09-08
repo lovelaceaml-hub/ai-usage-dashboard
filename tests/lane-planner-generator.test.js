@@ -3692,6 +3692,158 @@ test('renderLanesPatch appends lanes before a following Teams replacement for ad
   );
 });
 
+test('renderLanesPatch keeps appended lanes inside Lanes before a new Decisions log and Teams insertion', () => {
+  const fixturePath = join(FIXTURES_DIR, 'lanes-no-teams-no-decisions.md');
+  const original = readFileSync(fixturePath, 'utf8');
+  const layout = {
+    schemaVersion: 2,
+    title: 'Lanes Without Teams Fixture',
+    runner: 'coordinator',
+    teams: [{
+      id: 'build',
+      name: 'Build',
+      mandate: 'keep the plan moving',
+      members: ['L0', 'L1'],
+      review: null,
+      loop: { maxRounds: 3, judge: null, stopOn: null },
+      handsTo: [],
+      dependsOn: [],
+    }],
+    lanes: [
+      { id: 'L0', role: 'writer', title: 'Existing writer', modelId: 'sonnet-5', effort: 'high', teamId: 'build', dependsOn: [] },
+      { id: 'L1', role: 'writer', title: 'Appended writer', modelId: 'sonnet-5', effort: 'high', teamId: 'build', dependsOn: [] },
+    ],
+    overrides: [{
+      slotId: 'L1',
+      code: 'pool-full',
+      message: 'kept for the placement fixture.',
+      keptAt: '2026-09-07T00:00Z',
+    }],
+  };
+  const first = renderLanesPatch(original, layout);
+  const lanesIndex = first.text.indexOf('## Lanes');
+  const teamsIndex = first.text.indexOf('## Teams');
+  const decisionsIndex = first.text.indexOf('## Decisions log');
+  const appendedIndex = first.text.indexOf('### Lane 1: Appended writer');
+  const overrideLine = '- 2026-09-07T00:00Z: kept pool-full on L1: kept for the placement fixture.';
+
+  assert.deepStrictEqual(parsePlanLanes(first.text).lanes.map((lane) => lane.id), ['L0', 'L1']);
+  assert.ok(teamsIndex < lanesIndex, 'Teams must be inserted directly above Lanes');
+  assert.strictEqual(
+    first.text.slice(teamsIndex, lanesIndex).match(/^## /gm).length,
+    1,
+    'only Teams may sit between the Teams and Lanes headings'
+  );
+  assert.ok(appendedIndex > lanesIndex && appendedIndex < decisionsIndex, 'the appended lane must stay in Lanes before Decisions');
+  assert.ok(decisionsIndex > lanesIndex, 'the new Decisions log must follow Lanes');
+  assert.ok(first.text.indexOf(overrideLine) > decisionsIndex, 'the kept override must be in Decisions');
+  assert.deepStrictEqual(first.report.appended, ['L1']);
+
+  const second = renderLanesPatch(first.text, layout);
+  assert.deepStrictEqual(second.report.appended, []);
+  assert.strictEqual(second.text, first.text);
+});
+
+test('renderLanesPatch keeps C7 placement behavior across Teams fixtures and the Decisions flush shape', () => {
+  const fixtureNames = ['teams-above-lanes.md', 'teams-below-lanes.md', 'teams-last-section.md'];
+  for (const fixtureName of fixtureNames) {
+    const original = readFileSync(join(FIXTURES_DIR, fixtureName), 'utf8');
+    const parsed = parsePlanLanes(original);
+    const teams = parsePlanTeams(original).teams;
+    const baseLayout = layoutFromParsedPlan(
+      { ...parsed, teams },
+      { planId: 'fixture', targetDocsDir: '/Users/anthony/Projects/docs' }
+    );
+    const appendedLane = {
+      id: 'L1',
+      role: 'writer',
+      title: 'Appended writer',
+      modelId: 'sonnet-5',
+      effort: 'high',
+      teamId: baseLayout.teams[0].id,
+      dependsOn: [],
+    };
+    const layout = {
+      ...baseLayout,
+      lanes: [...baseLayout.lanes, appendedLane],
+      teams: baseLayout.teams.map((team, index) => (
+        index === 0 ? { ...team, members: [...team.members, appendedLane.id] } : team
+      )),
+      overrides: [{ slotId: 'L1', code: 'pool-full', message: 'kept for C7.', keptAt: '2026-09-07T00:00Z' }],
+    };
+    const result = renderLanesPatch(original, layout);
+    const lanesIndex = result.text.indexOf('## Lanes');
+    const teamsIndex = result.text.indexOf('## Teams');
+    const decisionsIndex = result.text.indexOf('## Decisions log');
+    const appendedIndex = result.text.indexOf('### Lane 1: Appended writer');
+
+    assert.ok(lanesSectionOf(result.text).includes('### Lane 1: Appended writer'), fixtureName);
+    assert.ok(appendedIndex > lanesIndex, fixtureName);
+    if (teamsIndex > lanesIndex) assert.ok(appendedIndex < teamsIndex, fixtureName);
+    assert.ok(decisionsIndex > lanesIndex, fixtureName);
+    assert.deepStrictEqual(parsePlanLanes(result.text).lanes.map((lane) => lane.id), ['L0', 'L1'], fixtureName);
+  }
+
+  const flushExisting = [
+    '# Flush Decisions Plan',
+    '',
+    '## Decisions log',
+    '',
+    '- Existing decision',
+    '## Lanes',
+    '',
+    'Runner: coordinator',
+    '',
+  ].join('\n');
+  const flushLayout = {
+    schemaVersion: 2,
+    title: 'Flush Decisions Plan',
+    runner: 'coordinator',
+    teams: [{
+      id: 'build',
+      name: 'Build',
+      mandate: '',
+      members: [],
+      review: null,
+      loop: { maxRounds: 3, judge: null, stopOn: null },
+      handsTo: [],
+      dependsOn: [],
+    }],
+    lanes: [],
+    overrides: [{ slotId: 'team:build', code: 'team-empty', message: 'kept for C7.', keptAt: '2026-09-07T00:00Z' }],
+  };
+  const flush = renderLanesPatch(flushExisting, flushLayout);
+  const flushOverride = '- 2026-09-07T00:00Z: kept team-empty on team:build: kept for C7.';
+  const flushOverrideIndex = flush.text.indexOf(flushOverride);
+  const flushTeamsIndex = flush.text.indexOf('## Teams');
+  const flushLanesIndex = flush.text.indexOf('## Lanes');
+  assert.ok(flushOverrideIndex > flush.text.indexOf('## Decisions log') && flushOverrideIndex < flushTeamsIndex);
+  assert.ok(flushTeamsIndex < flushLanesIndex);
+});
+
+test('renderLanesPatch preserves an authored Teams section for version 1 without teams and rewrites it for version 2', () => {
+  const fixturePath = join(FIXTURES_DIR, 'teams-above-lanes.md');
+  const original = readFileSync(fixturePath, 'utf8');
+  const version1 = {
+    schemaVersion: 1,
+    title: 'Teams Above Lanes Fixture',
+    runner: 'coordinator',
+    lanes: [{ id: 'L0', role: 'writer', title: 'Writer', modelId: 'sonnet-5', effort: 'high', dependsOn: [] }],
+    overrides: [],
+  };
+  const v1Result = renderLanesPatch(original, version1);
+  const teamsStart = original.indexOf('## Teams');
+  const lanesStart = original.indexOf('## Lanes');
+  assert.strictEqual(v1Result.text.slice(teamsStart, lanesStart), original.slice(teamsStart, lanesStart));
+  assert.strictEqual(v1Result.report.teamsRewritten, false);
+  assert.strictEqual(v1Result.report.teamsProseDropped, false);
+
+  const v2Result = renderLanesPatch(original, { ...version1, schemaVersion: 2 });
+  assert.strictEqual(v2Result.report.teamsRewritten, true);
+  assert.strictEqual(v2Result.report.teamsProseDropped, false);
+  assert.notStrictEqual(v2Result.text.slice(teamsStart, lanesStart), original.slice(teamsStart, lanesStart));
+});
+
 test('renderLanesPatch orders Decisions overrides before Teams insertion at a shared index', () => {
   const existing = [
     '# Flush Decisions Plan',

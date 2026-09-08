@@ -1612,8 +1612,11 @@ export function renderLanesPatch(existingPlanText, layout) {
   };
   const editRanges = [];
   const editOrder = {
-    decisions: 10,
-    appendedLanes: 20,
+    // Same-index order: appended Lanes blocks, Decisions override lines
+    // or log insertion, Teams replacement or insertion, Lanes insertion,
+    // Runner line, then lane setup block.
+    appendedLanes: 10,
+    decisions: 20,
     teams: 30,
     lanes: 40,
     runner: 50,
@@ -1624,8 +1627,7 @@ export function renderLanesPatch(existingPlanText, layout) {
   const teamsHeadingIndex = lines.findIndex((line, i) => !fenced[i] && /^## Teams\s*$/.test(line));
 
   const shouldRewriteTeams = Boolean(
-    (layout && (Array.isArray(layout.teams) || layout.schemaVersion >= 2)) ||
-    teamsHeadingIndex !== -1
+    layout && (Array.isArray(layout.teams) || layout.schemaVersion >= 2)
   );
 
   if (shouldRewriteTeams) {

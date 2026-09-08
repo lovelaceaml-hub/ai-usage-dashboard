@@ -813,6 +813,25 @@ test('mountTeamChart: lane id text uses the accessible ink fill', () => {
   chart.destroy();
 });
 
+test('mountTeamChart: card meta text carries the accessible ink fill class', () => {
+  const { container } = makeContainer();
+  const chart = mountTeamChart(container, {
+    getLayout: () => ({
+      teams: [{ id: 'build', name: 'Build', members: ['L0'] }],
+      lanes: [{ id: 'L0', teamId: 'build', role: 'writer', title: 'Build lane' }],
+    }),
+  });
+  const meta = container.querySelector('[data-lane-id="L0"]').querySelector('.n-card-meta');
+  assert.ok(meta, 'the rendered lane card must have a meta text element');
+  assert.strictEqual(meta.getAttribute('class'), 'n-card-meta');
+  const css = fs.readFileSync(TEAM_CHART_CSS_PATH, 'utf8');
+  const ruleStart = css.indexOf('.n-card-meta {');
+  const ruleEnd = css.indexOf('}', ruleStart);
+  assert.ok(ruleStart !== -1 && ruleEnd !== -1, 'the meta class rule must exist');
+  assert.match(css.slice(ruleStart, ruleEnd), /fill:\s*var\(--ink\)/);
+  chart.destroy();
+});
+
 test('mountTeamChart: move menu updates aria-expanded on the lane card', () => {
   const { container } = makeContainer();
   const chart = mountTeamChart(container, {
