@@ -2596,6 +2596,78 @@ test('team warnings write into buildLayout().overrides with teamId', async () =>
   assert.equal(teamOverride.code, 'team-empty');
 });
 
+test('kept team warnings serialize both slotId and teamId in buildLayout overrides', async () => {
+  const app = await freshApp();
+  const teamId = app.state.teams[0].id;
+  app.state.overrides.push({
+    slotUid: `team:${teamId}`,
+    teamId,
+    code: 'team-empty',
+    message: 'Team has no lane members.',
+    keptAt: '2026-09-07T00:00:00Z',
+  });
+
+  const teamOverride = app.buildLayout().overrides.find((o) => o.teamId === teamId);
+  assert.ok(teamOverride, 'expected a team override in the built layout');
+  assert.equal(teamOverride.slotId, `team:${teamId}`);
+  assert.equal(teamOverride.teamId, teamId);
+});
+
+test('switching from Board to Chart updates the chart after its width changes', async () => {
+  const app = await freshApp();
+  let width = 900;
+  const attributes = new Map();
+  const classes = new Set();
+  const makeElement = () => ({
+    classList: {
+      toggle(name, enabled) {
+        if (enabled) classes.add(name);
+        else classes.delete(name);
+      },
+      add(name) { classes.add(name); },
+      remove(name) { classes.delete(name); },
+      contains(name) { return classes.has(name); },
+    },
+    setAttribute(name, value) { attributes.set(name, String(value)); },
+    removeAttribute(name) { attributes.delete(name); },
+    hasAttribute(name) { return attributes.has(name); },
+    getBoundingClientRect() { return { width }; },
+  });
+  const board = makeElement();
+  const chart = makeElement();
+  const chartView = makeElement();
+  const boardButton = makeElement();
+  const chartButton = makeElement();
+  const elements = new Map([
+    ['view-toggle-board', boardButton],
+    ['view-toggle-chart', chartButton],
+    ['lane-board', board],
+    ['team-chart-container', chart],
+    ['team-chart-view', chartView],
+  ]);
+  const oldGetElementById = globalThis.document.getElementById;
+  globalThis.document.getElementById = (id) => elements.get(id) || null;
+  let updateCalls = 0;
+  app.setChartInstanceForTests({
+    update() {
+      updateCalls += 1;
+      if (width < 700) chart.classList.add('lp-team-chart--stacked');
+      else chart.classList.remove('lp-team-chart--stacked');
+    },
+  });
+
+  try {
+    app.applyView('board');
+    width = 375;
+    app.applyView('chart');
+    assert.equal(updateCalls, 1);
+    assert.equal(chart.hasAttribute('hidden'), false);
+    assert.equal(chart.classList.contains('lp-team-chart--stacked'), true);
+  } finally {
+    globalThis.document.getElementById = oldGetElementById;
+  }
+});
+
 test('carried wave 2 fix (a): loadPlanIntoBoard updates run-tree-path-input and run view instance path', async () => {
   const app = await freshApp();
   const pathInput = { value: '' };

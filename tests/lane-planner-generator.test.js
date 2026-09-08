@@ -3691,3 +3691,54 @@ test('renderLanesPatch appends lanes before a following Teams replacement for ad
     removeSections(original, ['Lanes', 'Teams', 'Decisions log'])
   );
 });
+
+test('renderLanesPatch orders Decisions overrides before Teams insertion at a shared index', () => {
+  const existing = [
+    '# Flush Decisions Plan',
+    '',
+    '## Decisions log',
+    '',
+    '- Existing decision',
+    '## Lanes',
+    '',
+    'Runner: coordinator',
+    '',
+  ].join('\n');
+  const layout = {
+    schemaVersion: 2,
+    title: 'Flush Decisions Plan',
+    runner: 'coordinator',
+    teams: [{
+      id: 'build',
+      name: 'Build',
+      mandate: '',
+      members: [],
+      review: null,
+      loop: { maxRounds: 3, judge: null, stopOn: null },
+      handsTo: [],
+      dependsOn: [],
+    }],
+    lanes: [],
+    overrides: [{
+      slotId: 'team:build',
+      code: 'team-empty',
+      message: 'kept for the fixture.',
+      keptAt: '2026-09-07T00:00Z',
+    }],
+  };
+
+  const first = renderLanesPatch(existing, layout);
+  const overrideLine = '- 2026-09-07T00:00Z: kept team-empty on team:build: kept for the fixture.';
+  const decisionsIndex = first.text.indexOf('## Decisions log');
+  const overrideIndex = first.text.indexOf(overrideLine);
+  const teamsIndex = first.text.indexOf('## Teams');
+  const lanesIndex = first.text.indexOf('## Lanes');
+  assert.ok(overrideIndex > decisionsIndex && overrideIndex < teamsIndex);
+  assert.ok(teamsIndex < lanesIndex);
+  assert.ok(!first.text.slice(teamsIndex, lanesIndex).includes('## Decisions log'));
+
+  const second = renderLanesPatch(first.text, layout);
+  assert.strictEqual(second.report.teamsProseDropped, false);
+  assert.ok(second.text.includes(overrideLine));
+  assert.strictEqual(second.text, first.text);
+});

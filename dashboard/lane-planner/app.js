@@ -1717,7 +1717,7 @@ function buildLayout() {
     .map((o) => {
       if (o.teamId) {
         const teamExists = (state.teams || []).some((t) => t.id === o.teamId);
-        return teamExists ? { teamId: o.teamId, code: o.code, message: o.message, keptAt: o.keptAt } : null;
+        return teamExists ? { slotId: `team:${o.teamId}`, teamId: o.teamId, code: o.code, message: o.message, keptAt: o.keptAt } : null;
       }
       return { slotId: resolveOverrideSlotId(layoutSoFar, o.slotUid), code: o.code, message: o.message, keptAt: o.keptAt };
     })
@@ -3312,6 +3312,11 @@ export function applyView(view) {
   if (chartEl) {
     if (currentView === 'chart') {
       chartEl.removeAttribute('hidden');
+      if (chartInstance && typeof chartInstance.update === 'function') {
+        try {
+          chartInstance.update(toApiLayout(buildLayout()));
+        } catch {}
+      }
     } else {
       chartEl.setAttribute('hidden', '');
     }

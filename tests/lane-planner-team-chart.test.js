@@ -799,6 +799,43 @@ test('mountTeamChart: keyboard menu and drag-drop produce identical nextLayout a
   chart.destroy();
 });
 
+test('mountTeamChart: lane id text uses the accessible ink fill', () => {
+  const { container } = makeContainer();
+  const chart = mountTeamChart(container, {
+    getLayout: () => ({
+      teams: [{ id: 'build', name: 'Build', members: ['L0'] }],
+      lanes: [{ id: 'L0', teamId: 'build', role: 'writer', title: 'Build lane' }],
+    }),
+  });
+  const card = container.querySelector('[data-lane-id="L0"]');
+  const laneIdText = card.querySelector('.n-lane-id');
+  assert.equal(laneIdText.getAttribute('fill'), 'var(--ink)');
+  chart.destroy();
+});
+
+test('mountTeamChart: move menu updates aria-expanded on the lane card', () => {
+  const { container } = makeContainer();
+  const chart = mountTeamChart(container, {
+    getLayout: () => ({
+      teams: [
+        { id: 'recon', name: 'Recon', members: ['L0'] },
+        { id: 'build', name: 'Build', members: [] },
+      ],
+      lanes: [{ id: 'L0', teamId: 'recon', role: 'critic', title: 'Attack' }],
+    }),
+  });
+  const card = container.querySelector('[data-lane-id="L0"]');
+  assert.equal(card.getAttribute('aria-haspopup'), 'menu');
+  assert.equal(card.getAttribute('aria-expanded'), 'false');
+
+  card.trigger('click');
+  assert.equal(card.getAttribute('aria-expanded'), 'true');
+  const cancel = container.querySelector('.lp-team-chart__menu-cancel');
+  cancel.trigger('click', { stopPropagation: () => {} });
+  assert.equal(card.getAttribute('aria-expanded'), 'false');
+  chart.destroy();
+});
+
 // ---------------------------------------------------------------------------
 // Component Tests: mountTeamChart in Live Mode
 // ---------------------------------------------------------------------------

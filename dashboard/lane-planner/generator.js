@@ -1611,6 +1611,14 @@ export function renderLanesPatch(existingPlanText, layout) {
     teamsProseDropped: false,
   };
   const editRanges = [];
+  const editOrder = {
+    decisions: 10,
+    appendedLanes: 20,
+    teams: 30,
+    lanes: 40,
+    runner: 50,
+    laneSetup: 60,
+  };
 
   const lanesHeadingIndex = lines.findIndex((line, i) => !fenced[i] && /^## Lanes\s*$/.test(line));
   const teamsHeadingIndex = lines.findIndex((line, i) => !fenced[i] && /^## Teams\s*$/.test(line));
@@ -1638,6 +1646,7 @@ export function renderLanesPatch(existingPlanText, layout) {
       if (!sameLines(existingSectionLines, replacementLines)) {
         editRanges.push({
           label: 'Teams section',
+          order: editOrder.teams,
           start: teamsHeadingIndex,
           end: teamsRegionEnd,
           replacementLines,
@@ -1648,6 +1657,7 @@ export function renderLanesPatch(existingPlanText, layout) {
       const insertAt = lanesHeadingIndex !== -1 ? lanesHeadingIndex : lines.length;
       editRanges.push({
         label: 'Teams insertion',
+        order: editOrder.teams,
         start: insertAt,
         end: insertAt,
         replacementLines,
@@ -1675,7 +1685,13 @@ export function renderLanesPatch(existingPlanText, layout) {
       sectionLines.push('');
       report.appended.push(lane.id);
     }
-    editRanges.push({ label: 'Lanes insertion', start: insertAt, end: insertAt, replacementLines: sectionLines });
+    editRanges.push({
+      label: 'Lanes insertion',
+      order: editOrder.lanes,
+      start: insertAt,
+      end: insertAt,
+      replacementLines: sectionLines,
+    });
     lanesRegionEnd = insertAt;
   } else {
     const regionStart = lanesHeadingIndex + 1;
@@ -1761,6 +1777,7 @@ export function renderLanesPatch(existingPlanText, layout) {
       const replacementLines = mergeSetupBlock(originalBlockLines, lane, normalizedLayout);
       editRanges.push({
         label: `Lane ${lane.id} setup block`,
+        order: editOrder.laneSetup,
         start: setupStart,
         end: setupEnd,
         replacementLines,
@@ -1790,6 +1807,7 @@ export function renderLanesPatch(existingPlanText, layout) {
       if (existingRunner !== normalizedLayout.runner) {
         editRanges.push({
           label: 'Runner line',
+          order: editOrder.runner,
           start: runnerIndex,
           end: runnerIndex + 1,
           replacementLines: [`Runner: ${normalizedLayout.runner}`],
@@ -1798,6 +1816,7 @@ export function renderLanesPatch(existingPlanText, layout) {
     } else {
       editRanges.push({
         label: 'Runner insertion',
+        order: editOrder.runner,
         start: regionStart,
         end: regionStart,
         replacementLines: ['', `Runner: ${normalizedLayout.runner}`],
@@ -1817,6 +1836,7 @@ export function renderLanesPatch(existingPlanText, layout) {
       appendedBlockLines.push('');
       editRanges.push({
         label: 'Appended lane blocks',
+        order: editOrder.appendedLanes,
         start: lanesRegionEnd,
         end: lanesRegionEnd,
         replacementLines: appendedBlockLines,
@@ -1845,13 +1865,20 @@ export function renderLanesPatch(existingPlanText, layout) {
         const decisionsSectionEnd = nextTopHeadingAfter(decisionsHeadingIndex + 1);
         let insertAt = decisionsSectionEnd;
         while (insertAt - 1 > decisionsHeadingIndex && lines[insertAt - 1].trim() === '') insertAt--;
-        editRanges.push({ label: 'Decisions override lines', start: insertAt, end: insertAt, replacementLines: overrideLines });
+        editRanges.push({
+          label: 'Decisions override lines',
+          order: editOrder.decisions,
+          start: insertAt,
+          end: insertAt,
+          replacementLines: overrideLines,
+        });
       } else {
         const decisionsInsertAt = teamsHeadingIndex === lanesRegionEnd
           ? nextTopHeadingAfter(teamsHeadingIndex + 1)
           : lanesRegionEnd;
         editRanges.push({
           label: 'Decisions log insertion',
+          order: editOrder.decisions,
           start: decisionsInsertAt,
           end: decisionsInsertAt,
           replacementLines: ['', '## Decisions log', '', ...overrideLines, ''],
@@ -1862,10 +1889,7 @@ export function renderLanesPatch(existingPlanText, layout) {
 
   editRanges.sort((a, b) => {
     if (a.start !== b.start) return a.start - b.start;
-    const aIsInsert = a.start === a.end;
-    const bIsInsert = b.start === b.end;
-    if (aIsInsert !== bIsInsert) return aIsInsert ? -1 : 1;
-    return 0;
+    return a.order - b.order;
   });
   for (let i = 1; i < editRanges.length; i++) {
     const previous = editRanges[i - 1];

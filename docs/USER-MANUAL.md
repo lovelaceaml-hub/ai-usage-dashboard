@@ -500,7 +500,8 @@ the lane title, the owned paths, and, for a writer slot, its reviewer.
 **Using it on the phone:** the whole page works down to a 375-pixel-wide screen, which is
 narrower than an iPhone screen held upright, so it fits without pinching or side-scrolling.
 Dragging works with a finger the same way it works with a mouse, and tap-then-tap is there
-as a fallback for anywhere a drag feels fiddly. Phone access goes through the same
+as a fallback for anywhere a drag feels fiddly. In particular, tap a card on the phone to
+open the same Move menu. Phone access goes through the same
 Tailscale link as the rest of the dashboard, and it can write plan files back to this Mac,
 inside a restricted set of folders. The write endpoint refuses, and the folder picker
 hides, the docs folders for OptimuMedicine, NEW OPTIMUMEDICINE, Finances, and Family

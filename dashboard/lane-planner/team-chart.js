@@ -1128,6 +1128,9 @@ export function mountTeamChart(container, deps) {
       activeMenu = null;
     }
     if (activeMenuCard) {
+      if (activeMenuCard.getAttribute('aria-haspopup') !== null) {
+        activeMenuCard.setAttribute('aria-expanded', 'false');
+      }
       if (typeof activeMenuCard.focus === 'function') activeMenuCard.focus();
       activeMenuCard = null;
     }
@@ -1214,6 +1217,9 @@ export function mountTeamChart(container, deps) {
 
     container.appendChild(menu);
     activeMenu = menu;
+    if (activeMenuCard.getAttribute('aria-haspopup') !== null) {
+      activeMenuCard.setAttribute('aria-expanded', 'true');
+    }
     if (buttons[0] && typeof buttons[0].focus === 'function') {
       buttons[0].focus();
     }
@@ -1462,6 +1468,7 @@ export function mountTeamChart(container, deps) {
           cardG.setAttribute('tabindex', '0');
           cardG.setAttribute('role', 'button');
           cardG.setAttribute('aria-haspopup', 'menu');
+          cardG.setAttribute('aria-expanded', 'false');
           cardG.setAttribute(
             'aria-label',
             `Lane ${lane.id}: ${lane.title || 'untitled'} (Team: ${t.name}). Press Enter to move.`
@@ -1506,6 +1513,7 @@ export function mountTeamChart(container, deps) {
 
         const idTxt = createSvgElement(doc, 'text');
         idTxt.setAttribute('class', 'n-lane-id');
+        idTxt.setAttribute('fill', 'var(--ink)');
         idTxt.setAttribute('x', String(lane.x + 16));
         idTxt.setAttribute('y', String(lane.y + 22));
         idTxt.textContent = lane.id;
