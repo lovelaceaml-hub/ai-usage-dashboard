@@ -14,7 +14,7 @@
 // the literal middle dot character (U+00B7), which is the one
 // non-ASCII punctuation mark the project's own convention allows.
 
-import { ROLES, findModel, DEFAULTS, MODELS } from './catalog.js';
+import { ROLES, findModel, DEFAULTS, MODELS, TEAM_DEFAULTS, makeTeam } from './catalog.js';
 
 const DOT = '·';
 
@@ -1035,6 +1035,422 @@ const LANE_HEADER_RE = /^### Lane (\S+): (.*)$/;
 // ---------------------------------------------------------------------
 
 /**
+ * Migrates a Layout JSON object (v1 or v2) to schemaVersion 2 per Decision 5.
+ * Never mutates its argument. Preserves unknown fields.
+ */
+export function migrateLayout(layout) {
+  const source = layout && typeof layout === 'object' ? layout : {};
+  const rawLanes = Array.isArray(source.lanes) ? source.lanes : [];
+  const lanes = rawLanes.map((lane) => ({ ...lane }));
+  const sourceTeams = Array.isArray(source.teams) && source.teams.length > 0 ? source.teams : null;
+  const teams = sourceTeams
+    ? sourceTeams.map((team) => makeTeam({
+        ...team,
+        members: Array.isArray(team.members) ? [...team.members] : [],
+        handsTo: Array.isArray(team.handsTo) ? [...team.handsTo] : [],
+        dependsOn: Array.isArray(team.dependsOn) ? [...team.dependsOn] : [],
+        review: team.review ? { ...team.review } : null,
+        loop: team.loop
+          ? {
+              maxRounds: team.loop.maxRounds ?? TEAM_DEFAULTS.maxRounds,
+              judge: team.loop.judge ? { ...team.loop.judge } : null,
+              stopOn: team.loop.stopOn !== undefined ? team.loop.stopOn : null,
+            }
+          : { maxRounds: TEAM_DEFAULTS.maxRounds, judge: null, stopOn: null },
+      }))
+    : source.schemaVersion >= 2 ? [] : defaultMigrationTeams(lanes);
+
+  const rebuilt = rebuildTeamMembership(lanes, teams);
+  return {
+    ...source,
+    schemaVersion: 2,
+    teams: rebuilt.teams,
+    lanes: rebuilt.lanes,
+  };
+}
+
+function defaultMigrationTeam(id, name) {
+  return makeTeam({
+    id,
+    name,
+    review: null,
+    loop: { maxRounds: TEAM_DEFAULTS.maxRounds, judge: null, stopOn: null },
+  });
+}
+
+function defaultMigrationTeams(lanes) {
+  const hasIntegration = lanes.some((lane) => lane && lane.role === ROLES.INTEGRATION);
+  const hasNonIntegration = lanes.some((lane) => lane && lane.role !== ROLES.INTEGRATION);
+  const teams = [];
+  if (lanes.length === 0 || hasNonIntegration) {
+    teams.push(defaultMigrationTeam('all-lanes', 'All lanes'));
+  }
+  if (hasIntegration) teams.push(defaultMigrationTeam('integration', 'Integration'));
+  return teams;
+}
+
+function rebuildTeamMembership(lanes, inputTeams) {
+  const teams = (Array.isArray(inputTeams) ? inputTeams : []).map((team) => makeTeam({
+    ...team,
+    members: Array.isArray(team.members) ? [...team.members] : [],
+    handsTo: Array.isArray(team.handsTo) ? [...team.handsTo] : [],
+    dependsOn: Array.isArray(team.dependsOn) ? [...team.dependsOn] : [],
+    review: team.review ? { ...team.review } : null,
+    loop: team.loop ? { ...team.loop, judge: team.loop.judge ? { ...team.loop.judge } : null } : undefined,
+  }));
+  const teamById = new Map(teams.map((team) => [team.id, team]));
+
+  let allLanesTeam = teamById.get('all-lanes');
+  let integrationTeam = teamById.get('integration');
+  const ensureLandingTeam = (id, name) => {
+    const existing = teamById.get(id);
+    if (existing) return existing;
+    const created = defaultMigrationTeam(id, name);
+    teams.push(created);
+    teamById.set(id, created);
+    return created;
+  };
+
+  if (lanes.length === 0 && teams.length === 0) {
+    allLanesTeam = ensureLandingTeam('all-lanes', 'All lanes');
+  }
+
+  const nextLanes = lanes.map((lane) => {
+    const cloned = { ...lane };
+    let selected = cloned.teamId ? teamById.get(cloned.teamId) : null;
+    if (!selected) {
+      const listedIn = teams.filter((team) => team.members.includes(cloned.id));
+      if (listedIn.length === 1) selected = listedIn[0];
+    }
+    if (!selected) {
+      if (cloned.role === ROLES.INTEGRATION) {
+        integrationTeam = integrationTeam || ensureLandingTeam('integration', 'Integration');
+        selected = integrationTeam;
+      } else {
+        allLanesTeam = allLanesTeam || ensureLandingTeam('all-lanes', 'All lanes');
+        selected = allLanesTeam;
+      }
+    }
+    cloned.teamId = selected.id;
+    return cloned;
+  });
+
+  for (const team of teams) team.members = [];
+  for (const lane of nextLanes) {
+    if (lane.id != null && lane.id !== '') teamById.get(lane.teamId)?.members.push(lane.id);
+  }
+  return { lanes: nextLanes, teams };
+}
+
+const TEAM_POLICY_LINE =
+  'Loop policy and team edges are recorded here for a later wave. Nothing in this plan dispatches or re-dispatches a team; lane Depends on lines are what a runner obeys.';
+
+function asciiTeamText(value) {
+  return String(value).replace(/[\u2014\u2013]/g, '-');
+}
+
+function singleLineTeamText(value) {
+  return asciiTeamText(value).replace(/[\r\n]+/g, ' ');
+}
+
+function teamsForRendering(layout) {
+  const sourceTeams = layout && Array.isArray(layout.teams) && layout.teams.length > 0
+    ? layout.teams
+    : migrateLayout(layout).teams;
+  const usableIds = new Set(
+    layout && Array.isArray(layout.lanes) ? layout.lanes.filter(isUsableLane).map((lane) => lane.id) : []
+  );
+  const dropped = [];
+  const teams = sourceTeams.map((team) => {
+    const members = Array.isArray(team.members) ? team.members : [];
+    const usableMembers = members.filter((memberId) => {
+      if (usableIds.has(memberId)) return true;
+      dropped.push(memberId);
+      return false;
+    });
+    return { ...team, members: usableMembers };
+  });
+  return { teams, dropped };
+}
+
+function teamsSectionHasProse(sectionLines) {
+  const teamHeader = /^### Team:\s*.*?(?:\s*\([a-z0-9][a-z0-9-]{1,39}\))?\s*$/;
+  const teamField = /^(Mandate|Members|Review|Loop|Hands to|Depends on):/;
+  let inTeam = false;
+  for (const line of sectionLines) {
+    if (!line.trim() || line === '## Teams' || line === TEAM_POLICY_LINE) continue;
+    if (teamHeader.test(line)) {
+      inTeam = true;
+      continue;
+    }
+    if (inTeam && teamField.test(line)) continue;
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Renders the full ## Teams Markdown section from a Layout JSON object.
+ * Grammar: the fixed first line is followed by team blocks in this order:
+ * Mandate, Members, Review, Loop, Hands to, and Depends on. An absent
+ * value renders as "none". Every field is single-line, and dash characters
+ * are replaced with a plain hyphen. parsePlanTeams reads only this shape.
+ * Returns a complete Markdown string ending with a single newline.
+ */
+export function renderTeamsSection(layout) {
+  const { teams } = teamsForRendering(layout);
+
+  const lines = ['## Teams', '', TEAM_POLICY_LINE, ''];
+
+  for (let i = 0; i < teams.length; i++) {
+    const team = teams[i];
+    const teamId = team.id || `team-${i + 1}`;
+    const teamName = singleLineTeamText(team.name || teamId).trim();
+    const headerTitle = teamName === teamId ? teamName : `${teamName} (${teamId})`;
+    lines.push(`### Team: ${headerTitle}`);
+
+    const mandateText = team.mandate && String(team.mandate).trim()
+      ? singleLineTeamText(team.mandate.trim())
+      : 'none';
+    lines.push(`Mandate: ${mandateText}`);
+
+    const membersText =
+      Array.isArray(team.members) && team.members.length > 0 ? team.members.join(', ') : 'none';
+    lines.push(`Members: ${membersText}`);
+
+    let reviewText = 'none';
+    if (team.review && team.review.modelId) {
+      const model = findModel(team.review.modelId);
+      const effort = team.review.effort || 'high';
+      reviewText = `${runtimeLabelFor(model)}/${labelFor(team.review.modelId)} ${DOT} ${effort}`;
+    }
+    lines.push(`Review: ${reviewText}`);
+
+    const maxRounds = team.loop?.maxRounds ?? TEAM_DEFAULTS.maxRounds;
+    let judgeText = 'none';
+    if (team.loop?.judge && team.loop.judge.modelId) {
+      const judgeModel = findModel(team.loop.judge.modelId);
+      const judgeEffort = team.loop.judge.effort || 'high';
+      judgeText = `${runtimeLabelFor(judgeModel)}/${labelFor(team.loop.judge.modelId)} ${DOT} ${judgeEffort}`;
+    }
+    const stopOnText = team.loop?.stopOn ? singleLineTeamText(team.loop.stopOn).trim() : 'none';
+    const roundWord = maxRounds === 1 ? 'round' : 'rounds';
+    lines.push(`Loop: max ${maxRounds} ${roundWord}; judge: ${judgeText}; stop on: ${stopOnText}`);
+
+    const handsToText =
+      Array.isArray(team.handsTo) && team.handsTo.length > 0 ? team.handsTo.join(', ') : 'none';
+    lines.push(`Hands to: ${handsToText}`);
+
+    const dependsOnText =
+      Array.isArray(team.dependsOn) && team.dependsOn.length > 0 ? team.dependsOn.join(', ') : 'none';
+    lines.push(`Depends on: ${dependsOnText}`);
+
+    lines.push('');
+  }
+
+  return lines.join('\n');
+}
+
+/**
+ * Parses the ## Teams section of a plan file.
+ * Returns { teams, warnings }.
+ */
+export function parsePlanTeams(planText) {
+  const warnings = [];
+  if (typeof planText !== 'string' || !planText.trim()) {
+    return { teams: [], warnings };
+  }
+
+  const rawLines = planText.split('\n');
+  const lines = planText.endsWith('\n') ? rawLines.slice(0, -1) : rawLines.slice();
+  const fenced = computeFencedLines(lines);
+
+  const isTopHeading = (i) => !fenced[i] && /^## /.test(lines[i]);
+  const nextTopHeadingAfter = (start) => {
+    for (let i = start; i < lines.length; i++) {
+      if (isTopHeading(i)) return i;
+    }
+    return lines.length;
+  };
+
+  const teamsHeadingIndex = lines.findIndex((line, i) => !fenced[i] && /^## Teams\s*$/.test(line));
+  if (teamsHeadingIndex === -1) {
+    return { teams: [], warnings };
+  }
+
+  const regionStart = teamsHeadingIndex + 1;
+  const regionEnd = nextTopHeadingAfter(regionStart);
+
+  // Check for nested team headers: #### inside ## Teams section outside fences
+  for (let i = regionStart; i < regionEnd; i++) {
+    if (fenced[i]) continue;
+    if (/^####\s+/.test(lines[i])) {
+      warnings.push({
+        code: 'team-nested',
+        message: `Nested team header "${lines[i].trim()}" is not allowed and was ignored.`,
+        toString() {
+          return `team-nested: ${this.message}`;
+        },
+      });
+    }
+  }
+
+  // Scan ### Team: headers inside ## Teams section and outside fences
+  const headerRegex = /^### Team:\s*(.*?)(?:\s*\(([a-z0-9][a-z0-9-]{1,39})\))?\s*$/;
+  const teamHeaders = [];
+  for (let i = regionStart; i < regionEnd; i++) {
+    if (fenced[i]) continue;
+    if (/^### Team:/.test(lines[i])) {
+      const match = headerRegex.exec(lines[i]);
+      let rawName = match ? (match[1] || '').trim() : '';
+      let rawId = match && match[2] ? match[2].trim() : '';
+
+      teamHeaders.push({
+        lineIndex: i,
+        name: rawName,
+        id: rawId,
+      });
+    }
+  }
+
+  const teams = [];
+  const seenTeamIds = new Set();
+  for (let h = 0; h < teamHeaders.length; h++) {
+    const current = teamHeaders[h];
+    const boundary = h + 1 < teamHeaders.length ? teamHeaders[h + 1].lineIndex : regionEnd;
+
+    const headerId = current.id || current.name
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    if (headerId && seenTeamIds.has(headerId)) {
+      warnings.push({
+        code: 'team-duplicate-id',
+        teamId: headerId,
+        message: `Duplicate team id "${headerId}" was ignored; the first team block was kept.`,
+        toString() {
+          return `team-duplicate-id: ${this.message}`;
+        },
+      });
+      continue;
+    }
+    if (headerId) seenTeamIds.add(headerId);
+
+    let mandate = '';
+    let members = [];
+    let review = null;
+    let maxRounds = TEAM_DEFAULTS.maxRounds;
+    let judge = null;
+    let stopOn = null;
+    let handsTo = [];
+    let dependsOn = [];
+    let explicitId = current.id;
+    let explicitName = current.name;
+
+    for (let i = current.lineIndex + 1; i < boundary; i++) {
+      if (fenced[i]) continue;
+      const line = lines[i].trim();
+      if (!line) continue;
+
+      const mandateMatch = /^Mandate:\s*(.*)$/i.exec(line);
+      if (mandateMatch) {
+        const val = mandateMatch[1].trim();
+        mandate = val.toLowerCase() === 'none' ? '' : val;
+        continue;
+      }
+
+      const membersMatch = /^Members:\s*(.*)$/i.exec(line);
+      if (membersMatch) {
+        const val = membersMatch[1].trim();
+        if (val && val.toLowerCase() !== 'none') {
+          members = val.split(',').map((s) => s.trim()).filter(Boolean);
+        } else {
+          members = [];
+        }
+        continue;
+      }
+
+      const reviewMatch = /^Review:\s*(.*)$/i.exec(line);
+      if (reviewMatch) {
+        const val = reviewMatch[1].trim();
+        review = extractReviewerModel(val);
+        continue;
+      }
+
+      const loopMatch = /^Loop:\s*(.*)$/i.exec(line);
+      if (loopMatch) {
+        const val = loopMatch[1].trim();
+        const roundsMatch = /max\s+(\d+)\s+rounds?/i.exec(val);
+        if (roundsMatch) {
+          maxRounds = parseInt(roundsMatch[1], 10);
+        }
+        const judgeMatch = /judge:\s*([^;]+)/i.exec(val);
+        if (judgeMatch) {
+          judge = extractReviewerModel(judgeMatch[1].trim());
+        }
+        const stopOnMatch = /stop\s+on:\s*(.+)$/i.exec(val);
+        if (stopOnMatch) {
+          const stopVal = stopOnMatch[1].trim();
+          stopOn = stopVal.toLowerCase() === 'none' ? null : stopVal;
+        }
+        continue;
+      }
+
+      const handsToMatch = /^Hands to:\s*(.*)$/i.exec(line);
+      if (handsToMatch) {
+        const val = handsToMatch[1].trim();
+        if (val && val.toLowerCase() !== 'none') {
+          handsTo = val.split(',').map((s) => s.trim()).filter(Boolean);
+        } else {
+          handsTo = [];
+        }
+        continue;
+      }
+
+      const dependsOnMatch = /^Depends on:\s*(.*)$/i.exec(line);
+      if (dependsOnMatch) {
+        const val = dependsOnMatch[1].trim();
+        if (val && val.toLowerCase() !== 'none') {
+          dependsOn = val.split(',').map((s) => s.trim()).filter(Boolean);
+        } else {
+          dependsOn = [];
+        }
+        continue;
+      }
+    }
+
+    let finalId = explicitId;
+    if (!finalId && explicitName) {
+      finalId = explicitName
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+    }
+    if (!finalId) {
+      finalId = `team-${h + 1}`;
+    }
+    const finalName = explicitName || finalId;
+
+    teams.push({
+      id: finalId,
+      name: finalName,
+      mandate,
+      members,
+      review,
+      loop: {
+        maxRounds,
+        judge,
+        stopOn,
+      },
+      handsTo,
+      dependsOn,
+    });
+  }
+
+  return { teams, warnings };
+}
+
+/**
  * Renders a complete new plan file's Markdown text from a Layout JSON
  * object: an H1 from `layout.title`, a Context stub, the `## Lanes`
  * section with the Runner line and one `### Lane N: Title` block per
@@ -1059,6 +1475,8 @@ export function renderNewPlan(layout) {
   parts.push('');
   parts.push('(fill in why this plan exists, what already exists and is reused, and any constraints)');
   parts.push('');
+  parts.push(renderTeamsSection(normalized).trimEnd());
+  parts.push('');
   parts.push('## Lanes');
   parts.push('');
   parts.push(`Runner: ${normalized.runner}`);
@@ -1074,7 +1492,8 @@ export function renderNewPlan(layout) {
   parts.push('');
   if (Array.isArray(normalized.overrides) && normalized.overrides.length) {
     for (const override of normalized.overrides) {
-      parts.push(`- ${override.keptAt}: kept ${override.code} on ${override.slotId}: ${override.message}`);
+      const target = override.slotId || override.teamId || 'layout';
+      parts.push(`- ${override.keptAt}: kept ${override.code} on ${target}: ${override.message}`);
     }
   } else {
     parts.push('- (no overrides kept yet)');
@@ -1181,10 +1600,62 @@ export function renderLanesPatch(existingPlanText, layout) {
   }
 
   const headerRegex = LANE_HEADER_RE;
-  const report = { updated: [], appended: [], flaggedMissing: [], titleDiffers: [], unresolved: [] };
+  const report = {
+    updated: [],
+    appended: [],
+    flaggedMissing: [],
+    titleDiffers: [],
+    unresolved: [],
+    teamsRewritten: false,
+    teamMembersDropped: [],
+    teamsProseDropped: false,
+  };
   const editRanges = [];
 
   const lanesHeadingIndex = lines.findIndex((line, i) => !fenced[i] && /^## Lanes\s*$/.test(line));
+  const teamsHeadingIndex = lines.findIndex((line, i) => !fenced[i] && /^## Teams\s*$/.test(line));
+
+  const shouldRewriteTeams = Boolean(
+    (layout && (Array.isArray(layout.teams) || layout.schemaVersion >= 2)) ||
+    teamsHeadingIndex !== -1
+  );
+
+  if (shouldRewriteTeams) {
+    const teamsLayout =
+      layout && Array.isArray(layout.teams) && layout.teams.length > 0
+        ? layout
+        : migrateLayout(layout);
+    const renderedTeams = teamsForRendering(teamsLayout);
+    report.teamMembersDropped = renderedTeams.dropped;
+    const teamsSectionText = renderTeamsSection(teamsLayout);
+    const teamsSectionLines = teamsSectionText.trimEnd().split('\n');
+    const replacementLines = [...teamsSectionLines, ''];
+
+    if (teamsHeadingIndex !== -1) {
+      const teamsRegionEnd = nextTopHeadingAfter(teamsHeadingIndex + 1);
+      const existingSectionLines = lines.slice(teamsHeadingIndex, teamsRegionEnd);
+      report.teamsProseDropped = teamsSectionHasProse(existingSectionLines);
+      if (!sameLines(existingSectionLines, replacementLines)) {
+        editRanges.push({
+          label: 'Teams section',
+          start: teamsHeadingIndex,
+          end: teamsRegionEnd,
+          replacementLines,
+        });
+        report.teamsRewritten = true;
+      }
+    } else {
+      const insertAt = lanesHeadingIndex !== -1 ? lanesHeadingIndex : lines.length;
+      editRanges.push({
+        label: 'Teams insertion',
+        start: insertAt,
+        end: insertAt,
+        replacementLines,
+      });
+      report.teamsRewritten = true;
+    }
+  }
+
   let lanesRegionEnd;
 
   if (lanesHeadingIndex === -1) {
@@ -1204,7 +1675,7 @@ export function renderLanesPatch(existingPlanText, layout) {
       sectionLines.push('');
       report.appended.push(lane.id);
     }
-    editRanges.push({ start: insertAt, end: insertAt, replacementLines: sectionLines });
+    editRanges.push({ label: 'Lanes insertion', start: insertAt, end: insertAt, replacementLines: sectionLines });
     lanesRegionEnd = insertAt;
   } else {
     const regionStart = lanesHeadingIndex + 1;
@@ -1288,7 +1759,12 @@ export function renderLanesPatch(existingPlanText, layout) {
 
       const originalBlockLines = lines.slice(setupStart, setupEnd);
       const replacementLines = mergeSetupBlock(originalBlockLines, lane, normalizedLayout);
-      editRanges.push({ start: setupStart, end: setupEnd, replacementLines });
+      editRanges.push({
+        label: `Lane ${lane.id} setup block`,
+        start: setupStart,
+        end: setupEnd,
+        replacementLines,
+      });
       report.updated.push(lane.id);
     });
 
@@ -1300,13 +1776,32 @@ export function renderLanesPatch(existingPlanText, layout) {
       }
     }
     if (runnerIndex !== -1) {
-      editRanges.push({
-        start: runnerIndex,
-        end: runnerIndex + 1,
-        replacementLines: [`Runner: ${normalizedLayout.runner}`],
-      });
+      const existingRunnerLine = lines[runnerIndex];
+      const existingRunnerMatch = /^Runner:\s*(.+)$/i.exec(existingRunnerLine);
+      const existingRunnerRaw = existingRunnerMatch ? existingRunnerMatch[1].trim() : '';
+      let existingRunner = null;
+      if (/^coordinator/i.test(existingRunnerRaw)) {
+        existingRunner = 'coordinator';
+      } else if (/^fresh-chats/i.test(existingRunnerRaw)) {
+        existingRunner = 'fresh-chats';
+      } else {
+        existingRunner = existingRunnerRaw;
+      }
+      if (existingRunner !== normalizedLayout.runner) {
+        editRanges.push({
+          label: 'Runner line',
+          start: runnerIndex,
+          end: runnerIndex + 1,
+          replacementLines: [`Runner: ${normalizedLayout.runner}`],
+        });
+      }
     } else {
-      editRanges.push({ start: regionStart, end: regionStart, replacementLines: ['', `Runner: ${normalizedLayout.runner}`] });
+      editRanges.push({
+        label: 'Runner insertion',
+        start: regionStart,
+        end: regionStart,
+        replacementLines: ['', `Runner: ${normalizedLayout.runner}`],
+      });
     }
 
     const newLanes = layoutLanes.filter(
@@ -1320,7 +1815,12 @@ export function renderLanesPatch(existingPlanText, layout) {
         report.appended.push(lane.id);
       }
       appendedBlockLines.push('');
-      editRanges.push({ start: lanesRegionEnd, end: lanesRegionEnd, replacementLines: appendedBlockLines });
+      editRanges.push({
+        label: 'Appended lane blocks',
+        start: lanesRegionEnd,
+        end: lanesRegionEnd,
+        replacementLines: appendedBlockLines,
+      });
     }
   }
 
@@ -1332,7 +1832,8 @@ export function renderLanesPatch(existingPlanText, layout) {
     const existingLines = new Set(lines);
     const overrideLines = [];
     for (const override of overrides) {
-      const lineText = `- ${override.keptAt}: kept ${override.code} on ${override.slotId}: ${override.message}`;
+      const target = override.slotId || override.teamId || 'layout';
+      const lineText = `- ${override.keptAt}: kept ${override.code} on ${target}: ${override.message}`;
       if (!existingLines.has(lineText)) {
         existingLines.add(lineText);
         overrideLines.push(lineText);
@@ -1344,11 +1845,15 @@ export function renderLanesPatch(existingPlanText, layout) {
         const decisionsSectionEnd = nextTopHeadingAfter(decisionsHeadingIndex + 1);
         let insertAt = decisionsSectionEnd;
         while (insertAt - 1 > decisionsHeadingIndex && lines[insertAt - 1].trim() === '') insertAt--;
-        editRanges.push({ start: insertAt, end: insertAt, replacementLines: overrideLines });
+        editRanges.push({ label: 'Decisions override lines', start: insertAt, end: insertAt, replacementLines: overrideLines });
       } else {
+        const decisionsInsertAt = teamsHeadingIndex === lanesRegionEnd
+          ? nextTopHeadingAfter(teamsHeadingIndex + 1)
+          : lanesRegionEnd;
         editRanges.push({
-          start: lanesRegionEnd,
-          end: lanesRegionEnd,
+          label: 'Decisions log insertion',
+          start: decisionsInsertAt,
+          end: decisionsInsertAt,
           replacementLines: ['', '## Decisions log', '', ...overrideLines, ''],
         });
       }
@@ -1356,6 +1861,17 @@ export function renderLanesPatch(existingPlanText, layout) {
   }
 
   editRanges.sort((a, b) => a.start - b.start);
+  for (let i = 1; i < editRanges.length; i++) {
+    const previous = editRanges[i - 1];
+    const current = editRanges[i];
+    const overlapping = current.start < previous.end ||
+      (current.start === previous.start && (current.end > current.start || previous.end > previous.start));
+    if (overlapping) {
+      throw new Error(
+        `Overlapping edit ranges: ${previous.label || `${previous.start}:${previous.end}`} and ${current.label || `${current.start}:${current.end}`}`
+      );
+    }
+  }
 
   const outputLines = [];
   let cursor = 0;
@@ -1369,6 +1885,12 @@ export function renderLanesPatch(existingPlanText, layout) {
   const text = outputLines.join('\n') + (hasTrailingNewline ? '\n' : '');
   return { text, report };
 }
+
+function sameLines(left, right) {
+  return left.length === right.length && left.every((line, index) => line === right[index]);
+}
+
+export const patchPlanLanes = renderLanesPatch;
 
 /**
  * Locates lane number `number`'s full block inside `planText`'s
@@ -2239,7 +2761,26 @@ export function parsePlanLanes(planText) {
       lane.completionReviewerRawText = null;
     }
   }
+  const { teams: parsedTeams } = parsePlanTeams(planText);
+  const laneToTeamId = new Map();
+  for (const team of parsedTeams) {
+    if (Array.isArray(team.members)) {
+      for (const memberId of team.members) {
+        if (!laneToTeamId.has(memberId)) {
+          laneToTeamId.set(memberId, team.id);
+        }
+      }
+    }
+  }
+
   for (const lane of lanes) {
+    if (laneToTeamId.has(lane.id)) {
+      lane.teamId = laneToTeamId.get(lane.id);
+    } else if (lane.role === ROLES.INTEGRATION) {
+      lane.teamId = 'integration';
+    } else {
+      lane.teamId = 'all-lanes';
+    }
     delete lane._integrationMarked;
     delete lane._parsedIndependentReviewer;
   }
@@ -2272,6 +2813,9 @@ export function layoutFromParsedPlan(
       effort: lane.effort,
       dependsOn: Array.isArray(lane.dependsOn) ? [...lane.dependsOn] : [],
     };
+    if (lane.teamId) {
+      l.teamId = lane.teamId;
+    }
     if (lane.fallback !== undefined && lane.fallback !== null) {
       l.fallback = { ...lane.fallback };
     } else {
@@ -2329,8 +2873,11 @@ export function layoutFromParsedPlan(
     return l;
   });
 
-  return {
-    schemaVersion: 1,
+  const parsedTeams = parsed && Array.isArray(parsed.teams) && parsed.teams.length > 0 ? parsed.teams : null;
+  const membership = rebuildTeamMembership(lanes, parsedTeams ? parsedTeams.map((team) => ({ ...team })) : defaultMigrationTeams(lanes));
+
+  const result = {
+    schemaVersion: 2,
     title: title || (parsed && parsed.title ? parsed.title : ''),
     planId: planId || '',
     targetDocsDir: targetDocsDir || '',
@@ -2338,7 +2885,9 @@ export function layoutFromParsedPlan(
     existingPlanPath: existingPlanPath || null,
     runner: (parsed && parsed.runner) || 'coordinator',
     coordinator: { modelId: 'fable-5-1' },
-    lanes,
+    lanes: membership.lanes,
     overrides: [],
+    teams: membership.teams,
   };
+  return result;
 }

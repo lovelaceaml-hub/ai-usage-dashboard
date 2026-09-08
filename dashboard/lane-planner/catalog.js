@@ -193,6 +193,57 @@ export const DEFAULTS = Object.freeze({
 });
 
 /**
+ * Shared team defaults per Settled interfaces.
+ */
+export const TEAM_DEFAULTS = Object.freeze({
+  maxRounds: 3,
+  stopOn: 'the landing review returns PASS',
+  review: Object.freeze({ modelId: 'sonnet-5', effort: 'high' }),
+});
+
+/**
+ * Returns a fully defaulted team object from a partial team template.
+ * Never mutates its argument.
+ */
+export function makeTeam(partial = {}) {
+  const p = partial || {};
+  let review = null;
+  if ('review' in p) {
+    review = p.review ? { ...p.review } : null;
+  } else if (TEAM_DEFAULTS.review) {
+    review = { ...TEAM_DEFAULTS.review };
+  }
+
+  const loopPartial = p.loop && typeof p.loop === 'object' ? p.loop : null;
+  const judge = loopPartial?.judge ? { ...loopPartial.judge } : null;
+  const suppliedStopOn = loopPartial?.stopOn;
+  const emptyStopOn = suppliedStopOn == null ||
+    (typeof suppliedStopOn === 'string' && suppliedStopOn.trim() === '');
+  const stopOn = !loopPartial
+    ? null
+    : judge
+      ? (emptyStopOn ? TEAM_DEFAULTS.stopOn : suppliedStopOn)
+      : (emptyStopOn ? null : suppliedStopOn);
+  const loop = {
+    maxRounds: loopPartial?.maxRounds ?? TEAM_DEFAULTS.maxRounds,
+    judge,
+    stopOn,
+  };
+
+  return {
+    ...p,
+    id: p.id ?? '',
+    name: p.name ?? '',
+    mandate: p.mandate ?? '',
+    members: Array.isArray(p.members) ? [...p.members] : [],
+    review,
+    loop,
+    handsTo: Array.isArray(p.handsTo) ? [...p.handsTo] : [],
+    dependsOn: Array.isArray(p.dependsOn) ? [...p.dependsOn] : [],
+  };
+}
+
+/**
  * Built in layouts a page can offer without Anthony building them by
  * hand. Version 1 ships exactly one: "Last run shape", mirroring the
  * 2026-09-04 parallel run (Decisions locked item 7).
