@@ -1878,12 +1878,18 @@ export function renderLanesPatch(existingPlanText, layout) {
         const decisionsInsertAt = teamsHeadingIndex === lanesRegionEnd
           ? nextTopHeadingAfter(teamsHeadingIndex + 1)
           : lanesRegionEnd;
+        const teamsEditAtSeam = editRanges.some((edit) =>
+          edit.end === decisionsInsertAt &&
+          (edit.label === 'Teams section' || edit.label === 'Teams insertion') &&
+          edit.replacementLines.at(-1) === ''
+        );
+        const decisionsPrefix = teamsEditAtSeam ? [] : [''];
         editRanges.push({
           label: 'Decisions log insertion',
           order: editOrder.decisions,
           start: decisionsInsertAt,
           end: decisionsInsertAt,
-          replacementLines: ['', '## Decisions log', '', ...overrideLines, ''],
+          replacementLines: [...decisionsPrefix, '## Decisions log', '', ...overrideLines, ''],
         });
       }
     }

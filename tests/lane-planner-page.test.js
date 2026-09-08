@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { renderLanesPatch, renderNewPlan } from '../dashboard/lane-planner/generator.js';
+import { makeTeam } from '../dashboard/lane-planner/catalog.js';
 import { checkLayout } from '../dashboard/lane-planner/rules.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -2503,6 +2504,66 @@ test('VIEW_KEY and view toggle behavior: applyView toggles DOM visibility and pe
   }
 });
 
+test('applyView shows the chart ancestor before measuring the chart container', async () => {
+  const app = await freshApp();
+  const makeButton = () => ({
+    classList: { toggle() {} },
+    setAttribute() {},
+  });
+  const makeVisibilityElement = (hidden = false) => {
+    const attrs = new Set(hidden ? ['hidden'] : []);
+    return {
+      setAttribute(name) { attrs.add(name); },
+      removeAttribute(name) { attrs.delete(name); },
+      hasAttribute(name) { return attrs.has(name); },
+    };
+  };
+  const chartView = makeVisibilityElement(true);
+  const chart = makeVisibilityElement(true);
+  chart.getBoundingClientRect = () => ({
+    width: chartView.hasAttribute('hidden') || chart.hasAttribute('hidden') ? 0 : 343,
+  });
+  const elements = new Map([
+    ['view-toggle-board', makeButton()],
+    ['view-toggle-chart', makeButton()],
+    ['lane-board', makeVisibilityElement()],
+    ['team-chart-container', chart],
+    ['team-chart-view', chartView],
+  ]);
+  const oldGetElementById = globalThis.document.getElementById;
+  globalThis.document.getElementById = (id) => elements.get(id) || null;
+  let observedAtUpdate;
+  app.setChartInstanceForTests({
+    update() {
+      observedAtUpdate = {
+        ancestorHidden: chartView.hasAttribute('hidden'),
+        containerWidth: chart.getBoundingClientRect().width,
+      };
+    },
+  });
+
+  try {
+    app.applyView('board');
+    app.applyView('chart');
+    assert.deepEqual(observedAtUpdate, { ancestorHidden: false, containerWidth: 343 });
+  } finally {
+    globalThis.document.getElementById = oldGetElementById;
+  }
+});
+
+test('makeTeam fallback matches catalog makeTeam for missing and null review values', async () => {
+  const app = await freshApp();
+  const partials = [
+    { id: 'build', name: 'Build', mandate: 'ship', members: ['L0'] },
+    { id: 'build', name: 'Build', mandate: 'ship', members: ['L0'], review: null },
+  ];
+  for (const partial of partials) {
+    assert.deepEqual(app.makeTeamFallback(partial), makeTeam(partial));
+  }
+  assert.deepEqual(app.makeTeamFallback(partials[0]).review, { modelId: 'sonnet-5', effort: 'high' });
+  assert.equal(app.makeTeamFallback(partials[1]).review, null);
+});
+
 test('teams strip renders cards with all Settled interface fields', async () => {
   const app = await freshApp();
   const createdElements = [];
@@ -3235,6 +3296,6 @@ test('correction 14: docs describe Chart controls, team edges, loop fill, and st
   assert.match(manual, /fills in `the landing review returns PASS`/);
   assert.match(manual, /never changes its id/);
   assert.match(manual, /Writing a plan replaces an existing Teams section in full and drops any hand-written text inside it\. The Write dialog warns before that happens\./);
-  assert.match(handoff, /Verified with 142 tests passing from `node --test tests\/lane-planner-page\.test\.js`/);
+  assert.match(handoff, /Verified with 146 tests passing from `node --test tests\/lane-planner-page\.test\.js`/);
   assert.doesNotMatch(handoff, /119 unit tests|671-test test suite/);
 });

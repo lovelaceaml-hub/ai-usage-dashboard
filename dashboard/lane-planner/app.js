@@ -27,10 +27,7 @@ const TEAM_DEFAULTS = catalogMod.TEAM_DEFAULTS || Object.freeze({
   review: Object.freeze({ modelId: 'sonnet-5', effort: 'high' }),
 });
 
-function makeTeam(partial) {
-  if (typeof catalogMod.makeTeam === 'function') {
-    return catalogMod.makeTeam(partial);
-  }
+export function makeTeamFallback(partial) {
   const p = partial || {};
   return {
     id: p.id || 'team-1',
@@ -39,7 +36,7 @@ function makeTeam(partial) {
     members: Array.isArray(p.members) ? [...p.members] : [],
     review: p.review === null
       ? null
-      : (p.review ? { modelId: p.review.modelId, effort: p.review.effort || 'high' } : null),
+      : (p.review ? { modelId: p.review.modelId, effort: p.review.effort || 'high' } : { ...TEAM_DEFAULTS.review }),
     loop: {
       maxRounds: p.loop && typeof p.loop.maxRounds === 'number' ? p.loop.maxRounds : 3,
       judge: p.loop && p.loop.judge ? { modelId: p.loop.judge.modelId, effort: p.loop.judge.effort || 'high' } : null,
@@ -48,6 +45,13 @@ function makeTeam(partial) {
     handsTo: Array.isArray(p.handsTo) ? p.handsTo.filter((id) => id !== p.id) : [],
     dependsOn: Array.isArray(p.dependsOn) ? p.dependsOn.filter((id) => id !== p.id) : [],
   };
+}
+
+function makeTeam(partial) {
+  if (typeof catalogMod.makeTeam === 'function') {
+    return catalogMod.makeTeam(partial);
+  }
+  return makeTeamFallback(partial);
 }
 
 function migrateLayout(layout) {
@@ -3309,6 +3313,10 @@ export function applyView(view) {
       boardEl.setAttribute('hidden', '');
     }
   }
+  if (chartViewEl) {
+    if (currentView === 'chart') chartViewEl.removeAttribute('hidden');
+    else chartViewEl.setAttribute('hidden', '');
+  }
   if (chartEl) {
     if (currentView === 'chart') {
       chartEl.removeAttribute('hidden');
@@ -3320,10 +3328,6 @@ export function applyView(view) {
     } else {
       chartEl.setAttribute('hidden', '');
     }
-  }
-  if (chartViewEl) {
-    if (currentView === 'chart') chartViewEl.removeAttribute('hidden');
-    else chartViewEl.setAttribute('hidden', '');
   }
   return currentView;
 }

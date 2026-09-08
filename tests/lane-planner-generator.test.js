@@ -3894,3 +3894,30 @@ test('renderLanesPatch orders Decisions overrides before Teams insertion at a sh
   assert.ok(second.text.includes(overrideLine));
   assert.strictEqual(second.text, first.text);
 });
+
+test('renderLanesPatch collapses the Teams and Decisions seam blank line on its first pass', () => {
+  const original = readFileSync(join(FIXTURES_DIR, 'teams-below-lanes.md'), 'utf8');
+  const parsedLanes = parsePlanLanes(original);
+  const parsedTeams = parsePlanTeams(original).teams;
+  const layout = {
+    ...layoutFromParsedPlan(
+      { ...parsedLanes, teams: parsedTeams },
+      { planId: 'fixture', targetDocsDir: '/Users/anthony/Projects/docs' },
+    ),
+    overrides: [{
+      slotId: 'L0',
+      code: 'pool-full',
+      message: 'kept for the fixture.',
+      keptAt: '2026-09-07T00:00Z',
+    }],
+  };
+
+  const first = renderLanesPatch(original, layout).text;
+  const second = renderLanesPatch(first, layout).text;
+  assert.strictEqual(first, second);
+
+  const teamsStart = first.indexOf('## Teams');
+  const decisionsStart = first.indexOf('## Decisions log');
+  const teamsSection = first.slice(teamsStart, decisionsStart);
+  assert.strictEqual(teamsSection.match(/\n\n+$/)?.[0], '\n\n');
+});
