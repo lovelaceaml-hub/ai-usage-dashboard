@@ -22,6 +22,7 @@ import {
   layoutFromParsedPlan,
 } from '../dashboard/lane-planner/generator.js';
 import { PRESETS, ROLES, DEFAULTS } from '../dashboard/lane-planner/catalog.js';
+import { checkLayout } from '../dashboard/lane-planner/rules.js';
 
 const FIXTURES_DIR = join(fileURLToPath(new URL('.', import.meta.url)), 'fixtures', 'lane-planner');
 const NEW_RUN_TREE_SCRIPT = '/Users/anthony/.claude/scripts/new-run-tree.sh';
@@ -3121,6 +3122,39 @@ test('migrateLayout creates both default teams for the integration fixture', () 
   assert.ok(migrated.teams.find((team) => team.id === 'integration').members.includes('L5'));
 });
 
+test('migrateLayout creates landing teams lazily for v2 layouts while preserving v1 defaults', () => {
+  const customOwner = migrateLayout({
+    schemaVersion: 2,
+    teams: [{ id: 'build', name: 'Build', members: ['L0'] }],
+    lanes: [{ id: 'L0', role: 'writer', modelId: 'sonnet-5' }],
+  });
+  assert.deepStrictEqual(customOwner.teams.map((team) => team.id), ['build']);
+  assert.strictEqual(customOwner.lanes[0].teamId, 'build');
+  assert.doesNotMatch(renderTeamsSection(customOwner), /### Team: All lanes/);
+  assert.ok(!checkLayout(customOwner, {}).some((warning) => warning.code === 'team-empty'));
+
+  const v1 = migrateLayout({
+    schemaVersion: 1,
+    lanes: [
+      { id: 'L0', role: 'writer', modelId: 'sonnet-5' },
+      { id: 'L1', role: 'integration', modelId: 'fable-5-1' },
+    ],
+  });
+  assert.deepStrictEqual(v1.teams.map((team) => team.id), ['all-lanes', 'integration']);
+
+  const orphan = migrateLayout({
+    schemaVersion: 2,
+    teams: [{ id: 'build', name: 'Build', members: ['L0'] }],
+    lanes: [
+      { id: 'L0', role: 'writer', modelId: 'sonnet-5' },
+      { id: 'L1', role: 'writer', modelId: 'sonnet-5' },
+    ],
+  });
+  assert.deepStrictEqual(orphan.teams.map((team) => team.id), ['build', 'all-lanes']);
+  assert.deepStrictEqual(orphan.teams.find((team) => team.id === 'build').members, ['L0']);
+  assert.deepStrictEqual(orphan.teams.find((team) => team.id === 'all-lanes').members, ['L1']);
+});
+
 test('migrateLayout migrates a layout parsed from the real Lane Planner plan copy, asserting no lane is lost and every lane has exactly one teamId', () => {
   const planText = readFileSync(REAL_PLAN_FIXTURE, 'utf8');
   const parsed = parsePlanLanes(planText);
@@ -3529,4 +3563,44 @@ test('renderLanesPatch preserves the Lanes section and all other bytes for Teams
     assert.strictEqual(lanesSectionOf(patched.text), lanesSectionOf(original), fixtureName);
     assert.strictEqual(removeSection(patched.text, 'Teams'), removeSection(original, 'Teams'), fixtureName);
   }
+});
+
+test('renderLanesPatch inserts a new Decisions log after Teams when Teams follows Lanes', () => {
+  const fixturePath = join(FIXTURES_DIR, 'teams-below-lanes.md');
+  const original = readFileSync(fixturePath, 'utf8');
+  const parsedLanes = parsePlanLanes(original);
+  const parsedTeams = parsePlanTeams(original).teams;
+  const layout = {
+    ...layoutFromParsedPlan(
+      { ...parsedLanes, teams: parsedTeams },
+      { planId: 'fixture', targetDocsDir: '/Users/anthony/Projects/docs' }
+    ),
+    overrides: [{ slotId: 'L0', code: 'pool-full', message: 'kept for the fixture.', keptAt: '2026-09-07T00:00Z' }],
+  };
+
+  let result;
+  assert.doesNotThrow(() => {
+    result = renderLanesPatch(original, layout);
+  });
+  const patched = result.text;
+  assert.strictEqual((patched.match(/^## Teams$/gm) || []).length, 1);
+  assert.strictEqual((patched.match(/^## Decisions log$/gm) || []).length, 1);
+  assert.ok(patched.indexOf('## Decisions log') > patched.indexOf('## Teams'));
+  assert.strictEqual(lanesSectionOf(patched), lanesSectionOf(original));
+
+  const removeRegions = (text) => {
+    const lines = text.split('\n');
+    const kept = [];
+    for (let i = 0; i < lines.length;) {
+      if (/^## (Lanes|Teams|Decisions log)$/.test(lines[i])) {
+        i++;
+        while (i < lines.length && !/^## /.test(lines[i])) i++;
+      } else {
+        kept.push(lines[i]);
+        i++;
+      }
+    }
+    return kept.join('\n');
+  };
+  assert.strictEqual(removeRegions(patched), removeRegions(original));
 });

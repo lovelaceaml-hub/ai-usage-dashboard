@@ -1058,7 +1058,7 @@ export function migrateLayout(layout) {
             }
           : { maxRounds: TEAM_DEFAULTS.maxRounds, judge: null, stopOn: null },
       }))
-    : defaultMigrationTeams(lanes);
+    : source.schemaVersion >= 2 ? [] : defaultMigrationTeams(lanes);
 
   const rebuilt = rebuildTeamMembership(lanes, teams);
   return {
@@ -1090,7 +1090,7 @@ function defaultMigrationTeams(lanes) {
 }
 
 function rebuildTeamMembership(lanes, inputTeams) {
-  const teams = inputTeams.map((team) => makeTeam({
+  const teams = (Array.isArray(inputTeams) ? inputTeams : []).map((team) => makeTeam({
     ...team,
     members: Array.isArray(team.members) ? [...team.members] : [],
     handsTo: Array.isArray(team.handsTo) ? [...team.handsTo] : [],
@@ -1098,18 +1098,22 @@ function rebuildTeamMembership(lanes, inputTeams) {
     review: team.review ? { ...team.review } : null,
     loop: team.loop ? { ...team.loop, judge: team.loop.judge ? { ...team.loop.judge } : null } : undefined,
   }));
-  let allLanesTeam = teams.find((team) => team.id === 'all-lanes');
-  const needsAllLanes = lanes.length === 0 || lanes.some((lane) => lane && lane.role !== ROLES.INTEGRATION);
-  if (!allLanesTeam && needsAllLanes) {
-    allLanesTeam = defaultMigrationTeam('all-lanes', 'All lanes');
-    teams.push(allLanesTeam);
-  }
-  let integrationTeam = teams.find((team) => team.id === 'integration');
-  if (!integrationTeam && lanes.some((lane) => lane && lane.role === ROLES.INTEGRATION)) {
-    integrationTeam = defaultMigrationTeam('integration', 'Integration');
-    teams.push(integrationTeam);
-  }
   const teamById = new Map(teams.map((team) => [team.id, team]));
+
+  let allLanesTeam = teamById.get('all-lanes');
+  let integrationTeam = teamById.get('integration');
+  const ensureLandingTeam = (id, name) => {
+    const existing = teamById.get(id);
+    if (existing) return existing;
+    const created = defaultMigrationTeam(id, name);
+    teams.push(created);
+    teamById.set(id, created);
+    return created;
+  };
+
+  if (lanes.length === 0 && teams.length === 0) {
+    allLanesTeam = ensureLandingTeam('all-lanes', 'All lanes');
+  }
 
   const nextLanes = lanes.map((lane) => {
     const cloned = { ...lane };
@@ -1119,8 +1123,13 @@ function rebuildTeamMembership(lanes, inputTeams) {
       if (listedIn.length === 1) selected = listedIn[0];
     }
     if (!selected) {
-      selected = cloned.role === ROLES.INTEGRATION ? teamById.get('integration') : allLanesTeam;
-      if (!selected) selected = allLanesTeam;
+      if (cloned.role === ROLES.INTEGRATION) {
+        integrationTeam = integrationTeam || ensureLandingTeam('integration', 'Integration');
+        selected = integrationTeam;
+      } else {
+        allLanesTeam = allLanesTeam || ensureLandingTeam('all-lanes', 'All lanes');
+        selected = allLanesTeam;
+      }
     }
     cloned.teamId = selected.id;
     return cloned;
@@ -1838,10 +1847,13 @@ export function renderLanesPatch(existingPlanText, layout) {
         while (insertAt - 1 > decisionsHeadingIndex && lines[insertAt - 1].trim() === '') insertAt--;
         editRanges.push({ label: 'Decisions override lines', start: insertAt, end: insertAt, replacementLines: overrideLines });
       } else {
+        const decisionsInsertAt = teamsHeadingIndex === lanesRegionEnd
+          ? nextTopHeadingAfter(teamsHeadingIndex + 1)
+          : lanesRegionEnd;
         editRanges.push({
           label: 'Decisions log insertion',
-          start: lanesRegionEnd,
-          end: lanesRegionEnd,
+          start: decisionsInsertAt,
+          end: decisionsInsertAt,
           replacementLines: ['', '## Decisions log', '', ...overrideLines, ''],
         });
       }
