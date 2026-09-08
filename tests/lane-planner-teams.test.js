@@ -483,3 +483,49 @@ test('parsePlanTeams ignores unrecognised team prose and keeps the first duplica
   assert.ok(duplicateWarning);
   assert.strictEqual(duplicateWarning.teamId, 'build');
 });
+
+test('long bare team names derive a capped id and stay stable across render and parse cycles', () => {
+  const longName = 'a'.repeat(90);
+  const firstSection = renderTeamsSection({
+    teams: [{ id: longName, name: longName }],
+  });
+  const firstParsed = parsePlanTeams(firstSection).teams[0];
+
+  assert.strictEqual(firstParsed.id, 'a'.repeat(40));
+  assert.ok(firstParsed.id.length <= 40);
+  assert.match(firstParsed.id, /^[a-z0-9][a-z0-9-]{1,39}$/);
+
+  const secondSection = renderTeamsSection({ teams: [firstParsed] });
+  const secondParsed = parsePlanTeams(secondSection).teams[0];
+  const thirdSection = renderTeamsSection({ teams: [secondParsed] });
+
+  assert.ok(secondSection.includes('(' + firstParsed.id + ')'));
+  assert.strictEqual(secondParsed.id, firstParsed.id);
+  assert.strictEqual(thirdSection, secondSection);
+  assert.strictEqual(parsePlanTeams(thirdSection).teams[0].id, firstParsed.id);
+});
+
+test('one character bare team names use the fallback id and stay stable across cycles', () => {
+  const firstSection = renderTeamsSection({
+    teams: [{ id: 'X', name: 'X' }],
+  });
+  const firstParsed = parsePlanTeams(firstSection).teams[0];
+
+  assert.strictEqual(firstParsed.id, 'team-1');
+  assert.match(firstParsed.id, /^[a-z0-9][a-z0-9-]{1,39}$/);
+
+  const secondSection = renderTeamsSection({ teams: [firstParsed] });
+  const secondParsed = parsePlanTeams(secondSection).teams[0];
+  const thirdSection = renderTeamsSection({ teams: [secondParsed] });
+
+  assert.strictEqual(secondParsed.id, firstParsed.id);
+  assert.strictEqual(thirdSection, secondSection);
+});
+
+test('short ordinary bare team names keep their existing derived id', () => {
+  const section = renderTeamsSection({
+    teams: [{ id: 'Build Team', name: 'Build Team' }],
+  });
+
+  assert.strictEqual(parsePlanTeams(section).teams[0].id, 'build-team');
+});

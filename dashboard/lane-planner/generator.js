@@ -1189,6 +1189,16 @@ function teamsSectionHasProse(sectionLines) {
   return false;
 }
 
+function deriveTeamId(name) {
+  const derived = String(name || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40)
+    .replace(/-+$/g, '');
+  return derived.length >= 2 ? derived : '';
+}
+
 /**
  * Renders the full ## Teams Markdown section from a Layout JSON object.
  * Grammar: the fixed first line is followed by team blocks in this order:
@@ -1319,10 +1329,7 @@ export function parsePlanTeams(planText) {
     const current = teamHeaders[h];
     const boundary = h + 1 < teamHeaders.length ? teamHeaders[h + 1].lineIndex : regionEnd;
 
-    const headerId = current.id || current.name
-      .toLowerCase()
-      .replace(/[^a-z0-9-]+/g, '-')
-      .replace(/^-+|-+$/g, '');
+    const headerId = current.id || deriveTeamId(current.name);
     if (headerId && seenTeamIds.has(headerId)) {
       warnings.push({
         code: 'team-duplicate-id',
@@ -1421,10 +1428,7 @@ export function parsePlanTeams(planText) {
 
     let finalId = explicitId;
     if (!finalId && explicitName) {
-      finalId = explicitName
-        .toLowerCase()
-        .replace(/[^a-z0-9-]+/g, '-')
-        .replace(/^-+|-+$/g, '');
+      finalId = deriveTeamId(explicitName);
     }
     if (!finalId) {
       finalId = `team-${h + 1}`;
