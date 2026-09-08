@@ -121,6 +121,40 @@ test('checkLayout fires team-empty when a team has no members', () => {
   assertNoEmOrEnDash(emptyWarning.message, 'team-empty message');
 });
 
+test('checkLayout reserves an empty all-lanes team for an integration-only landing board', () => {
+  const integrationOnly = {
+    lanes: [{ id: 'L0', role: 'integration', modelId: 'fable-5-1' }],
+    teams: [
+      { id: 'all-lanes', name: 'All lanes', members: [] },
+      { id: 'integration', name: 'Integration', members: ['L0'] },
+    ],
+  };
+  const integrationOnlyWarnings = checkLayout(integrationOnly, {});
+  assert.ok(!integrationOnlyWarnings.some((warning) => warning.code === 'team-empty'));
+
+  const withCustomEmpty = {
+    ...integrationOnly,
+    teams: [...integrationOnly.teams, { id: 'custom', name: 'Custom', members: [] }],
+  };
+  const customWarnings = checkLayout(withCustomEmpty, {}).filter((warning) => warning.code === 'team-empty');
+  assert.deepStrictEqual(customWarnings.map((warning) => warning.teamId), ['custom']);
+
+  const withWriter = {
+    ...integrationOnly,
+    lanes: [
+      ...integrationOnly.lanes,
+      { id: 'L1', role: 'writer', modelId: 'gpt-5.6-luna' },
+    ],
+    teams: [
+      { id: 'all-lanes', name: 'All lanes', members: [] },
+      { id: 'integration', name: 'Integration', members: ['L0'] },
+      { id: 'build', name: 'Build', members: ['L1'] },
+    ],
+  };
+  const writerWarnings = checkLayout(withWriter, {}).filter((warning) => warning.code === 'team-empty');
+  assert.deepStrictEqual(writerWarnings.map((warning) => warning.teamId), ['all-lanes']);
+});
+
 test('checkLayout fires team-reviews-own-model when team review model equals a member model', () => {
   const layout = {
     lanes: [

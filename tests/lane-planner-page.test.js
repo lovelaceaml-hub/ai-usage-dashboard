@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { renderLanesPatch, renderNewPlan } from '../dashboard/lane-planner/generator.js';
+import { checkLayout } from '../dashboard/lane-planner/rules.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -2927,6 +2928,24 @@ test('correction 6: a new team has no half-set loop and choosing a judge fills e
     judge.value = 'sonnet-5';
     await judge.dispatch('change');
     assert.equal(team.loop.stopOn, 'the landing review returns PASS');
+  } finally {
+    dom.restore();
+  }
+});
+
+test('fresh page boot has no initial team loop or landing-team warnings', async () => {
+  const app = await freshApp();
+  const layout = app.buildLayout();
+  const warnings = checkLayout(layout, {});
+  assert.ok(!warnings.some((warning) => warning.code === 'team-loop-half-set'));
+  assert.ok(!warnings.some((warning) => warning.code === 'team-empty' && warning.teamId === 'all-lanes'));
+
+  const dom = installTeamRenderDom();
+  try {
+    app.renderTeamsStrip(layout, warnings);
+    const stopOn = dom.nodes().find((node) => node.getAttribute?.('data-focus-key') === 'team-stop-on:all-lanes');
+    assert.ok(stopOn, 'expected the All lanes stop condition input');
+    assert.equal(stopOn.getAttribute('value'), '');
   } finally {
     dom.restore();
   }

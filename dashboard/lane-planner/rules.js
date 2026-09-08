@@ -425,6 +425,7 @@ export function checkLayout(layout, status) {
   const teams = Array.isArray(layout && layout.teams) ? layout.teams : [];
   const knownTeamIds = new Set(teams.map((t) => t && t.id).filter(Boolean));
   const lanesById = new Map(lanes.filter(Boolean).map((l) => [l.id, l]));
+  const hasNonIntegrationLane = lanes.some((lane) => lane && lane.role !== ROLES.INTEGRATION);
 
   for (const team of teams) {
     if (!team) continue;
@@ -433,7 +434,8 @@ export function checkLayout(layout, status) {
 
     // 1. team-empty: a team with no members
     const members = Array.isArray(team.members) ? team.members : [];
-    if (members.length === 0) {
+    const isEmptyLandingTeam = teamId === 'all-lanes' && !hasNonIntegrationLane;
+    if (members.length === 0 && !isEmptyLandingTeam) {
       warnings.push({
         slotId: null,
         teamId,
