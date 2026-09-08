@@ -3197,12 +3197,17 @@ export function renderTeamsStrip(layout, warnings) {
 export function addTeam(name) {
   const requestedName = String(name || '').trim();
   const teamName = requestedName || `Team ${state.teams.length + 1}`;
-  const slug = requestedName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'team';
+  const teamIdPrefix = 'team-';
+  const maxTeamIdLength = 40;
+  const maxCollisionSuffixLength = 3;
+  const maxSlugLength = maxTeamIdLength - teamIdPrefix.length - maxCollisionSuffixLength;
+  const slug = requestedName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, maxSlugLength) || 'team';
   const baseId = requestedName ? `team-${slug}` : 'team';
   let id = baseId;
   let counter = 2;
   while (state.teams.some((t) => t.id === id)) {
-    id = `${baseId}-${counter}`;
+    const suffix = `-${counter}`;
+    id = `${baseId.slice(0, maxTeamIdLength - suffix.length)}${suffix}`;
     counter += 1;
   }
   const team = makeTeam({ id, name: teamName });
@@ -4801,7 +4806,6 @@ function initWriteDialog() {
       return;
     }
     const data = res.json;
-    renderTeamsProseWarning(data);
     if (resultBox) {
       resultBox.removeAttribute('hidden');
       const ul = document.getElementById('write-result-paths');

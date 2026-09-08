@@ -2958,6 +2958,88 @@ test('correction 12: a preview with teamsProseDropped shows the warning before C
   }
 });
 
+test('correction 15: the preview teams prose warning survives a successful write and keeps its list', async () => {
+  const doc = installWriteFlowDom();
+  const warning = doc.getElementById('write-teams-prose-warning');
+  const warningList = doc.getElementById('write-teams-prose-warning-list');
+  warningList.innerHTML = '<li>Unexpected prose</li>';
+  const oldFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (url) => {
+    requests.push(String(url));
+    if (String(url).includes('/api/lane-planner/preview')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          exists: false,
+          text: '# preview',
+          report: { teamsProseDropped: true },
+        }),
+      };
+    }
+    if (String(url).includes('/api/lane-planner/write')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ written: ['/a/PLAN.md'], scriptExitCode: 0 }),
+      };
+    }
+    throw new Error('unexpected request');
+  };
+  try {
+    const app = await import(`${pathToFileURL(APP_JS_PATH).href}?t=${Date.now()}-${Math.random()}`);
+    app.loadPreset(PRESETS[0]);
+    await doc.getElementById('write-preview-btn').dispatch('click');
+    assert.ok(!warning.hasAttribute('hidden'));
+    await doc.getElementById('write-confirm-btn').dispatch('click');
+    assert.deepEqual(
+      requests.filter((url) => url.includes('/api/lane-planner/')),
+      ['/api/lane-planner/preview', '/api/lane-planner/write'],
+    );
+    assert.ok(!warning.hasAttribute('hidden'), 'expected the preview warning to remain visible after writing');
+    assert.equal(warningList.innerHTML, '<li>Unexpected prose</li>', 'expected the preview warning list to remain intact after writing');
+  } finally {
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test('correction 16: a preview without teams prose drops keeps the warning hidden after a successful write', async () => {
+  const doc = installWriteFlowDom();
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('/api/lane-planner/preview')) {
+      return { ok: true, status: 200, json: async () => ({ exists: false, text: '# preview', report: { teamsProseDropped: false } }) };
+    }
+    if (String(url).includes('/api/lane-planner/write')) {
+      return { ok: true, status: 200, json: async () => ({ written: ['/a/PLAN.md'], scriptExitCode: 0 }) };
+    }
+    throw new Error('unexpected request');
+  };
+  try {
+    const app = await import(`${pathToFileURL(APP_JS_PATH).href}?t=${Date.now()}-${Math.random()}`);
+    app.loadPreset(PRESETS[0]);
+    await doc.getElementById('write-preview-btn').dispatch('click');
+    await doc.getElementById('write-confirm-btn').dispatch('click');
+    assert.ok(doc.getElementById('write-teams-prose-warning').hasAttribute('hidden'));
+  } finally {
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test('correction 17: long team names produce distinct catalog-valid ids within 40 characters', async () => {
+  const app = await freshApp();
+  const longName = 'a'.repeat(60);
+  const one = app.addTeam(longName);
+  const two = app.addTeam(longName);
+  const idRule = /^[a-z0-9][a-z0-9-]{1,39}$/;
+  assert.ok(one.id.length <= 40);
+  assert.ok(two.id.length <= 40);
+  assert.match(one.id, idRule);
+  assert.match(two.id, idRule);
+  assert.notEqual(one.id, two.id);
+});
+
 test('correction 13: save and reload preserves teams, lane teamIds, and team warning overrides', async () => {
   const app = await freshApp();
   const kept = app.addTeam('Kept Team');
