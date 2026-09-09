@@ -1161,7 +1161,11 @@ export function mountTeamChart(container, deps) {
 
     const layout = deps.getLayout();
     const otherTeams = (layout.teams || []).filter((t) => t.id !== currentTeamId);
-    if (otherTeams.length === 0) return;
+    if (otherTeams.length === 0) {
+      activeMenuCard = null;
+      liveRegion.textContent = 'There is no other team to move to.';
+      return;
+    }
 
     const menu = doc.createElement('div');
     menu.className = 'lp-team-chart__menu';
@@ -1595,6 +1599,9 @@ export function mountTeamChart(container, deps) {
 
   function update(newLayout) {
     if (isDestroyed) return;
+    if (activeMenu && activeMenuCard) {
+      pendingFocusLaneId = activeMenuCard.getAttribute('data-lane-id');
+    }
     closeMenu();
     renderChart(newLayout);
   }

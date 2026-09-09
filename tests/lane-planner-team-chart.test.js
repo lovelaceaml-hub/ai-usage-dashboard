@@ -691,6 +691,28 @@ test('mountTeamChart: restores focus after a moved lane is re-rendered and annou
   chart.destroy();
 });
 
+test('mountTeamChart: update restores focus to the lane whose open menu was closed', () => {
+  const { doc, container } = makeContainer();
+  const layout = {
+    teams: [
+      { id: 'recon', name: 'Recon', members: ['L0'] },
+      { id: 'build', name: 'Build', members: [] },
+    ],
+    lanes: [{ id: 'L0', teamId: 'recon', role: 'critic', title: 'Attack' }],
+  };
+
+  const chart = mountTeamChart(container, { getLayout: () => layout });
+  const card = container.querySelector('[data-lane-id="L0"]');
+  card.trigger('click');
+  assert.ok(container.querySelector('.lp-team-chart__menu'), 'menu appeared');
+
+  chart.update(layout);
+
+  assert.strictEqual(container.querySelector('.lp-team-chart__menu'), null);
+  assert.strictEqual(doc.activeElement, container.querySelector('[data-lane-id="L0"]'));
+  chart.destroy();
+});
+
 test('mountTeamChart: renders orchestrator, teams, lane cards, and legend', () => {
   const { container } = makeContainer();
   const layout = {
@@ -1000,6 +1022,24 @@ test('mountTeamChart: move menu updates aria-expanded on the lane card', () => {
   const cancel = container.querySelector('.lp-team-chart__menu-cancel');
   cancel.trigger('click', { stopPropagation: () => {} });
   assert.equal(card.getAttribute('aria-expanded'), 'false');
+  chart.destroy();
+});
+
+test('mountTeamChart: one team announces that a lane has nowhere else to move', () => {
+  const { container } = makeContainer();
+  const chart = mountTeamChart(container, {
+    getLayout: () => ({
+      teams: [{ id: 'build', name: 'Build', members: ['L0'] }],
+      lanes: [{ id: 'L0', teamId: 'build', role: 'writer', title: 'Build lane' }],
+    }),
+  });
+  const card = container.querySelector('[data-lane-id="L0"]');
+
+  card.trigger('keydown', { key: 'Enter', preventDefault: () => {} });
+
+  assert.strictEqual(container.querySelector('.lp-team-chart__menu'), null);
+  assert.strictEqual(card.getAttribute('aria-expanded'), 'false');
+  assert.ok(container.querySelector('[aria-live="polite"]').textContent.trim());
   chart.destroy();
 });
 

@@ -1643,10 +1643,13 @@ export function renderLanesPatch(existingPlanText, layout) {
     report.teamMembersDropped = renderedTeams.dropped;
     const teamsSectionText = renderTeamsSection(teamsLayout);
     const teamsSectionLines = teamsSectionText.trimEnd().split('\n');
-    const replacementLines = [...teamsSectionLines, ''];
+    let replacementLines = [...teamsSectionLines, ''];
 
     if (teamsHeadingIndex !== -1) {
       const teamsRegionEnd = nextTopHeadingAfter(teamsHeadingIndex + 1);
+      if (!hasTrailingNewline && teamsRegionEnd === lines.length) {
+        replacementLines = teamsSectionLines;
+      }
       const existingSectionLines = lines.slice(teamsHeadingIndex, teamsRegionEnd);
       report.teamsProseDropped = teamsSectionHasProse(existingSectionLines);
       if (!sameLines(existingSectionLines, replacementLines)) {
@@ -2335,14 +2338,16 @@ export function extractReviewerModel(text) {
  *
  * Model ids map from catalog labels; an unknown label yields modelId null plus a warning.
  *
- * Returns { title, runner, lanes, warnings }.
+ * Returns { title, runner, lanes, teams, warnings }.
  */
 export function parsePlanLanes(planText) {
   const warnings = [];
   if (typeof planText !== 'string' || !planText.trim()) {
     warnings.push('Plan text is empty');
-    return { title: '', runner: null, lanes: [], warnings };
+    return { title: '', runner: null, lanes: [], teams: [], warnings };
   }
+
+  const { teams: parsedTeams } = parsePlanTeams(planText);
 
   const rawLines = planText.split('\n');
   const lines = planText.endsWith('\n') ? rawLines.slice(0, -1) : rawLines.slice();
@@ -2384,7 +2389,7 @@ export function parsePlanLanes(planText) {
   const lanesHeadingIndex = lines.findIndex((line, i) => !fenced[i] && /^## Lanes\s*$/.test(line));
   if (lanesHeadingIndex === -1) {
     warnings.push('No "## Lanes" section found');
-    return { title: planTitle, runner: null, lanes: [], warnings };
+    return { title: planTitle, runner: null, lanes: [], teams: parsedTeams, warnings };
   }
 
   const regionStart = lanesHeadingIndex + 1;
@@ -2806,7 +2811,6 @@ export function parsePlanLanes(planText) {
       lane.completionReviewerRawText = null;
     }
   }
-  const { teams: parsedTeams } = parsePlanTeams(planText);
   const laneToTeamId = new Map();
   for (const team of parsedTeams) {
     if (Array.isArray(team.members)) {
@@ -2834,6 +2838,7 @@ export function parsePlanLanes(planText) {
     title: planTitle,
     runner,
     lanes,
+    teams: parsedTeams,
     warnings,
   };
 }

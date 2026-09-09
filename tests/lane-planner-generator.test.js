@@ -2217,6 +2217,57 @@ test('layoutFromParsedPlan creates an update mode Layout JSON object preserving 
   assert.deepStrictEqual(reconstructed.lanes[2].completionReviewer, { modelId: 'opus-5', effort: 'high' });
 });
 
+test('renderLanesPatch is byte stable for a no newline Teams last section', () => {
+  const prefix = '# Teams Last Section Test\n\n## Lanes\n\nRunner: coordinator\n\n';
+  const oldLayout = {
+    schemaVersion: 2,
+    title: 'Teams Last Section Test',
+    teams: [{
+      id: 'build',
+      name: 'Build',
+      mandate: 'old mandate',
+      members: [],
+      review: null,
+      loop: { maxRounds: 3, judge: null, stopOn: null },
+      handsTo: [],
+      dependsOn: [],
+    }],
+    lanes: [],
+    overrides: [],
+    runner: 'coordinator',
+  };
+  const layout = {
+    ...oldLayout,
+    teams: [{ ...oldLayout.teams[0], mandate: 'new mandate' }],
+  };
+  const withTrailingNewline = prefix + renderTeamsSection(oldLayout);
+  const withoutTrailingNewline = withTrailingNewline.replace(/\n$/, '');
+
+  const first = renderLanesPatch(withoutTrailingNewline, layout).text;
+  const second = renderLanesPatch(first, layout).text;
+  assert.strictEqual(first, second);
+
+  const trailingResult = renderLanesPatch(withTrailingNewline, layout).text;
+  assert.strictEqual(trailingResult, prefix + renderTeamsSection(layout) + '\n');
+});
+
+test('parsePlanLanes returns Teams data for layout reconstruction', () => {
+  const text = readFileSync(join(FIXTURES_DIR, 'teams-no-lanes.md'), 'utf8');
+  const parsed = parsePlanLanes(text);
+
+  assert.strictEqual(parsed.teams.length, 1);
+  assert.strictEqual(parsed.teams[0].id, 'build');
+  assert.strictEqual(parsed.teams[0].name, 'Build');
+  assert.strictEqual(parsed.teams[0].mandate, 'build the plan');
+
+  const layout = layoutFromParsedPlan(parsed);
+  assert.strictEqual(layout.teams.length, 1);
+  assert.strictEqual(layout.teams[0].id, 'build');
+  assert.strictEqual(layout.teams[0].name, 'Build');
+  assert.strictEqual(layout.teams[0].mandate, 'build the plan');
+  assert.strictEqual(layout.teams.some((team) => team.id === 'all-lanes'), false);
+});
+
 test('parsePlanLanes maps unknown model labels to modelId null and pushes warnings', () => {
   const planText = [
     '# Test Unknown Model',
