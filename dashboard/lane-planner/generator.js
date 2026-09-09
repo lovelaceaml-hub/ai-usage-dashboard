@@ -1685,6 +1685,9 @@ export function renderLanesPatch(existingPlanText, layout) {
         break;
       }
     }
+    if (insertAt === teamsHeadingIndex) {
+      insertAt = nextTopHeadingAfter(teamsHeadingIndex + 1);
+    }
     const sectionLines = ['## Lanes', '', `Runner: ${normalizedLayout.runner}`, ''];
     for (const lane of layoutLanes) {
       for (const line of newLaneBlockLines(lane, normalizedLayout)) sectionLines.push(line);

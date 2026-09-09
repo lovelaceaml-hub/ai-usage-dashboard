@@ -867,6 +867,43 @@ test('mountTeamChart: ResizeObserver re-renders with the measured width and stop
   assert.strictEqual(measurementCount, measurementsAfterDestroy);
 });
 
+test('mountTeamChart: ResizeObserver closes an open move menu before re-rendering', () => {
+  const { container } = makeContainer();
+  let measuredWidth = 375;
+  container.getBoundingClientRect = () => ({
+    width: measuredWidth,
+    height: 600,
+    top: 0,
+    left: 0,
+  });
+  const view = makeResizeView(true);
+  container.ownerDocument.defaultView = view;
+  const layout = {
+    title: 'Resize Menu Test',
+    teams: [
+      { id: 'recon', name: 'Recon', members: ['L0'] },
+      { id: 'build', name: 'Build', members: ['L1'] },
+    ],
+    lanes: [
+      { id: 'L0', teamId: 'recon', role: 'critic', title: 'Attack' },
+      { id: 'L1', teamId: 'build', role: 'writer', title: 'Parser' },
+    ],
+  };
+
+  const chart = mountTeamChart(container, { getLayout: () => layout });
+  const card = container.querySelector('[data-lane-id="L0"]');
+  card.trigger('click');
+  assert.ok(container.querySelector('.lp-team-chart__menu'), 'menu appeared');
+
+  measuredWidth = 920;
+  view.observer.notify();
+  view.flushTimers();
+
+  assert.strictEqual(container.querySelector('.lp-team-chart__menu'), null);
+  assert.strictEqual(container.querySelector('svg').getAttribute('viewBox').split(' ')[2], '920');
+  chart.destroy();
+});
+
 test('mountTeamChart: resize event fallback re-renders with the measured width and is removed on destroy', () => {
   const { doc, container } = makeContainer();
   let measuredWidth = 375;

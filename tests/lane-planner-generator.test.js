@@ -3844,6 +3844,48 @@ test('renderLanesPatch preserves an authored Teams section for version 1 without
   assert.notStrictEqual(v2Result.text.slice(teamsStart, lanesStart), original.slice(teamsStart, lanesStart));
 });
 
+test('renderLanesPatch synthesizes Lanes after an existing Teams section', () => {
+  const fixturePath = join(FIXTURES_DIR, 'teams-no-lanes.md');
+  const original = readFileSync(fixturePath, 'utf8');
+  const layout = {
+    schemaVersion: 2,
+    title: 'Teams Without Lanes Fixture',
+    planId: 'teams-without-lanes',
+    targetDocsDir: '/Users/anthony/Projects/docs',
+    runner: 'coordinator',
+    coordinator: { modelId: 'fable-5-1' },
+    teams: [{
+      id: 'build',
+      name: 'Build',
+      mandate: 'build the plan',
+      members: ['L0', 'L1'],
+      review: null,
+      loop: { maxRounds: 3, judge: null, stopOn: null },
+      handsTo: [],
+      dependsOn: [],
+    }],
+    lanes: [
+      { id: 'L0', role: 'writer', title: 'Existing writer', modelId: 'sonnet-5', effort: 'high', teamId: 'build', dependsOn: [] },
+      { id: 'L1', role: 'writer', title: 'Appended writer', modelId: 'sonnet-5', effort: 'high', teamId: 'build', dependsOn: [] },
+    ],
+    overrides: [],
+  };
+
+  const first = renderLanesPatch(original, layout);
+  assert.deepStrictEqual(parsePlanLanes(first.text).lanes.map((lane) => lane.id), ['L0', 'L1']);
+  assert.deepStrictEqual(parsePlanTeams(first.text).teams.map((team) => team.id), ['build']);
+  assert.deepStrictEqual(parsePlanTeams(first.text).teams[0].members, ['L0', 'L1']);
+
+  const teamsIndex = first.text.indexOf('## Teams');
+  const lanesIndex = first.text.indexOf('## Lanes');
+  assert.ok(teamsIndex < lanesIndex, 'the synthesized Lanes section must follow Teams');
+  assert.deepStrictEqual(first.report.appended, ['L0', 'L1']);
+
+  const second = renderLanesPatch(first.text, layout);
+  assert.deepStrictEqual(second.report.appended, []);
+  assert.strictEqual(second.text, first.text);
+});
+
 test('renderLanesPatch orders Decisions overrides before Teams insertion at a shared index', () => {
   const existing = [
     '# Flush Decisions Plan',

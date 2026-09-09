@@ -1605,7 +1605,7 @@ export function mountTeamChart(container, deps) {
     }
     resizeTimer = scheduleResizeTimer(() => {
       resizeTimer = null;
-      if (!isDestroyed) renderChart();
+      if (!isDestroyed) update();
     }, 150);
   }
 
