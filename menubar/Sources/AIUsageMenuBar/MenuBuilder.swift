@@ -172,11 +172,28 @@ final class MenuController: NSObject, NSMenuDelegate {
         return providerOrder[index]
     }
 
+    private func clickLocation(in sender: NSStatusBarButton) -> NSPoint {
+        // In macOS 14+, AppKit status-item click events deliver a synthesized
+        // locationInWindow pointing to the center of the button, which always
+        // maps to the middle ring (Codex). Using NSEvent.mouseLocation in screen
+        // coordinates gives the real cursor position where the user clicked.
+        if let window = sender.window {
+            let mouseScreen = NSEvent.mouseLocation
+            if window.frame.insetBy(dx: -10, dy: -10).contains(mouseScreen) {
+                let pointInWindow = window.convertPoint(fromScreen: mouseScreen)
+                return sender.convert(pointInWindow, from: nil)
+            }
+        }
+        if let event = NSApp.currentEvent {
+            return sender.convert(event.locationInWindow, from: nil)
+        }
+        return NSPoint(x: sender.bounds.midX, y: sender.bounds.midY)
+    }
+
     @objc private func statusClicked(_ sender: NSStatusBarButton) {
-        let event = NSApp.currentEvent
-        let local = event.map { sender.convert($0.locationInWindow, from: nil) }
-            ?? NSPoint(x: sender.bounds.midX, y: sender.bounds.midY)
+        let local = clickLocation(in: sender)
         let name = provider(at: local, in: sender)
+        let event = NSApp.currentEvent
         let isRight = event?.type == .rightMouseUp
             || (event?.modifierFlags.contains(.control) ?? false)
         if isRight {
