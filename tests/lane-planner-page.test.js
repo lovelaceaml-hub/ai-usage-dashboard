@@ -731,6 +731,9 @@ test('app.js still exports exactly the names it exported before the split', asyn
 });
 
 test('every temporary split export is really used by a module that has already moved', () => {
+  for (const name of APP_JS_TEMPORARY_SPLIT_EXPORTS) {
+    assert.ok(!APP_JS_EXPORTS_AT_SPLIT_BASELINE.includes(name), `${name} is a baseline export, not a temporary one`);
+  }
   const others = appModuleFiles().filter((file) => path.basename(file) !== 'app.js');
   for (const name of APP_JS_TEMPORARY_SPLIT_EXPORTS) {
     const importers = others.filter((file) => {
