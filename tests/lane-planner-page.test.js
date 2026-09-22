@@ -15,6 +15,28 @@ const ROOT = path.resolve(__dirname, '..');
 const HTML_PATH = path.join(ROOT, 'dashboard/lane-planner/index.html');
 const APP_JS_PATH = path.join(ROOT, 'dashboard/lane-planner/app.js');
 const STYLE_CSS_PATH = path.join(ROOT, 'dashboard/lane-planner/style.css');
+const LANE_PLANNER_DIR = path.join(ROOT, 'dashboard/lane-planner');
+
+// Modules that lived beside app.js before the app.js split plan
+// (docs/PLAN-2026-09-LANE-PLANNER-SPLIT.md). They are not part of app.js's
+// code, so the source-text assertions below never read them: a pattern that
+// only appears in, say, generator.js must not satisfy an app.js assertion.
+const SIBLING_MODULES = ['catalog.js', 'dialogs.js', 'generator.js', 'rules.js', 'run-view.js', 'team-chart.js'];
+
+/** Every .js file in dashboard/lane-planner/, sorted by name. */
+function allLanePlannerJsFiles() {
+  return fs.readdirSync(LANE_PLANNER_DIR)
+    .filter((name) => name.endsWith('.js'))
+    .sort()
+    .map((name) => path.join(LANE_PLANNER_DIR, name));
+}
+
+/** app.js first, then every module split out of it, sorted by name. */
+function appModuleFiles() {
+  const rest = allLanePlannerJsFiles()
+    .filter((file) => file !== APP_JS_PATH && !SIBLING_MODULES.includes(path.basename(file)));
+  return [APP_JS_PATH, ...rest];
+}
 const FIXTURES_DIR = path.join(ROOT, 'tests', 'fixtures', 'lane-planner');
 
 // Unicode escapes on purpose (never the literal character in this file):
@@ -25,7 +47,7 @@ const EN_DASH = '\u2013';
 function readAll() {
   return {
     html: fs.readFileSync(HTML_PATH, 'utf8'),
-    js: fs.readFileSync(APP_JS_PATH, 'utf8'),
+    js: appModuleFiles().map((file) => fs.readFileSync(file, 'utf8')).join('\n'),
     css: fs.readFileSync(STYLE_CSS_PATH, 'utf8'),
   };
 }
@@ -52,9 +74,22 @@ test('app.js passes node --check', () => {
   execFileSync(process.execPath, ['--check', APP_JS_PATH], { stdio: 'pipe' });
 });
 
-test('none of the three files contains an em dash or an en dash', () => {
-  const { html, js, css } = readAll();
-  for (const [name, text] of [['index.html', html], ['app.js', js], ['style.css', css]]) {
+test('every lane-planner .js file passes node --check', () => {
+  for (const file of allLanePlannerJsFiles()) {
+    execFileSync(process.execPath, ['--check', file], { stdio: 'pipe' });
+  }
+});
+
+test('the sibling modules excluded from the app.js source text all exist', () => {
+  for (const name of SIBLING_MODULES) {
+    assert.ok(fs.existsSync(path.join(LANE_PLANNER_DIR, name)), `missing sibling module ${name}`);
+  }
+});
+
+test('none of the page files contains an em dash or an en dash', () => {
+  const { html, css } = readAll();
+  const jsFiles = allLanePlannerJsFiles().map((file) => [path.basename(file), fs.readFileSync(file, 'utf8')]);
+  for (const [name, text] of [['index.html', html], ['style.css', css], ...jsFiles]) {
     assert.ok(!text.includes(EM_DASH), `${name} contains an em dash (U+2014)`);
     assert.ok(!text.includes(EN_DASH), `${name} contains an en dash (U+2013)`);
   }
@@ -605,6 +640,35 @@ async function freshApp() {
   installMinimalDom();
   return import(`${APP_URL}?t=${Date.now()}-${Math.random()}`);
 }
+
+// The app.js split plan (docs/PLAN-2026-09-LANE-PLANNER-SPLIT.md, fixed
+// decision 3) keeps every name app.js exported at commit c92a186, so moving
+// code into other modules must re-export each of them from app.js.
+const APP_JS_EXPORTS_AT_SPLIT_BASELINE = [
+  'addTeam', 'applyChartMode', 'applySavedLayout', 'applyView', 'assignToSlot',
+  'buildLayout', 'buildLayoutForSave', 'computeDefaultRunTreePath', 'defaultFallbackFor',
+  'deleteTeam', 'fetchJson', 'findSlot', 'formatResetCountdown', 'getChartInstance',
+  'getRunTreePath', 'getRunViewInstance', 'handleChartLayoutChange', 'initView',
+  'isBoardNotEmpty', 'isOutsideLayoutsMenuClick', 'loadPlanIntoBoard', 'loadPreset',
+  'makeSlot', 'makeTeamFallback', 'mockPlan', 'mockRun', 'mountRunView', 'mountTeamChart',
+  'ownedPathsDisabledFor', 'parsePlanLanes', 'parsePlanTeams', 'poolBadgeInfo',
+  'removeLastRemovableSlot', 'renderTeamsStrip', 'resolveFocusKey', 'runViewFetchJson',
+  'serverCountdownText', 'setChartInstanceForTests', 'state', 'stubParsePlanLanes',
+  'swapSlotWithFallback', 'tickCountdownNodes', 'toApiLayout', 'toSavedLayoutPayload',
+  'VIEW_KEY', 'writeStatusFor',
+];
+
+test('app.js still exports exactly the names it exported before the split', async () => {
+  const app = await freshApp();
+  const sortNames = (names) => [...names].sort((a, b) => a.localeCompare(b));
+  assert.deepEqual(sortNames(Object.keys(app)), sortNames(APP_JS_EXPORTS_AT_SPLIT_BASELINE));
+  for (const name of APP_JS_EXPORTS_AT_SPLIT_BASELINE) {
+    if (name === 'state' || name === 'VIEW_KEY') continue;
+    assert.equal(typeof app[name], 'function', `${name} should be a function`);
+  }
+  assert.equal(typeof app.state, 'object');
+  assert.equal(typeof app.VIEW_KEY, 'string');
+});
 
 test('F1: buildLayout/toApiLayout never include a lane without a modelId, and never carry emptySlots', async () => {
   const app = await freshApp();

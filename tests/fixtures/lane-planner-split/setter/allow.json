@@ -1,0 +1,8 @@
+{
+  "substitutions": [
+    { "name": "loadThing", "from": "state = { x };", "to": "setState({ x });", "reason": "state is owned by state.js" }
+  ],
+  "added": [
+    { "name": "setState", "reason": "setter for state.js's let" }
+  ]
+}
