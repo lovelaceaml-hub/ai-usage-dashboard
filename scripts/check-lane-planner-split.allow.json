@@ -1,4 +1,16 @@
 {
-  "substitutions": [],
-  "added": []
+  "substitutions": [
+    {
+      "name": "renderTray",
+      "from": "countdownNodeRefs = freshCountdownRefs;",
+      "to": "setCountdownNodeRefs(freshCountdownRefs);",
+      "reason": "Setter substitution 1 (plan Interfaces, Shared state and setters): countdownNodeRefs moved to pool-badges.js in Section 3 while renderTray stayed in app.js, and a module may not assign another module's let."
+    }
+  ],
+  "added": [
+    {
+      "name": "setCountdownNodeRefs",
+      "reason": "The setter pool-badges.js gained in Section 3 so renderTray can replace the countdown node refs that now live there."
+    }
+  ]
 }

@@ -710,16 +710,36 @@ const APP_JS_EXPORTS_AT_SPLIT_BASELINE = [
   'VIEW_KEY', 'writeStatusFor',
 ];
 
+// Names app.js exports only while the split is part way through, because a
+// module that has already moved needs one that has not. Each one names the
+// section that must remove it again, and the list must be empty once every
+// module exists. Section 3: warnings.js calls renderAll(), which stays in
+// app.js until Section 4 moves it into board.js.
+const APP_JS_TEMPORARY_SPLIT_EXPORTS = ['renderAll'];
+
 test('app.js still exports exactly the names it exported before the split', async () => {
   const app = await freshApp();
   const sortNames = (names) => [...names].sort((a, b) => a.localeCompare(b));
-  assert.deepEqual(sortNames(Object.keys(app)), sortNames(APP_JS_EXPORTS_AT_SPLIT_BASELINE));
-  for (const name of APP_JS_EXPORTS_AT_SPLIT_BASELINE) {
+  const expected = [...APP_JS_EXPORTS_AT_SPLIT_BASELINE, ...APP_JS_TEMPORARY_SPLIT_EXPORTS];
+  assert.deepEqual(sortNames(Object.keys(app)), sortNames(expected));
+  for (const name of expected) {
     if (name === 'state' || name === 'VIEW_KEY') continue;
     assert.equal(typeof app[name], 'function', `${name} should be a function`);
   }
   assert.equal(typeof app.state, 'object');
   assert.equal(typeof app.VIEW_KEY, 'string');
+});
+
+test('every temporary split export is really used by a module that has already moved', () => {
+  const others = appModuleFiles().filter((file) => path.basename(file) !== 'app.js');
+  for (const name of APP_JS_TEMPORARY_SPLIT_EXPORTS) {
+    const importers = others.filter((file) => {
+      const src = fs.readFileSync(file, 'utf8');
+      const line = new RegExp(String.raw`^import\s*\{[^}]*\b${name}\b[^}]*\}\s*from\s*'\./app\.js';`, 'm');
+      return line.test(src);
+    });
+    assert.ok(importers.length > 0, `${name} is exported from app.js for no split module; remove it`);
+  }
 });
 
 test('F1: buildLayout/toApiLayout never include a lane without a modelId, and never carry emptySlots', async () => {
