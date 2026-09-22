@@ -242,6 +242,74 @@ test('manifest: the real manifest covers every c92a186 statement exactly once an
   }
 });
 
+/**
+ * Names a split module uses that are top-level declarations of another split
+ * module but are neither imported nor declared locally. A missing import
+ * passes `node --check` and only throws when that code path runs (Section 2
+ * found one that way: a spread `...name()` in a render path the unit tests
+ * never reach). Deliberately a superset: it keeps template literal text and
+ * skips only comments, quoted strings, import and export lines, property
+ * accesses and object literal keys.
+ */
+function unimportedCrossModuleNames(modules) {
+  const owner = new Map();
+  const own = new Map();
+  const imported = new Map();
+  for (const { file, src } of modules) {
+    own.set(file, new Set());
+    imported.set(file, new Set());
+    for (const part of splitTopLevel(src)) {
+      const named = /^import\s*\{([^}]*)\}/.exec(part.text);
+      if (named) named[1].split(',').map((s) => s.trim().split(/\s+as\s+/).pop()).filter(Boolean).forEach((n) => imported.get(file).add(n));
+      const ns = /^import\s*\*\s*as\s+([\w$]+)/.exec(part.text);
+      if (ns) imported.get(file).add(ns[1]);
+      const decl = /^(?:export\s+)?(?:async\s+)?(?:function\s*\*?\s*|const\s+|let\s+)([\w$]+)/.exec(part.text);
+      if (decl) { own.get(file).add(decl[1]); owner.set(decl[1], file); }
+    }
+  }
+  const out = [];
+  for (const { file, src } of modules) {
+    const code = src
+      .replace(/\/\*[\s\S]*?\*\//g, ' ')
+      .replace(/(^|[^:\\])\/\/[^\n]*/g, '$1')
+      .replace(/'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"/g, '""')
+      .replace(/^\s*(?:import|export\s*\{)[^;]*;/gm, ' ')
+      .replace(/\.\.\./g, ' ');
+    const re = /(?<![.\w$])[A-Za-z_$][\w$]*/g;
+    let m;
+    const seen = new Set();
+    while ((m = re.exec(code))) {
+      const name = m[0];
+      const home = owner.get(name);
+      if (!home || home === file || own.get(file).has(name) || imported.get(file).has(name) || seen.has(name)) continue;
+      const before = code.slice(0, m.index).trimEnd().slice(-1);
+      const after = code.slice(m.index + name.length).trimStart()[0];
+      if (after === ':' && (before === '{' || before === ',')) continue; // object literal key
+      seen.add(name);
+      out.push(`${file} uses ${name} from ${home} without importing it`);
+    }
+  }
+  return out;
+}
+
+// Local variables that share a name with another module's declaration.
+const SHADOWED_LOCALS = new Set([
+  'focus.js uses el from util.js without importing it', // `for (const el of elements)` in restoreFocus
+]);
+
+test('every split module imports each name it uses from another split module', () => {
+  const problems = unimportedCrossModuleNames(modulesIn(LANE_PLANNER_DIR)).filter((p) => !SHADOWED_LOCALS.has(p));
+  assert.deepEqual(problems, []);
+});
+
+test('the import scan catches a missing import behind a spread, and ignores object keys', () => {
+  const modules = [
+    { file: 'app.js', src: "import { a } from './state.js';\nfunction render() { return [...b().map((x) => x), { c: 1 }, `${a}`]; }\n" },
+    { file: 'state.js', src: 'const a = 1;\nfunction b() { return []; }\nconst c = 2;\nexport { a, b, c };\n' },
+  ];
+  assert.deepEqual(unimportedCrossModuleNames(modules), ['app.js uses b from state.js without importing it']);
+});
+
 test('command line: --manifest reports a misplaced statement with exit 1', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-split-manifest-'));
   try {
@@ -274,9 +342,18 @@ test('command line: exit 0 on the moved fixture, exit 1 with a FAIL line on the 
   assert.match(bad.stdout, /^FAIL: changed: function helper in util\.js/m);
 });
 
-test('command line: the live app.js matches itself, so the real file is fully understood', () => {
-  const res = runChecker(['--baseline-file', path.join(LANE_PLANNER_DIR, 'app.js')]);
-  assert.equal(res.status, 0, res.stdout + res.stderr);
+test('command line: the live split module set matches itself, so every real file is fully understood', () => {
+  // Once code has moved out of app.js, "itself" is the whole split module
+  // set: app.js plus every module split out of it, as one baseline file.
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-split-self-'));
+  try {
+    const selfBaseline = path.join(tmp, 'all-modules.js');
+    fs.writeFileSync(selfBaseline, splitModuleFiles(LANE_PLANNER_DIR).map((f) => fs.readFileSync(f, 'utf8')).join('\n;\n'));
+    const res = runChecker(['--baseline-file', selfBaseline]);
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 test('command line: the committed baseline c92a186 is readable through git show', (t) => {
