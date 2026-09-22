@@ -8,6 +8,11 @@ import { execFileSync } from 'node:child_process';
 import { renderLanesPatch, renderNewPlan } from '../dashboard/lane-planner/generator.js';
 import { makeTeam } from '../dashboard/lane-planner/catalog.js';
 import { checkLayout } from '../dashboard/lane-planner/rules.js';
+import { registerFreshGraphHook, resolutions, SPLIT_MODULES } from './helpers/lane-planner-fresh-graph.mjs';
+
+// Before any import of app.js: every freshApp() below gets its own copy of
+// app.js and of every module split out of it (see the helper).
+registerFreshGraphHook();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -640,6 +645,53 @@ async function freshApp() {
   installMinimalDom();
   return import(`${APP_URL}?t=${Date.now()}-${Math.random()}`);
 }
+
+test('each freshApp() gets its own copy of app.js and every split module, while the sibling modules stay shared', async () => {
+  const tokenOf = (url) => new URL(url).searchParams.get('t');
+  const nameOf = (url) => path.basename(new URL(url).pathname);
+  const start = resolutions.length;
+  const a = await freshApp();
+  const mid = resolutions.length;
+  const b = await freshApp();
+  const end = resolutions.length;
+  assert.notEqual(a, b);
+  assert.notEqual(a.state, b.state, 'two freshApp() calls must not share state');
+
+  const splitPresent = appModuleFiles().map((file) => path.basename(file));
+  for (const name of splitPresent) assert.ok(SPLIT_MODULES.includes(name), `${name} is not in the split manifest`);
+
+  const graphs = [];
+  for (const slice of [resolutions.slice(start, mid), resolutions.slice(mid, end)]) {
+    const appUrl = slice.find((r) => nameOf(r.url) === 'app.js' && !r.parent.includes('/dashboard/lane-planner/'))?.url;
+    assert.ok(appUrl, 'freshApp() resolved app.js');
+    const token = tokenOf(appUrl);
+    assert.ok(token);
+    const urls = new Map();
+    for (const r of slice) {
+      const name = nameOf(r.url);
+      if (SPLIT_MODULES.includes(name)) {
+        assert.equal(tokenOf(r.url), token, `${name} must carry this freshApp()'s token`);
+        urls.set(name, r.url);
+      } else if (r.url.includes('/dashboard/lane-planner/')) {
+        assert.equal(new URL(r.url).search, '', `sibling module ${name} must stay shared (no token)`);
+      }
+    }
+    // Every split module file that exists is part of this graph (app.js
+    // re-exports from each of them).
+    for (const name of splitPresent) assert.ok(urls.has(name), `${name} was not loaded by freshApp()`);
+    graphs.push(urls);
+  }
+  assert.notEqual(graphs[0].get('app.js'), graphs[1].get('app.js'));
+
+  // Once state.js exists, each app.js must see its own state.js instance.
+  if (splitPresent.includes('state.js')) {
+    const stateA = await import(graphs[0].get('state.js'));
+    const stateB = await import(graphs[1].get('state.js'));
+    assert.notEqual(stateA, stateB, 'distinct state.js module instances');
+    assert.equal(stateA.state, a.state);
+    assert.equal(stateB.state, b.state);
+  }
+});
 
 // The app.js split plan (docs/PLAN-2026-09-LANE-PLANNER-SPLIT.md, fixed
 // decision 3) keeps every name app.js exported at commit c92a186, so moving

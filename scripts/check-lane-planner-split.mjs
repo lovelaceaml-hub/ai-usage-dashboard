@@ -5,6 +5,7 @@
 // Usage:
 //   node scripts/check-lane-planner-split.mjs <baseline-sha>
 //   node scripts/check-lane-planner-split.mjs --baseline-file <path> [--dir <dir>] [--allow <file>]
+//   add --manifest <file> to either form to also check where each statement lives
 //
 // Reads app.js as it was at the baseline commit (git show), splits it into
 // top-level statements, and checks that every one of them (every function,
@@ -25,6 +26,14 @@
 //     a same-named `let` owned by another module (for example a local
 //     variable that shadows it). Otherwise any such assignment fails.
 // Anything else is reported and the exit code is 1.
+//
+// With --manifest <file> (scripts/check-lane-planner-split.manifest.json),
+// every baseline statement must also sit in its assigned module. The
+// manifest maps baseline line ranges (the line a statement starts on) to a
+// destination module; a statement whose destination file does not exist
+// yet (a module a later section creates) must still be in app.js. Every
+// split module file must be named in the manifest, and every baseline
+// statement must fall in exactly one range.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -340,9 +349,12 @@ export function collect(src, fileLabel) {
   } catch (err) {
     throw new Error(`${fileLabel}: ${err.message}`);
   }
+  let line = 1;
+  let pos = 0;
   for (const part of parts) {
+    for (; pos < part.start; pos += 1) if (src[pos] === '\n') line += 1;
     const d = describeStatement(part.text);
-    if (d) out.push({ ...d, file: fileLabel });
+    if (d) out.push({ ...d, file: fileLabel, line });
   }
   return out;
 }
@@ -440,6 +452,50 @@ export function compareSplit(baselineSrc, modules, allow = {}) {
   return { ok: problems.length === 0, problems, notes, counts: { baseline: baseline.length, current: current.length } };
 }
 
+/**
+ * Checks where each baseline statement lives against a destination
+ * manifest ({ modules: { "<file>": [[firstLine, lastLine], ...] } }, lines
+ * of the baseline app.js). modules: [{ file, src }], the current split
+ * module set. A destination that is not in the module set yet means the
+ * statement must still be in app.js. Returns { ok, problems, placed }
+ * where placed counts statements per current file.
+ */
+export function checkPlacement(baselineSrc, modules, manifest) {
+  const problems = [];
+  const ranges = [];
+  for (const [file, list] of Object.entries(manifest.modules || {})) {
+    for (const [from, to] of list) ranges.push({ file, from, to });
+  }
+  const present = new Set(modules.map((m) => m.file));
+  for (const file of present) {
+    if (!(file in (manifest.modules || {}))) problems.push(`unknown module: ${file} is not in the manifest`);
+  }
+  const where = new Map();
+  for (const d of modules.flatMap(({ file, src }) => collect(src, file))) {
+    if (!where.has(d.key)) where.set(d.key, []);
+    where.get(d.key).push(d.file);
+  }
+  const placed = {};
+  for (const b of collect(baselineSrc, 'baseline app.js')) {
+    const hits = ranges.filter((r) => b.line >= r.from && b.line <= r.to);
+    if (hits.length !== 1) {
+      problems.push(`manifest: ${b.kind} ${b.name} (baseline line ${b.line}) falls in ${hits.length} ranges; it must fall in exactly one`);
+      continue;
+    }
+    const assigned = hits[0].file;
+    const expected = present.has(assigned) ? assigned : 'app.js';
+    const files = where.get(b.key) || [];
+    // Missing and duplicated statements are compareSplit's report.
+    if (files.length !== 1) continue;
+    placed[files[0]] = (placed[files[0]] || 0) + 1;
+    if (files[0] !== expected) {
+      const why = expected === assigned ? `its manifest module` : `its manifest module ${assigned} does not exist yet, so it stays in app.js`;
+      problems.push(`misplaced: ${b.kind} ${b.name} (baseline line ${b.line}) is in ${files[0]}, expected ${expected} (${why})`);
+    }
+  }
+  return { ok: problems.length === 0, problems, placed };
+}
+
 function firstDifference(a, b) {
   let i = 0;
   while (i < a.length && i < b.length && a[i] === b[i]) i += 1;
@@ -465,6 +521,7 @@ function parseArgs(argv) {
     if (a === '--dir') opts.dir = path.resolve(argv[++k]);
     else if (a === '--allow') opts.allow = path.resolve(argv[++k]);
     else if (a === '--baseline-file') opts.baselineFile = path.resolve(argv[++k]);
+    else if (a === '--manifest') opts.manifest = path.resolve(argv[++k]);
     else if (a === '-h' || a === '--help') opts.help = true;
     else if (!opts.sha) opts.sha = a;
     else throw new Error(`unexpected argument: ${a}`);
@@ -475,8 +532,8 @@ function parseArgs(argv) {
 function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.help || (!opts.sha && !opts.baselineFile)) {
-    console.log('Usage: node scripts/check-lane-planner-split.mjs <baseline-sha> [--dir <dir>] [--allow <file>]');
-    console.log('       node scripts/check-lane-planner-split.mjs --baseline-file <path> [--dir <dir>] [--allow <file>]');
+    console.log('Usage: node scripts/check-lane-planner-split.mjs <baseline-sha> [--dir <dir>] [--allow <file>] [--manifest <file>]');
+    console.log('       node scripts/check-lane-planner-split.mjs --baseline-file <path> [--dir <dir>] [--allow <file>] [--manifest <file>]');
     process.exit(opts.help ? 0 : 2);
   }
   const baselineSrc = opts.baselineFile
@@ -485,11 +542,20 @@ function main() {
   const allow = fs.existsSync(opts.allow) ? JSON.parse(fs.readFileSync(opts.allow, 'utf8')) : {};
   const modules = splitModuleFiles(opts.dir).map((file) => ({ file: path.basename(file), src: fs.readFileSync(file, 'utf8') }));
   const result = compareSplit(baselineSrc, modules, allow);
+  if (opts.manifest) {
+    const manifest = JSON.parse(fs.readFileSync(opts.manifest, 'utf8'));
+    const placement = checkPlacement(baselineSrc, modules, manifest);
+    result.problems.push(...placement.problems);
+    result.ok = result.ok && placement.ok;
+    const counts = Object.entries(placement.placed).map(([f, n]) => `${f} ${n}`).join(', ');
+    console.log(`Manifest ${path.basename(opts.manifest)}: statements per module: ${counts}`);
+  }
 
   console.log(`Baseline top-level statements: ${result.counts.baseline}; current: ${result.counts.current} across ${modules.map((m) => m.file).join(', ')}`);
   for (const n of result.notes) console.log(`note: ${n}`);
   if (result.ok) {
     console.log('OK: every baseline top-level statement appears exactly once, unchanged apart from allowlisted substitutions.');
+    if (opts.manifest) console.log('OK: every baseline top-level statement is in its manifest module (app.js for modules not created yet).');
     return;
   }
   for (const p of result.problems) console.log(`FAIL: ${p}`);

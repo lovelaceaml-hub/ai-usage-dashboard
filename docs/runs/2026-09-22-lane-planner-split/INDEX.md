@@ -18,7 +18,7 @@ Coordinator: each section's own chat (Section 1: Claude Opus 5 · high)
 |---|---|---|---|---|---|---|
 | L0 | Plan critic | landed | gpt-5.6-sol · high (Codex, read-only) | none | none | none |
 | S1 | Safety net before any code moves | landed | Claude Opus 5 · high | /Users/anthony/.claude/worktrees/2026-09-22-lane-planner-split/S1 | PASS (Sonnet 5 · high) | none |
-| S2 | Finish the safety net, then move teams, helpers, focus handling, mock API and state | planned | pending | pending | pending | pending |
+| S2 | Finish the safety net, then move teams, helpers, focus handling, mock API and state | landed | Claude Opus 5 · high | /Users/anthony/.claude/worktrees/2026-09-22-lane-planner-split/S2 | PASS (Sonnet 5 · high) | S1 |
 | S3 | Move team and layout assembly, warnings and pool badges | planned | pending | pending | pending | pending |
 | S4 | Move selection, tray, slot and board rendering (one board.js) | planned | pending | pending | pending | pending |
 | S5 | Move the layouts menu and the write dialog | planned | pending | pending | pending | pending |
@@ -39,7 +39,7 @@ Coordinator: each section's own chat (Section 1: Claude Opus 5 · high)
 
 <!-- lane: L0 state: landed model: gpt-5.6-sol worktree: none review: none updated: 2026-09-22T12:30Z -->
 <!-- lane: S1 state: landed model: opus-5 worktree: /Users/anthony/.claude/worktrees/2026-09-22-lane-planner-split/S1 review: pass updated: 2026-09-22T12:55Z -->
-<!-- lane: S2 state: planned model: pending worktree: pending review: pending updated: 2026-09-22T12:00Z -->
+<!-- lane: S2 state: landed model: opus-5 worktree: /Users/anthony/.claude/worktrees/2026-09-22-lane-planner-split/S2 review: pass updated: 2026-09-22T17:45Z -->
 <!-- lane: S3 state: planned model: pending worktree: pending review: pending updated: 2026-09-22T12:00Z -->
 <!-- lane: S4 state: planned model: pending worktree: pending review: pending updated: 2026-09-22T12:00Z -->
 <!-- lane: S5 state: planned model: pending worktree: pending review: pending updated: 2026-09-22T12:00Z -->

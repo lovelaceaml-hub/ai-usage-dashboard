@@ -66,3 +66,26 @@ test('/design/ rejects path traversal and non-whitelisted extensions', async () 
     await cleanup();
   }
 });
+
+test('static files are served with Cache-Control: no-cache, API responses keep no-store', async () => {
+  const tmpDir = mkdtempSync(join(os.tmpdir(), 'design-test-'));
+  const db = openDb(join(tmpDir, 'test.db'));
+  setMeta(db, 'hourly_backfill_v1', 'seeded'); // skip backfill on startup
+  const server = await startServer({ config, db, getStatus: () => ({}) });
+  const { port } = /** @type {any} */ (server.address());
+  try {
+    for (const file of ['/lane-planner/app.js', '/lane-planner/style.css', '/design/tokens.css']) {
+      const res = await fetch(`http://127.0.0.1:${port}${file}`);
+      await res.text();
+      assert.strictEqual(res.status, 200, `${file} served`);
+      assert.strictEqual(res.headers.get('cache-control'), 'no-cache', `${file} Cache-Control`);
+    }
+    const api = await fetch(`http://127.0.0.1:${port}/api/status`);
+    await api.text();
+    assert.strictEqual(api.headers.get('cache-control'), 'no-store', 'API Cache-Control');
+  } finally {
+    await new Promise((resolve) => server.close(() => resolve(undefined)));
+    try { db.close(); } catch { /* ignore */ }
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
