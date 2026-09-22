@@ -999,6 +999,134 @@ test('resolveFocusKey: a gone layouts-save key falls back to the Layouts toggle 
   assert.equal(app.resolveFocusKey('layouts-save', new Set(['layouts-toggle'])), 'layouts-toggle');
 });
 
+/** A DOM with real fake elements (see makeFakeElement) for just the two
+ * Layouts menu ids, and a document that records its keydown listeners
+ * with their capture flag so a dispatch can replay the browser's own
+ * ordering: capture-phase listeners first, in registration order, then
+ * bubble-phase ones, stopping the moment a handler calls
+ * ev.stopPropagation(). That ordering is the whole point of the Escape
+ * handler below, which registers with capture so it beats the
+ * bubble-phase global selection-clearing listener registered at module
+ * load. Everything else boot() touches resolves to null, so renderAll
+ * and friends take their existing "container missing, no-op" path. */
+function installLayoutsMenuDom() {
+  const registry = new Map();
+  const MENU_IDS = new Set(['layouts-menu-panel', 'layouts-menu-btn']);
+  const keydown = [];
+  const doc = {
+    activeElement: null,
+    documentElement: { setAttribute() {}, removeAttribute() {} },
+    // isDialogOpen() reads document.querySelector('dialog[open]'); this
+    // flag is what the "a dialog owns Escape first" test flips.
+    openDialog: null,
+    getElementById(id) {
+      if (!MENU_IDS.has(id)) return null;
+      if (!registry.has(id)) registry.set(id, makeFakeElement(id, doc));
+      return registry.get(id);
+    },
+    querySelector(sel) { return sel === 'dialog[open]' ? doc.openDialog : null; },
+    querySelectorAll: () => [],
+    createElement: () => makeFakeElement('created', doc),
+    createTextNode: () => ({}),
+    addEventListener(type, fn, opts) {
+      if (type !== 'keydown') return;
+      keydown.push({ fn, capture: opts === true || !!(opts && opts.capture === true) });
+    },
+    removeEventListener: () => {},
+    /** Replays one keydown through the recorded listeners in browser order. */
+    async dispatchKey(key) {
+      let stopped = false;
+      const ev = { key, stopPropagation() { stopped = true; }, preventDefault() {} };
+      for (const phase of [true, false]) {
+        for (const l of keydown) {
+          if (stopped) return ev;
+          if (l.capture === phase) await l.fn(ev);
+        }
+      }
+      return ev;
+    },
+  };
+  doc.body = makeFakeElement('body', doc);
+  doc.activeElement = doc.body;
+  globalThis.document = doc;
+  globalThis.window = { location: { search: '', origin: 'http://127.0.0.1' } };
+  globalThis.localStorage = {
+    _data: new Map(),
+    getItem(k) { return this._data.has(k) ? this._data.get(k) : null; },
+    setItem(k, v) { this._data.set(k, String(v)); },
+    removeItem(k) { this._data.delete(k); },
+  };
+  globalThis.setInterval = () => 0;
+  globalThis.clearInterval = () => {};
+  return doc;
+}
+
+/** Imports a fresh app.js against installLayoutsMenuDom, then puts the
+ * Layouts menu in its open state the way toggleLayoutsMenu(true) leaves
+ * it (toggleLayoutsMenu is module-private, so the test sets the two
+ * attributes it owns rather than reaching for it). */
+async function freshAppWithOpenLayoutsMenu() {
+  const doc = installLayoutsMenuDom();
+  const app = await import(`${APP_URL}?t=${Date.now()}-${Math.random()}`);
+  const panel = doc.getElementById('layouts-menu-panel');
+  const btn = doc.getElementById('layouts-menu-btn');
+  panel.removeAttribute('hidden');
+  btn.setAttribute('aria-expanded', 'true');
+  btn.focus();
+  doc.activeElement = doc.body;   // focus has since moved into the panel
+  return { app, doc, panel, btn };
+}
+
+test('Escape closes the open Layouts menu, clears aria-expanded and returns focus to the toggle', async () => {
+  const { doc, panel, btn } = await freshAppWithOpenLayoutsMenu();
+  await doc.dispatchKey('Escape');
+  assert.equal(panel.hasAttribute('hidden'), true, 'the panel must be hidden again');
+  assert.equal(btn.getAttribute('aria-expanded'), 'false', 'the toggle must report the menu closed');
+  assert.equal(doc.activeElement, btn, 'focus must come back to #layouts-menu-btn');
+});
+
+test('Escape with the Layouts menu open closes only the menu; the next Escape clears the selection as before', async () => {
+  const { app, doc, panel } = await freshAppWithOpenLayoutsMenu();
+  app.state.selectedCardId = 'card:opus-5';
+  await doc.dispatchKey('Escape');
+  assert.equal(panel.hasAttribute('hidden'), true, 'the first Escape closes the menu');
+  assert.equal(app.state.selectedCardId, 'card:opus-5',
+    'one Escape must not both close the menu and clear the selection');
+  await doc.dispatchKey('Escape');
+  assert.equal(app.state.selectedCardId, null,
+    'with the menu shut, Escape must clear the selection exactly as it did before');
+});
+
+test('Escape with the Layouts menu already closed leaves the menu alone and still clears the selection', async () => {
+  const doc = installLayoutsMenuDom();
+  const app = await import(`${APP_URL}?t=${Date.now()}-${Math.random()}`);
+  const panel = doc.getElementById('layouts-menu-panel');
+  const btn = doc.getElementById('layouts-menu-btn');
+  panel.setAttribute('hidden', '');
+  btn.setAttribute('aria-expanded', 'false');
+  app.state.selectedSlotUid = 'slot-writer-1';
+  doc.activeElement = doc.body;
+  await doc.dispatchKey('Escape');
+  assert.equal(app.state.selectedSlotUid, null, 'the global Escape must still clear a selected slot');
+  assert.equal(doc.activeElement, doc.body, 'a closed menu must not steal focus to its toggle');
+});
+
+test('Escape while a dialog is open leaves the Layouts menu open, so the dialog closes first', async () => {
+  const { doc, panel, btn } = await freshAppWithOpenLayoutsMenu();
+  doc.openDialog = makeFakeElement('some-dialog', doc);
+  await doc.dispatchKey('Escape');
+  assert.equal(panel.hasAttribute('hidden'), false,
+    'a dialog opened over the menu owns Escape; the menu must stay as it was');
+  assert.equal(btn.getAttribute('aria-expanded'), 'true', 'aria-expanded must be untouched');
+});
+
+test('a non-Escape key never closes the Layouts menu', async () => {
+  const { doc, panel } = await freshAppWithOpenLayoutsMenu();
+  await doc.dispatchKey('Enter');
+  await doc.dispatchKey('a');
+  assert.equal(panel.hasAttribute('hidden'), false, 'only Escape closes the menu');
+});
+
 test('isOutsideLayoutsMenuClick: a target already disconnected from the document is never an outside click', async () => {
   const app = await freshApp();
   // Reproduces the real bug this order caught: a Layouts row action

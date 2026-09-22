@@ -241,6 +241,11 @@ async function journeyKeyboard(cdp, url) {
   await evaluate(cdp, "document.getElementById('layouts-menu-btn').focus()");
   await key(cdp, 'Enter', 'Enter', 13);
   const menuOpen = await facts(cdp, `(F) => ({ hidden: document.getElementById('layouts-menu-panel').hidden, expanded: document.getElementById('layouts-menu-btn').getAttribute('aria-expanded'), items: document.querySelectorAll('#layouts-menu-panel button').length })`);
+  // Focus moves into the panel first, the way a keyboard user tabs into it.
+  // Without this the toggle never loses focus, so menuClosed.focus could not
+  // tell "Escape handed focus back" apart from "focus never moved".
+  await evaluate(cdp, "document.querySelector('#layouts-menu-panel button').focus()");
+  const menuFocused = await facts(cdp, `(F) => ({ focus: F.focusKey() })`);
   await key(cdp, 'Escape', 'Escape', 27);
   const menuClosed = await facts(cdp, `(F) => ({ hidden: document.getElementById('layouts-menu-panel').hidden, expanded: document.getElementById('layouts-menu-btn').getAttribute('aria-expanded'), focus: F.focusKey() })`);
   await evaluate(cdp, "document.querySelector('#model-tray .lp-card').focus()");
@@ -248,7 +253,7 @@ async function journeyKeyboard(cdp, url) {
   const cardSelected = await facts(cdp, `(F) => ({ selected: [...document.querySelectorAll('#model-tray .lp-card[aria-selected="true"]')].map((c) => c.getAttribute('data-focus-key')), focus: F.focusKey() })`);
   await key(cdp, 'Escape', 'Escape', 27);
   const cardCleared = await facts(cdp, `(F) => ({ selected: document.querySelectorAll('#model-tray .lp-card[aria-selected="true"]').length, focus: F.focusKey() })`);
-  return { menuOpen, menuClosed, cardSelected, cardCleared };
+  return { menuOpen, menuFocused, menuClosed, cardSelected, cardCleared };
 }
 
 async function journeyDialog(cdp, url) {

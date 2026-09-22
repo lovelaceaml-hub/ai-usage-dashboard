@@ -7,9 +7,12 @@
         "expanded": "true",
         "items": 2
       },
+      "menuFocused": {
+        "focus": "layouts-load:last-run-shape"
+      },
       "menuClosed": {
-        "hidden": false,
-        "expanded": "true",
+        "hidden": true,
+        "expanded": "false",
         "focus": "layouts-toggle"
       },
       "cardSelected": {

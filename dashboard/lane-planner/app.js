@@ -3922,6 +3922,33 @@ function initHeaderFields() {
     if (!isOutsideLayoutsMenuClick(ev.target, panel, btn, targetInsideDialog, isDialogOpen(), targetDisconnected)) return;
     toggleLayoutsMenu(false);
   });
+  /* 2026-09-22: Escape closes the Layouts menu, restores aria-expanded and
+   * hands focus back to the toggle. Before this, the page had no Escape
+   * handler for the menu at all, so a keyboard or screen reader user could
+   * only dismiss it by clicking somewhere else.
+   *
+   * Registered in the capture phase (the `true` below) so it runs before
+   * the global selection-clearing Escape listener, which is a bubble-phase
+   * listener on document registered while this module loads. Capture always
+   * precedes bubble, so registration order does not matter. The
+   * stopPropagation() then keeps a single Escape from both closing the menu
+   * and clearing a card or slot selection: the topmost thing wins, and a
+   * second Escape clears the selection as it always did.
+   *
+   * A dialog opened over the menu (Save current as..., Delete) owns Escape
+   * first, so this stands aside while isDialogOpen() is true and lets the
+   * native <dialog> close itself. toggleLayoutsMenu(false) is synchronous
+   * on its close path (it only sets `hidden` and aria-expanded before
+   * returning), so the panel is already hidden by the time focus moves. */
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Escape') return;
+    const panel = document.getElementById('layouts-menu-panel');
+    if (!panel || panel.hasAttribute('hidden')) return;
+    if (isDialogOpen()) return;
+    ev.stopPropagation();
+    toggleLayoutsMenu(false);
+    document.getElementById('layouts-menu-btn')?.focus();
+  }, true);
 }
 
 async function boot() {

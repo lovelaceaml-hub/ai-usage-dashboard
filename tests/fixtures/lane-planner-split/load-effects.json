@@ -1,6 +1,6 @@
 {
   "baseline": "c92a186",
-  "note": "Recorded from the untouched app.js graph before any split move. Do not re-record after code has moved.",
+  "note": "Recorded from the untouched app.js graph before any split move. Do not re-record after code has moved. 2026-09-22: one entry was added BY HAND, not re-recorded: the capture-phase keydown listener that closes the Layouts menu on Escape, registered by initHeaderFields immediately after its document click listener. That is Anthony's approved behavior change, not code motion; every other effect and its order is still the c92a186 recording.",
   "mock": {
     "effects": [
       "import ./run-view.js",
@@ -11,6 +11,7 @@
       "localStorage.getItem ai-usage-dashboard:lane-planner-view",
       "localStorage.setItem ai-usage-dashboard:lane-planner-view",
       "document.addEventListener click function",
+      "document.addEventListener keydown function",
       "setInterval 60000 updateCountdownBadges",
       "clearInterval",
       "setInterval 60000 updateCountdownBadges",
@@ -35,6 +36,7 @@
       "localStorage.getItem ai-usage-dashboard:lane-planner-view",
       "localStorage.setItem ai-usage-dashboard:lane-planner-view",
       "document.addEventListener click function",
+      "document.addEventListener keydown function",
       "setInterval 60000 updateCountdownBadges",
       "fetch GET /api/status",
       "setInterval 60000 pollStatus"
