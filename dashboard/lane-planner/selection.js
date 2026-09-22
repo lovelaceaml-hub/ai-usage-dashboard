@@ -10,7 +10,8 @@
  */
 import { state } from './state.js';
 import { assignToSlot } from './assign.js';
-import { renderAll, renderTray } from './board.js';
+import { renderAll } from './board.js';
+import { renderTray } from './tray.js';
 
 // ---------------------------------------------------------------------
 // Drag / drop / tap-to-assign wiring
