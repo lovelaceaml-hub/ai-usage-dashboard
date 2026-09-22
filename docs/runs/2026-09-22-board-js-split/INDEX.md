@@ -24,8 +24,8 @@ Status: **approved 2026-09-22, Steps mode, Opus writes.** Lane 0 complete; verdi
 |---|---|---|---|---|---|---|
 | L0 | Plan critic | **done** | Claude Opus 5 · high, read-only (Anthony's lane change 2026-09-22, replacing gpt-5.6-sol) | none | none | none |
 | S1 | The acyclic leaves and selection (preview.js, assign.js, selection.js) | **merged** `3447ade` | Claude Opus 5 · high | removed after merge | Sonnet 5 · high, PASS | L0 (done) |
-| S2 | The tray and slot rendering (tray.js, slot.js) | **running** | Claude Opus 5 · high | `/Users/anthony/.claude/worktrees/2026-09-22-board-js-split/S2` (branch `lane/2026-09-22-board-js-split/S2`) | Sonnet 5 · high | S1 (merged) |
-| S3 | Columns, teams strip and view toggles (columns.js, teams-strip.js, view.js) | planned | Claude Opus 5 · high | pending | Sonnet 5 · high | S2 |
+| S2 | The tray and slot rendering (tray.js, slot.js) | **done, pushed `8b9c7c2`, awaiting merge** | Claude Opus 5 · high | `/Users/anthony/.claude/worktrees/2026-09-22-board-js-split/S2` (branch `lane/2026-09-22-board-js-split/S2`) | Sonnet 5 · high, PASS | S1 (merged) |
+| S3 | Columns, teams strip and view toggles (columns.js, teams-strip.js, view.js) | **ready, not started**, envelope written, gated on `8b9c7c2` reaching main | Claude Opus 5 · high | pending the merge | Sonnet 5 · high | S2 (pushed) |
 | S4 | Verify, document, back up | planned | Claude Sonnet 5 · high (fallback Opus 5 · high) | none (main) | completion review | S1 to S3 |
 
 ## Folders
@@ -63,6 +63,6 @@ the app.js split and lives in this same repository:
 
 <!-- lane: L0 state: done model: opus-5 worktree: none review: none updated: 2026-09-22T22:05Z -->
 <!-- lane: S1 state: merged model: opus-5 worktree: removed review: pass updated: 2026-09-22T22:35Z -->
-<!-- lane: S2 state: running model: opus-5 worktree: /Users/anthony/.claude/worktrees/2026-09-22-board-js-split/S2 review: pending updated: 2026-09-22T22:35Z -->
-<!-- lane: S3 state: planned model: opus-5 worktree: pending review: pending updated: 2026-09-22T21:40Z -->
+<!-- lane: S2 state: done model: opus-5 worktree: /Users/anthony/.claude/worktrees/2026-09-22-board-js-split/S2 review: pass updated: 2026-09-22T23:55Z -->
+<!-- lane: S3 state: ready model: opus-5 worktree: pending review: pending updated: 2026-09-22T23:55Z -->
 <!-- lane: S4 state: planned model: sonnet-5 worktree: none review: pending updated: 2026-09-22T21:40Z -->
