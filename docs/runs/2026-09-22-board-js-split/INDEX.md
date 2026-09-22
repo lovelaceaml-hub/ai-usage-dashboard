@@ -17,7 +17,7 @@ Status: **approved 2026-09-22, Steps mode, Opus writes.** Lane 0 complete; verdi
 | Lane | Title | State | Model | Worktree | Review | Depends on |
 |---|---|---|---|---|---|---|
 | L0 | Plan critic | **done** | Claude Opus 5 · high, read-only (Anthony's lane change 2026-09-22, replacing gpt-5.6-sol) | none | none | none |
-| S1 | The acyclic leaves and selection (preview.js, assign.js, selection.js) | planned | Claude Opus 5 · high | pending | Sonnet 5 · high | L0 |
+| S1 | The acyclic leaves and selection (preview.js, assign.js, selection.js) | **running** | Claude Opus 5 · high | `/Users/anthony/.claude/worktrees/2026-09-22-board-js-split/S1` (branch `lane/2026-09-22-board-js-split/S1`, from `eae574f`) | Sonnet 5 · high | L0 (done) |
 | S2 | The tray and slot rendering (tray.js, slot.js) | planned | Claude Opus 5 · high | pending | Sonnet 5 · high | S1 |
 | S3 | Columns, teams strip and view toggles (columns.js, teams-strip.js, view.js) | planned | Claude Opus 5 · high | pending | Sonnet 5 · high | S2 |
 | S4 | Verify, document, back up | planned | Claude Sonnet 5 · high (fallback Opus 5 · high) | none (main) | completion review | S1 to S3 |
@@ -56,7 +56,7 @@ the app.js split and lives in this same repository:
 - Predecessor: [the app.js split](../../PLAN-2026-09-LANE-PLANNER-SPLIT.md), complete, and its [run tree](../2026-09-22-lane-planner-split/INDEX.md)
 
 <!-- lane: L0 state: done model: opus-5 worktree: none review: none updated: 2026-09-22T22:05Z -->
-<!-- lane: S1 state: planned model: opus-5 worktree: pending review: pending updated: 2026-09-22T21:40Z -->
+<!-- lane: S1 state: running model: opus-5 worktree: /Users/anthony/.claude/worktrees/2026-09-22-board-js-split/S1 review: pending updated: 2026-09-22T22:20Z -->
 <!-- lane: S2 state: planned model: opus-5 worktree: pending review: pending updated: 2026-09-22T21:40Z -->
 <!-- lane: S3 state: planned model: opus-5 worktree: pending review: pending updated: 2026-09-22T21:40Z -->
 <!-- lane: S4 state: planned model: sonnet-5 worktree: none review: pending updated: 2026-09-22T21:40Z -->
