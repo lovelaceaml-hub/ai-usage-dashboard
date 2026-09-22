@@ -14,7 +14,8 @@ import { copyText } from './focus.js';
 import { MOCK_ENABLED, apiFetch } from './api.js';
 import { modelById, state } from './state.js';
 import { buildLayout, toApiLayout } from './layout.js';
-import { renderAll, writeStatusFor } from './board.js';
+import { renderAll } from './board.js';
+import { writeStatusFor } from './slot.js';
 import { isBoardNotEmpty, loadPlanIntoBoard, parsePlanLanes } from './layouts-menu.js';
 
 // ---------------------------------------------------------------------

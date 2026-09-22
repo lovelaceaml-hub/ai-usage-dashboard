@@ -36,7 +36,8 @@ export { buildLayoutForSave, toSavedLayoutPayload } from './layout.js';
 export { swapSlotWithFallback } from './warnings.js';
 export { formatResetCountdown, poolBadgeInfo, serverCountdownText, tickCountdownNodes } from './pool-badges.js';
 export { assignToSlot, defaultFallbackFor, findSlot } from './assign.js';
-export { VIEW_KEY, addTeam, applyChartMode, applyView, deleteTeam, handleChartLayoutChange, initView, ownedPathsDisabledFor, removeLastRemovableSlot, renderTeamsStrip, writeStatusFor } from './board.js';
+export { VIEW_KEY, addTeam, applyChartMode, applyView, deleteTeam, handleChartLayoutChange, initView, renderTeamsStrip } from './board.js';
+export { ownedPathsDisabledFor, removeLastRemovableSlot, writeStatusFor } from './slot.js';
 export { applySavedLayout, isBoardNotEmpty, loadPlanIntoBoard, loadPreset, parsePlanLanes, stubParsePlanLanes } from './layouts-menu.js';
 
 // chartInstance, chartMode, setChartMode, runViewInstance and
