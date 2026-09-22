@@ -749,7 +749,7 @@ test('app.js still exports exactly the names it exported before the split', asyn
   assert.equal(typeof app.VIEW_KEY, 'string');
 });
 
-test('every temporary split export is really used by a module that has already moved', () => {
+test('every extra app.js export is really used by a module that has already moved', () => {
   const extras = [...APP_JS_TEMPORARY_SPLIT_EXPORTS, ...APP_JS_SPLIT_STRUCTURE_EXPORTS];
   for (const name of extras) {
     assert.ok(!APP_JS_EXPORTS_AT_SPLIT_BASELINE.includes(name), `${name} is a baseline export, not an extra one`);
