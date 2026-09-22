@@ -21,6 +21,9 @@
 //     another module's `let` replaced by that module's setter call).
 //   added: [{ name, reason }] - new top-level declarations the split may
 //     introduce (the setters).
+//   foreignAssignments: [{ file, name, reason }] - a module that may assign
+//     a same-named `let` owned by another module (for example a local
+//     variable that shadows it). Otherwise any such assignment fails.
 // Anything else is reported and the exit code is 1.
 
 import fs from 'node:fs';
@@ -207,7 +210,7 @@ export function splitTopLevel(src) {
  * (a template literal's ${...} code included), because whitespace inside
  * them is behavior: re-indenting a multi-line template changes its text.
  */
-export function normalize(text) {
+export function normalize(text, { blankLiterals = false } = {}) {
   let out = '';
   let i = 0;
   let lastSig = '';
@@ -270,14 +273,14 @@ export function normalize(text) {
     if (c === '/' && next === '/') {
       const k = text.indexOf('\n', i);
       const end = k < 0 ? text.length : k;
-      out += text.slice(i, end);
+      if (!blankLiterals) out += text.slice(i, end);
       i = end;
       continue;
     }
     if (c === '/' && next === '*') {
       const k = text.indexOf('*/', i + 2);
       const end = k < 0 ? text.length : k + 2;
-      out += text.slice(i, end).replace(/\s+/g, ' ');
+      if (!blankLiterals) out += text.slice(i, end).replace(/\s+/g, ' ');
       i = end;
       continue;
     }
@@ -287,7 +290,7 @@ export function normalize(text) {
     else if (c === '/' && (lastSig === '' || '(,=:[!&|?{};+-*%<>~^'.includes(lastSig)
       || (/[\w$]/.test(lastSig) && KEYWORDS_BEFORE_REGEX.has(lastWord)))) end = skipRegex(i);
     if (end >= 0) {
-      out += text.slice(i, end);
+      out += blankLiterals ? '""' : text.slice(i, end);
       i = end;
       lastSig = ')'; lastWord = '';
       continue;
@@ -410,6 +413,24 @@ export function compareSplit(baselineSrc, modules, allow = {}) {
       continue;
     }
     problems.push(`added: ${d.kind} ${d.name} in ${d.file} is not in the baseline and not in the allowlist`);
+  }
+
+  // A `let` that moved to another module is a read-only import everywhere
+  // else: assigning it there throws at run time, so it must go through the
+  // owner's setter. Flag every assignment to another module's `let`.
+  const letOwner = new Map();
+  for (const d of current) if (d.kind === 'let') letOwner.set(d.name, d.file);
+  const allowedForeign = new Set((allow.foreignAssignments || []).map((a) => `${a.file}:${a.name}`));
+  for (const { file, src } of modules) {
+    const code = normalize(src, { blankLiterals: true });
+    for (const [name, owner] of letOwner) {
+      if (owner === file || allowedForeign.has(`${file}:${name}`)) continue;
+      const esc = name.replace(/[$]/g, '\\$&');
+      const assign = new RegExp(`(?:^|[^\\w$.])${esc}\\s*(?:[-+*/%&|^]|\\*\\*|<<|>>>?|&&|\\|\\||\\?\\?)?=(?![=>])|(?:\\+\\+|--)\\s*${esc}(?![\\w$])|(?:^|[^\\w$.])${esc}\\s*(?:\\+\\+|--)`);
+      if (assign.test(code)) {
+        problems.push(`foreign assignment: ${file} assigns ${name}, a let owned by ${owner}; use the owner's setter`);
+      }
+    }
   }
 
   for (const s of substitutions) {

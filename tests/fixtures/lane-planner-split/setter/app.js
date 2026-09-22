@@ -25,8 +25,6 @@ function render() {
   }
 }
 
-state = { x: 0 };
-
 boot();
 
 export { state, helper, render };

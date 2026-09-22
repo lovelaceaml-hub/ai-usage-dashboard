@@ -94,6 +94,31 @@ test('a setter substitution passes only when it is allowlisted', () => {
   assert.ok(bare.problems.some((p) => /^added: function setState/.test(p)));
 });
 
+test('an assignment left behind to a let that moved to another module fails', () => {
+  const baseline = fs.readFileSync(BASELINE, 'utf8');
+  const modules = modulesIn(path.join(FIXTURES, 'setter'));
+  const allow = JSON.parse(fs.readFileSync(path.join(FIXTURES, 'setter/allow.json'), 'utf8'));
+  const app = modules.find((m) => m.file === 'app.js');
+  const stateMod = modules.find((m) => m.file === 'state.js');
+  assert.ok(app && stateMod);
+
+  // The initial assignment stayed in app.js while `let state` moved to
+  // state.js: as a real module this throws "Assignment to constant variable".
+  const leftBehind = [
+    { file: 'app.js', src: app.src.replace('boot();', 'state = { x: 0 };\n\nboot();') },
+    { file: 'state.js', src: stateMod.src.replace('\nstate = { x: 0 };\n', '\n') },
+  ];
+  const result = compareSplit(baseline, leftBehind, allow);
+  assert.ok(result.problems.some((p) => /^foreign assignment: app\.js assigns state, a let owned by state\.js/.test(p)), result.problems.join('\n'));
+
+  // Assignments inside strings, templates and comments do not count.
+  const quoted = [{ file: 'app.js', src: `${app.src}\n// state = null;\nconst note = 'state = 1';\n` }, stateMod];
+  assert.ok(!compareSplit(baseline, quoted, allow).problems.some((p) => /^foreign assignment/.test(p)));
+
+  const allowed = compareSplit(baseline, leftBehind, { ...allow, foreignAssignments: [{ file: 'app.js', name: 'state', reason: 'test' }] });
+  assert.ok(!allowed.problems.some((p) => /^foreign assignment/.test(p)));
+});
+
 test('a dropped statement, a duplicated function and an unlisted new function all fail', () => {
   const baseline = fs.readFileSync(BASELINE, 'utf8');
   const moved = modulesIn(path.join(FIXTURES, 'moved'));
