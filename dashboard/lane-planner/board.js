@@ -1,157 +1,33 @@
 // @ts-check
 /**
- * Lane Planner board: card and slot selection, slot lookup, assignment and
- * fallback, the model tray with its mouse and touch drag, one slot's
- * rendering, the columns and teams strip, the view and chart-mode toggles,
- * and render()/renderAll(). Moved verbatim from app.js by the app.js split
- * (docs/PLAN-2026-09-LANE-PLANNER-SPLIT.md), which keeps these four ranges
- * in one module because they call each other in both directions.
+ * Lane Planner board: the model tray with its mouse and touch drag, one
+ * slot's rendering, the columns and teams strip, the view and chart-mode
+ * toggles, and renderBoard()/renderAll(). Moved verbatim from app.js by the
+ * app.js split (docs/PLAN-2026-09-LANE-PLANNER-SPLIT.md); the board.js split
+ * (docs/PLAN-2026-09-BOARD-JS-SPLIT.md) Section 1 then moved card and slot
+ * selection to selection.js, slot lookup and assignment to assign.js, and
+ * the plan and kickoff preview to preview.js.
  *
  * chartInstance and chartMode stay in app.js with the chart mounting, so
  * applyChartMode writes the mode through setChartMode (allowlisted
- * substitution 2). This module is inside the plan's one allowed cycle and
- * must not read an app.js or warnings.js binding while it loads, only
- * inside a function.
+ * substitution 2). This module is inside the plan's allowed cycle and must
+ * not read an app.js, warnings.js, selection.js or preview.js binding while
+ * it loads, only inside a function.
  */
-import { MODELS, DEFAULTS } from './catalog.js';
+import { MODELS } from './catalog.js';
 import { checkLayout } from './rules.js';
-import * as generatorMod from './generator.js';
 import { confirmDialog } from './dialogs.js';
 import { TEAM_DEFAULTS, makeTeam } from './teams.js';
 import { announce, el } from './util.js';
 import { currentFocusKey, restoreFocus } from './focus.js';
 import { coordinatorModels, defaultEffortFor, defaultIntegrationTeamId, defaultTeamId, makeSlot, modelById, nonCoordinatorModels, slotRegistry, state } from './state.js';
 import { buildLayout, toApiLayout } from './layout.js';
+import { assignToSlot, findSlot } from './assign.js';
 import { isOverridden, keepWarning, renderWarningBadges, stableSlotUidForWireSlotId } from './warnings.js';
 import { poolBadgeInfo, restartCountdownTick, setCountdownNodeRefs } from './pool-badges.js';
+import { clearSelection, selectCard, selectSlot } from './selection.js';
+import { renderPreview } from './preview.js';
 import { chartInstance, chartMode, setChartMode } from './app.js';
-
-// ---------------------------------------------------------------------
-// Drag / drop / tap-to-assign wiring
-// ---------------------------------------------------------------------
-
-function clearSelection() {
-  state.selectedCardId = null;
-  state.selectedSlotUid = null;
-  document.querySelectorAll('[aria-selected="true"].lp-card').forEach((c) => c.setAttribute('aria-selected', 'false'));
-  document.querySelectorAll('.lp-slot[data-selected="true"]').forEach((s) => s.setAttribute('data-selected', 'false'));
-}
-
-function selectCard(modelId) {
-  if (state.selectedSlotUid) {
-    assignToSlot(state.selectedSlotUid, modelId);
-    clearSelection();
-    renderAll();
-    return;
-  }
-  state.selectedCardId = state.selectedCardId === modelId ? null : modelId;
-  renderTray();
-}
-
-function selectSlot(uid) {
-  if (state.selectedCardId) {
-    assignToSlot(uid, state.selectedCardId);
-    clearSelection();
-    renderAll();
-    return;
-  }
-  state.selectedSlotUid = state.selectedSlotUid === uid ? null : uid;
-  renderAll();
-}
-
-function findSlot(uid) {
-  for (const role of ['critic', 'writer', 'researcher']) {
-    const found = state.slots[role].find((s) => s.uid === uid);
-    if (found) return { slot: found, role };
-  }
-  return null;
-}
-
-/** Low finding (2026-09-06 completion review): a preset's writer fallback
- * never reaches a slot, because a preset's writer lanes start out empty
- * (modelId: null; see catalog.js PRESETS) and the fallback the preset
- * speced for them has nowhere to land until a real model gets dropped
- * onto the slot later - at which point assignToSlot was building a brand
- * new `assigned` object with no memory of the preset's intent. Rather
- * than plumb that intent through, this applies the same shared default
- * (DEFAULTS.writerFallback from catalog.js) at assignment time instead:
- * a writer slot that carries no fallback of its own yet picks up the
- * default the moment a model is assigned, unless that default names the
- * very model just assigned (a model is never its own fallback, so it is
- * left empty in that one case). A non-writer slot, or a slot that already
- * carries a fallback (carried forward untouched, same as every other
- * independent per-slot choice), is untouched. Pure function of the three
- * pieces of state that decide it, so it is directly unit testable. */
-function defaultFallbackFor(role, modelId, prevFallback) {
-  if (prevFallback) return { modelId: prevFallback.modelId, effort: prevFallback.effort };
-  if (role !== 'writer') return null;
-  const def = DEFAULTS.writerFallback;
-  if (!def || !def.modelId || def.modelId === modelId) return null;
-  return { modelId: def.modelId, effort: def.effort };
-}
-
-function assignToSlot(uid, modelId) {
-  if (uid === 'integration-reviewer') {
-    state.integration.completionReviewer.modelId = modelId;
-    state.integration.completionReviewer.effort = defaultEffortFor(modelById(modelId));
-    announce(`Completion reviewer set to ${modelById(modelId)?.label || modelId}`);
-    return;
-  }
-  const reviewerMatch = /^(.+):reviewer$/.exec(uid);
-  if (reviewerMatch) {
-    const found = findSlot(reviewerMatch[1]);
-    if (found && found.slot.assigned) {
-      found.slot.assigned.reviewer = { modelId, effort: defaultEffortFor(modelById(modelId)) };
-      announce(`Reviewer set to ${modelById(modelId)?.label || modelId}`);
-    }
-    return;
-  }
-  const found = findSlot(uid);
-  if (!found) return;
-  const model = modelById(modelId);
-  const prev = found.slot.assigned;
-  const fallback = defaultFallbackFor(found.role, modelId, prev?.fallback);
-  // Reassigning a slot's model must not silently reset choices the user
-  // already made on it: carry the previous effort forward when the new
-  // model still offers that tier (falling back to the model's own default
-  // only when it does not, or when there was no prior assignment), and
-  // carry a writer's existing reviewer assignment forward untouched, since
-  // the reviewer is an independent choice from which model writes the lane.
-  const effort = prev && prev.effort && model && model.efforts.includes(prev.effort)
-    ? prev.effort
-    : defaultEffortFor(model);
-  found.slot.assigned = {
-    modelId,
-    title: prev?.title || found.slot.title || '',
-    effort,
-    ownedPaths: prev?.ownedPaths || '',
-    // A fallback model/effort and a free-text Agents note are independent
-    // choices from which model writes the lane (same reasoning as the
-    // reviewer carry-forward above): reassigning the primary model must
-    // not silently discard either one. When there was no prior fallback,
-    // defaultFallbackFor applies the shared writer default instead of
-    // leaving it empty (see its own comment: a preset's writer fallback
-    // otherwise never reaches a slot at all).
-    fallback,
-    agents: prev?.agents || '',
-    reviewer: found.role === 'writer'
-      ? (prev?.reviewer || { modelId: DEFAULTS.reviewer.modelId, effort: DEFAULTS.reviewer.effort })
-      : undefined,
-    // Finding H1: an imported lane's Worktree, Review tier, Hygiene,
-    // Reviewers line, and Depends on text are independent of which model
-    // writes the lane, so reassigning the model here must not silently
-    // discard them (same reasoning as fallback/agents/reviewer above).
-    // attachOptionalFields itself detects the model/effort change against
-    // this carried-forward `imported.modelId`/`imported.effort` and skips
-    // reusing the now-stale modelText/runtime/runtimeRows.
-    imported: prev?.imported,
-  };
-  // A real model just landed on this slot, so it is no longer an
-  // unresolved import (see loadPlanIntoBoard) - clear the flag so its
-  // "model not recognized" note (renderSlot) does not linger.
-  found.slot.unresolved = false;
-  announce(`${model ? model.label : modelId} assigned to a ${found.role} slot`);
-}
 
 // ---------------------------------------------------------------------
 // Rendering: model tray
@@ -1333,52 +1209,6 @@ function renderBoard() {
   return layout;
 }
 
-/** Absolute path this layout's plan file would live at (mode "new") or does
- * live at (mode "update", where it is just existingPlanPath). Matches the
- * exact convention Lane 1's generator and Lane 3's API both use. */
-function planPathFor(layout) {
-  return layout.mode === 'update' && layout.existingPlanPath
-    ? layout.existingPlanPath
-    : `${layout.targetDocsDir}/PLAN-${layout.planId}.md`;
-}
-
-/** Absolute path of this plan's record tree. Same convention as planPathFor. */
-function runTreePathFor(layout) {
-  return `${layout.targetDocsDir}/runs/${layout.planId}`;
-}
-
-function renderPreview() {
-  const layout = buildLayout();
-  const apiLayout = toApiLayout(layout);
-  const planPre = document.getElementById('plan-preview');
-  const kickoffPre = document.getElementById('kickoff-preview');
-  const planPreviewLabel = document.getElementById('plan-preview-label');
-  if (planPreviewLabel) {
-    // The always-visible preview below the board always renders a fresh
-    // new-plan render, even in update-lanes mode - it has no access to the
-    // selected file's real text to patch. Label it accordingly so it is
-    // never mistaken for the update's actual result; the Write dialog's own
-    // preview (see showPreview) shows the real diff for an update.
-    planPreviewLabel.textContent = state.mode === 'update'
-      ? 'New plan preview (the Write dialog shows the real diff for an update)'
-      : 'Plan markdown';
-  }
-  if (planPre) {
-    try {
-      planPre.textContent = generatorMod.renderNewPlan(apiLayout);
-    } catch (err) {
-      planPre.textContent = `(preview unavailable: ${err && err.message ? err.message : 'generator error'})`;
-    }
-  }
-  if (kickoffPre) {
-    try {
-      kickoffPre.textContent = generatorMod.renderKickoff(apiLayout, planPathFor(layout), runTreePathFor(layout));
-    } catch (err) {
-      kickoffPre.textContent = `(kickoff unavailable: ${err && err.message ? err.message : 'generator error'})`;
-    }
-  }
-}
-
 function renderAll() {
   renderTray();
   const layout = renderBoard();
@@ -1396,4 +1226,4 @@ function renderAll() {
   return layout;
 }
 
-export { assignToSlot, clearSelection, defaultFallbackFor, findSlot, initChartMode, removeLastRemovableSlot, renderAll, renderPreview };
+export { initChartMode, removeLastRemovableSlot, renderAll, renderTray };
