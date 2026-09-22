@@ -1,6 +1,6 @@
 # Lane Planner app.js split (September 2026)
 
-Plan id: 2026-09-22-lane-planner-split. Status: drafted 2026-09-22, awaiting Anthony's mode choice.
+Plan id: 2026-09-22-lane-planner-split. Status: approved 2026-09-22, Steps mode, starting with Section 1.
 
 **Goal line (Anthony, 2026-09-22):** "Split the Lane Planner": break `dashboard/lane-planner/app.js` (5,086 lines, the largest file in his tools) into focused modules so agents can change the Lane Planner safely and cheaply, with **no change to what the page looks like or does**.
 
@@ -50,8 +50,8 @@ git diff --stat main -- dashboard/lane-planner/index.html dashboard/lane-planner
 | Role | Choice | Why |
 |---|---|---|
 | Plan author | Opus 5 (the planning chat) | Routing table: plan authoring |
-| Writer, Sections 1 to 5 | Codex lane via `codex-dispatch`, executor `gpt-5.6-luna` · high | Routing table default implementer. Codex primary read 90 percent on 2026-09-22 and refills Saturday at 3:45 AM; if it reaches 100 percent mid-section, the section spills to Sonnet 5 · high as a Claude helper in the same worktree (Antigravity's headless gate cannot read worktree files, so Gemini is skipped as a writer) |
-| Section reviews | Claude Sonnet 5 · high, after a Haiku 4.5 · low hygiene sweep | Claude grades Codex's code; ordinary internal sections |
+| Writer, Sections 1 to 5 | **Claude lane, Opus 5 · high (Anthony's override, 2026-09-22: "Right now, Opus writes")**. Routing-table default was the Codex lane via `codex-dispatch`, executor `gpt-5.6-luna` · high | Routing table default implementer. Codex primary read 90 percent on 2026-09-22 and refills Saturday at 3:45 AM; if it reaches 100 percent mid-section, the section spills to Sonnet 5 · high as a Claude helper in the same worktree (Antigravity's headless gate cannot read worktree files, so Gemini is skipped as a writer) |
+| Section reviews | Claude Sonnet 5 · high, read-only, after a Haiku 4.5 · low hygiene sweep | The writer never grades its own work. The routing row for Claude-written diffs is `gpt-5.6-terra` · high; Codex primary is at 90 percent, so the row's alternate, Sonnet 5, reviews |
 | Completion review | Claude Sonnet 5 · high | Local internal tool: one landing round per the blast-radius rule; no Opus without a named reason |
 | Plan critic (Lane 0) | Codex `gpt-5.6-sol` · high, read-only (fallback Sonnet 5 · high if Codex is at 95 percent or more) | Plan-review gate: three or more sections |
 | Visual baseline and parity | The coordinating Claude chat, with the in-app browser | Luna cannot drive a browser; screenshots are coordinator glue |
@@ -71,7 +71,7 @@ Reviewers: none (this lane is the critic)
 Argue against this plan: missing decisions, unsafe assumptions, untestable acceptance, rollback gaps, and sections too ambiguous for Luna. Write findings to `docs/runs/2026-09-22-lane-planner-split/research/L0-critique.md`. Advice only; accepted findings become revised sections before the completion review.
 
 ### Section 1: Safety net before any code moves
-Setup: frontier · high (fallback: balanced · high) · Lane: Codex · Review: controller
+Setup: frontier · high (fallback: balanced · high) · Lane: Claude (Opus 5 writes, Anthony's override 2026-09-22) · Review: controller
   Claude: Opus 5 · high (fallback: Sonnet 5 · high)
   Codex: gpt-5.6-sol · high, executor gpt-5.6-luna · high (fallback: gpt-5.6-terra · high)
   Antigravity: gemini-3.8-flash-high · high
@@ -88,7 +88,7 @@ Hygiene: Haiku 4.5 · low sweep before review
 Acceptance: both test commands pass with at least 470 lane-planner and 776 full-suite tests; `APP_JS_PATH` is read only by the file-exists and node-check tests, every source-text assertion reads the whole module set; the checker's self-test passes; ten baseline screenshots exist. Undo: git revert.
 
 ### Section 2: Move the helpers, focus handling, mock API and state
-Setup: frontier · high (fallback: balanced · high) · Lane: Codex · Review: controller
+Setup: frontier · high (fallback: balanced · high) · Lane: Claude (Opus 5 writes, Anthony's override 2026-09-22) · Review: controller
   Claude: Opus 5 · high (fallback: Sonnet 5 · high)
   Codex: gpt-5.6-sol · high, executor gpt-5.6-luna · high (fallback: gpt-5.6-terra · high)
   Antigravity: gemini-3.8-flash-high · high
@@ -101,7 +101,7 @@ Hygiene: Haiku 4.5 · low sweep before review
 Create `util.js`, `focus.js`, `api.js` and `state.js` from the line ranges in Interfaces; add `setState` and the slot counter function; app.js imports them and re-exports every name it exported before. Acceptance: all verification commands pass; the checker reports only allowlisted setter substitutions; app.js shrinks by roughly 1,050 lines. Undo: git revert.
 
 ### Section 3: Move team and layout assembly, warnings and pool badges
-Setup: frontier · high (fallback: balanced · high) · Lane: Codex · Review: controller
+Setup: frontier · high (fallback: balanced · high) · Lane: Claude (Opus 5 writes, Anthony's override 2026-09-22) · Review: controller
   Claude: Opus 5 · high (fallback: Sonnet 5 · high)
   Codex: gpt-5.6-sol · high, executor gpt-5.6-luna · high (fallback: gpt-5.6-terra · high)
   Antigravity: gemini-3.8-flash-high · high
@@ -114,7 +114,7 @@ Hygiene: Haiku 4.5 · low sweep before review
 Create `layout.js`, `warnings.js` and `pool-badges.js`. The countdown timer variables move with `pool-badges.js`. Acceptance: all verification commands pass; checker clean; app.js shrinks by roughly 900 more lines. Undo: git revert.
 
 ### Section 4: Move selection, tray, slot and board rendering
-Setup: frontier · high (fallback: balanced · high) · Lane: Codex · Review: controller
+Setup: frontier · high (fallback: balanced · high) · Lane: Claude (Opus 5 writes, Anthony's override 2026-09-22) · Review: controller
   Claude: Opus 5 · high (fallback: Sonnet 5 · high)
   Codex: gpt-5.6-sol · high, executor gpt-5.6-luna · high (fallback: gpt-5.6-terra · high)
   Antigravity: gemini-3.8-flash-high · high
@@ -127,7 +127,7 @@ Hygiene: Haiku 4.5 · low sweep before review
 Create `assign.js`, `tray.js`, `slot.js` and `board.js` (with `render()`). `touchGhost` moves with `tray.js`. Rendering code is where a careless move shows, so the coordinator repeats the ten screenshots after this section and compares them with the baseline before merging. Acceptance: all verification commands pass; checker clean; screenshots match the baseline; app.js shrinks by roughly 1,370 more lines. Undo: git revert.
 
 ### Section 5: Move the layouts menu and the write dialog
-Setup: frontier · high (fallback: balanced · high) · Lane: Codex · Review: controller
+Setup: frontier · high (fallback: balanced · high) · Lane: Claude (Opus 5 writes, Anthony's override 2026-09-22) · Review: controller
   Claude: Opus 5 · high (fallback: Sonnet 5 · high)
   Codex: gpt-5.6-sol · high, executor gpt-5.6-luna · high (fallback: gpt-5.6-terra · high)
   Antigravity: gemini-3.8-flash-high · high
@@ -155,3 +155,4 @@ Real walkthrough on desktop and at phone width (AGENTS.md verification list), si
 ## Build log
 
 - 2026-09-22: Plan drafted by Claude (Opus 5) in the efficiency sweep chat after Anthony chose "Split the Lane Planner". Provisional completion-review baseline: `/Users/anthony/Projects/ai-usage-dashboard` at `c92a186` (main, clean, level with origin); `node --test tests/lane-planner-*.test.js` 470 of 470, `npm test` 776 of 776. Section 1 confirms or re-records this immediately before its first edit. Not started.
+- 2026-09-22T12:00Z: Anthony chose **Steps** and "Right now, Opus writes". Lane change recorded before any section starts: Sections 1 to 5 move from the Codex lane (Luna) to the Claude lane with Opus 5 · high as writer (explicit override of the routing row, not re-litigated). Section reviews: Sonnet 5 · high read-only (Terra is the row for Claude-written diffs; Codex primary 90 percent, so its alternate). Lane 0 critic unchanged. Section 1 chat started by the planning chat per lane-handoff.
