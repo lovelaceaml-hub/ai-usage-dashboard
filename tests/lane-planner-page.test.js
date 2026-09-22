@@ -713,29 +713,49 @@ const APP_JS_EXPORTS_AT_SPLIT_BASELINE = [
 // Names app.js exports only while the split is part way through, because a
 // module that has already moved needs one that has not. Each one names the
 // section that must remove it again, and the list must be empty once every
-// module exists. Section 3: warnings.js calls renderAll(), which stays in
-// app.js until Section 4 moves it into board.js.
-const APP_JS_TEMPORARY_SPLIT_EXPORTS = ['renderAll'];
+// module exists. Section 3 held 'renderAll' here, because warnings.js calls
+// it while it was still in app.js; Section 4 moved renderAll into board.js
+// and pointed warnings.js there, so the list is empty again.
+const APP_JS_TEMPORARY_SPLIT_EXPORTS = [];
+
+// Names app.js exports permanently because of how the split is shaped, not
+// because it exported them at the baseline. These are module-level state
+// that stays in app.js with the chart mounting, plus the setter a module
+// must use instead of assigning it (plan Interfaces, setter substitution 2).
+// Unlike a temporary export nothing later removes them.
+const APP_JS_SPLIT_STRUCTURE_EXPORTS = ['chartInstance', 'chartMode', 'setChartMode'];
+
+// Exports that are not functions, and the typeof each one must have.
+const APP_JS_NON_FUNCTION_EXPORTS = new Map([
+  ['state', 'object'],
+  ['VIEW_KEY', 'string'],
+  ['chartInstance', 'object'],
+  ['chartMode', 'string'],
+]);
 
 test('app.js still exports exactly the names it exported before the split', async () => {
   const app = await freshApp();
   const sortNames = (names) => [...names].sort((a, b) => a.localeCompare(b));
-  const expected = [...APP_JS_EXPORTS_AT_SPLIT_BASELINE, ...APP_JS_TEMPORARY_SPLIT_EXPORTS];
+  const expected = [
+    ...APP_JS_EXPORTS_AT_SPLIT_BASELINE,
+    ...APP_JS_TEMPORARY_SPLIT_EXPORTS,
+    ...APP_JS_SPLIT_STRUCTURE_EXPORTS,
+  ];
   assert.deepEqual(sortNames(Object.keys(app)), sortNames(expected));
   for (const name of expected) {
-    if (name === 'state' || name === 'VIEW_KEY') continue;
-    assert.equal(typeof app[name], 'function', `${name} should be a function`);
+    assert.equal(typeof app[name], APP_JS_NON_FUNCTION_EXPORTS.get(name) || 'function', `${name} has the wrong type`);
   }
   assert.equal(typeof app.state, 'object');
   assert.equal(typeof app.VIEW_KEY, 'string');
 });
 
-test('every temporary split export is really used by a module that has already moved', () => {
-  for (const name of APP_JS_TEMPORARY_SPLIT_EXPORTS) {
-    assert.ok(!APP_JS_EXPORTS_AT_SPLIT_BASELINE.includes(name), `${name} is a baseline export, not a temporary one`);
+test('every extra app.js export is really used by a module that has already moved', () => {
+  const extras = [...APP_JS_TEMPORARY_SPLIT_EXPORTS, ...APP_JS_SPLIT_STRUCTURE_EXPORTS];
+  for (const name of extras) {
+    assert.ok(!APP_JS_EXPORTS_AT_SPLIT_BASELINE.includes(name), `${name} is a baseline export, not an extra one`);
   }
   const others = appModuleFiles().filter((file) => path.basename(file) !== 'app.js');
-  for (const name of APP_JS_TEMPORARY_SPLIT_EXPORTS) {
+  for (const name of extras) {
     const importers = others.filter((file) => {
       const src = fs.readFileSync(file, 'utf8');
       const line = new RegExp(String.raw`^import\s*\{[^}]*\b${name}\b[^}]*\}\s*from\s*'\./app\.js';`, 'm');

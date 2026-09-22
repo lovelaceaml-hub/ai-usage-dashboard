@@ -4,13 +4,13 @@
  * the fallback swap, warning badge rendering, and translation between the
  * stable form and the lane-id form the wire Layout JSON uses. Moved verbatim
  * from app.js by the app.js split (docs/PLAN-2026-09-LANE-PLANNER-SPLIT.md).
- * findSlot and renderAll come from app.js until Section 4 moves them into
- * board.js, so this module is inside the plan's one allowed cycle and must
- * not read an app.js binding while it loads, only inside a function.
+ * findSlot and renderAll come from board.js, which imports this module back,
+ * so this module is inside the plan's one allowed cycle and must not read a
+ * board.js binding while it loads, only inside a function.
  */
 import { announce, el } from './util.js';
 import { defaultEffortFor, modelById, state } from './state.js';
-import { findSlot, renderAll } from './app.js';
+import { findSlot, renderAll } from './board.js';
 
 // ---------------------------------------------------------------------
 // Warnings
