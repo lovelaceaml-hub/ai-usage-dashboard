@@ -11,12 +11,22 @@
       "from": "countdownNodeRefs = freshCountdownRefs;",
       "to": "setCountdownNodeRefs(freshCountdownRefs);",
       "reason": "Setter substitution 1 (plan Interfaces, Shared state and setters): countdownNodeRefs moved to pool-badges.js in Section 3 while renderTray stayed in app.js, and a module may not assign another module's let."
+    },
+    {
+      "name": "applyChartMode",
+      "from": "chartMode = mode === 'live' ? 'live' : 'planned';",
+      "to": "setChartMode(mode === 'live' ? 'live' : 'planned');",
+      "reason": "Setter substitution 2 (plan Interfaces, Shared state and setters): applyChartMode moved into board.js in Section 4 while chartMode stays in app.js with chartInstance and the chart mounting, and a module may not assign another module's let."
     }
   ],
   "added": [
     {
       "name": "setCountdownNodeRefs",
       "reason": "The setter pool-badges.js gained in Section 3 so renderTray can replace the countdown node refs that now live there."
+    },
+    {
+      "name": "setChartMode",
+      "reason": "The setter app.js gained in Section 4 so board.js's applyChartMode can set the chart mode that still lives in app.js."
     }
   ]
 }
