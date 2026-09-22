@@ -230,8 +230,9 @@ test('manifest: the real manifest covers every c92a186 statement exactly once an
   const manifest = JSON.parse(fs.readFileSync(MANIFEST, 'utf8'));
   assert.equal(manifest.baseline, 'c92a186');
   assert.deepEqual(Object.keys(manifest.modules).sort(), [
-    'api.js', 'app.js', 'board.js', 'focus.js', 'layout.js', 'layouts-menu.js', 'pool-badges.js',
-    'state.js', 'teams.js', 'util.js', 'warnings.js', 'write-dialog.js',
+    'api.js', 'app.js', 'assign.js', 'board.js', 'focus.js', 'layout.js', 'layouts-menu.js',
+    'pool-badges.js', 'preview.js', 'selection.js', 'state.js', 'teams.js', 'util.js',
+    'warnings.js', 'write-dialog.js',
   ]);
   const res = runChecker(['c92a186', '--manifest', MANIFEST]);
   assert.equal(res.status, 0, res.stdout + res.stderr);

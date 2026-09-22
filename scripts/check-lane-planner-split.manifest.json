@@ -11,7 +11,10 @@
     "layout.js": [[1204, 1831]],
     "warnings.js": [[1832, 2002]],
     "pool-badges.js": [[2003, 2106]],
-    "board.js": [[2107, 3477]],
+    "selection.js": [[2107, 2139]],
+    "assign.js": [[2140, 2237]],
+    "board.js": [[2238, 3416], [3460, 3477]],
+    "preview.js": [[3417, 3459]],
     "layouts-menu.js": [[3523, 4271]],
     "write-dialog.js": [[4272, 4888]]
   }

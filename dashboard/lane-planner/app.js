@@ -20,7 +20,9 @@ import { clearApiError, copyText, showApiError } from './focus.js';
 import { MOCK_ENABLED, apiFetch, runViewFetchJson } from './api.js';
 import { state } from './state.js';
 import { buildLayout, toApiLayout } from './layout.js';
-import { addTeam, clearSelection, handleChartLayoutChange, initChartMode, initView, renderAll, renderPreview } from './board.js';
+import { addTeam, handleChartLayoutChange, initChartMode, initView, renderAll } from './board.js';
+import { clearSelection } from './selection.js';
+import { renderPreview } from './preview.js';
 import { toggleLayoutsMenu } from './layouts-menu.js';
 import { initWriteDialog } from './write-dialog.js';
 
@@ -33,7 +35,8 @@ export { makeSlot } from './state.js';
 export { buildLayoutForSave, toSavedLayoutPayload } from './layout.js';
 export { swapSlotWithFallback } from './warnings.js';
 export { formatResetCountdown, poolBadgeInfo, serverCountdownText, tickCountdownNodes } from './pool-badges.js';
-export { VIEW_KEY, addTeam, applyChartMode, applyView, assignToSlot, defaultFallbackFor, deleteTeam, findSlot, handleChartLayoutChange, initView, ownedPathsDisabledFor, removeLastRemovableSlot, renderTeamsStrip, writeStatusFor } from './board.js';
+export { assignToSlot, defaultFallbackFor, findSlot } from './assign.js';
+export { VIEW_KEY, addTeam, applyChartMode, applyView, deleteTeam, handleChartLayoutChange, initView, ownedPathsDisabledFor, removeLastRemovableSlot, renderTeamsStrip, writeStatusFor } from './board.js';
 export { applySavedLayout, isBoardNotEmpty, loadPlanIntoBoard, loadPreset, parsePlanLanes, stubParsePlanLanes } from './layouts-menu.js';
 
 // chartInstance, chartMode, setChartMode, runViewInstance and
