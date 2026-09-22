@@ -32,6 +32,10 @@ Coordinator: each section's own chat (Section 1: Claude Opus 5 · high)
 - logs/: coordinator events, one file per event.
 - board/: rule diagram page and generated lane board.
 
+## Deferred follow-ups
+
+- [Escape should close the Layouts menu](decisions/followup-layouts-menu-escape.md) - filed from Section 2's journey 1; blocked until Section 6 is complete (pure-motion freeze).
+
 ## Artifacts
 
 - Rule diagram: pending
