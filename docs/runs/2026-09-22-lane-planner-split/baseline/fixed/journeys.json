@@ -1,0 +1,205 @@
+{
+  "frozenNow": "2026-09-22T12:00:00Z",
+  "journeys": {
+    "1-keyboard": {
+      "menuOpen": {
+        "hidden": false,
+        "expanded": "true",
+        "items": 2
+      },
+      "menuClosed": {
+        "hidden": false,
+        "expanded": "true",
+        "focus": "layouts-toggle"
+      },
+      "cardSelected": {
+        "selected": [
+          "card:fable-5-1"
+        ],
+        "focus": "card:fable-5-1"
+      },
+      "cardCleared": {
+        "selected": 0,
+        "focus": "card:fable-5-1"
+      }
+    },
+    "2-dialog": {
+      "open": {
+        "open": true,
+        "status": "Add a lane title to the untitled Writer lane (Opus 5) before previewing.",
+        "previewDisabled": true,
+        "confirmDisabled": true,
+        "targets": 2
+      },
+      "gate": {
+        "status": "Add a lane title to the untitled Writer lane (Opus 5) before previewing.",
+        "previewShown": false,
+        "confirmDisabled": true
+      },
+      "closed": {
+        "open": false,
+        "focus": "body"
+      }
+    },
+    "3-drag": {
+      "card": "card:opus-5",
+      "slot": "slot-critic-1",
+      "slots": [
+        {
+          "uid": "slot-critic-1",
+          "empty": "false",
+          "model": "Opus 5",
+          "selects": [
+            "high",
+            "",
+            "all-lanes"
+          ]
+        },
+        {
+          "uid": "slot-writer-2",
+          "empty": "true",
+          "model": null,
+          "selects": []
+        },
+        {
+          "uid": "integration-reviewer",
+          "empty": "false",
+          "model": null,
+          "selects": [
+            "high"
+          ]
+        }
+      ],
+      "dragging": 0
+    },
+    "4-touch": {
+      "card": "card:opus-5",
+      "slot": "slot-critic-1",
+      "slotVisible": true,
+      "cardVisible": true,
+      "slots": [
+        {
+          "uid": "slot-critic-1",
+          "empty": "false",
+          "model": "Opus 5",
+          "selects": [
+            "high",
+            "",
+            "all-lanes"
+          ]
+        },
+        {
+          "uid": "slot-writer-2",
+          "empty": "true",
+          "model": null,
+          "selects": []
+        },
+        {
+          "uid": "integration-reviewer",
+          "empty": "false",
+          "model": null,
+          "selects": [
+            "high"
+          ]
+        }
+      ],
+      "ghosts": 0
+    },
+    "5-preset": {
+      "teams": 2,
+      "slots": [
+        {
+          "uid": "slot-critic-3",
+          "empty": "false",
+          "model": "Opus 5",
+          "selects": [
+            "high",
+            "",
+            "all-lanes"
+          ]
+        },
+        {
+          "uid": "slot-writer-4",
+          "empty": "true",
+          "model": null,
+          "selects": []
+        },
+        {
+          "uid": "slot-writer-5",
+          "empty": "true",
+          "model": null,
+          "selects": []
+        },
+        {
+          "uid": "slot-writer-6",
+          "empty": "true",
+          "model": null,
+          "selects": []
+        },
+        {
+          "uid": "slot-writer-7",
+          "empty": "true",
+          "model": null,
+          "selects": []
+        },
+        {
+          "uid": "slot-researcher-8",
+          "empty": "true",
+          "model": null,
+          "selects": []
+        },
+        {
+          "uid": "integration-reviewer",
+          "empty": "false",
+          "model": null,
+          "selects": [
+            "high"
+          ]
+        }
+      ],
+      "warningCount": 1,
+      "warnings": [
+        "Fable 5.1's seven_day_fable window is unreadable: window \"seven_day_fable\" is missing from status.json; the shown percent comes from the other window.Keep anyway"
+      ],
+      "planId": "2026-09-22-lane-planner"
+    },
+    "6-write-preview": {
+      "planMarkdownSha256": "971fffff55f5b9dd1a1f828ea69758fa307f42fd9d3fac7febddc39c5e9c8d97",
+      "planMarkdownLength": 2000,
+      "kickoffPromptSha256": "4a06140e2375c0afc222f4aac99676223c98e72cbf531d18a94d513967c609e7",
+      "kickoffPromptLength": 351,
+      "dialogStatus": "Preview ready. Review it, then confirm.",
+      "dialogPreviewSha256": "971fffff55f5b9dd1a1f828ea69758fa307f42fd9d3fac7febddc39c5e9c8d97",
+      "confirmDisabled": false
+    },
+    "7-chart": {
+      "planned": {
+        "orchestrator": 1,
+        "teams": 2,
+        "lanes": 1,
+        "nodes": 4,
+        "edges": 3,
+        "planned": "true",
+        "live": "false"
+      },
+      "live": {
+        "orchestrator": 1,
+        "teams": 2,
+        "lanes": 1,
+        "nodes": 4,
+        "edges": 3,
+        "planned": "false",
+        "live": "true"
+      },
+      "back": {
+        "orchestrator": 1,
+        "teams": 2,
+        "lanes": 1,
+        "nodes": 4,
+        "edges": 3,
+        "planned": "true",
+        "live": "false"
+      }
+    }
+  }
+}

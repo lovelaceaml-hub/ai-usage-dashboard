@@ -1,0 +1,51 @@
+{
+  "baseline": "c92a186",
+  "note": "Recorded from the untouched app.js graph before any split move. Do not re-record after code has moved.",
+  "mock": {
+    "effects": [
+      "import ./run-view.js",
+      "import ./team-chart.js",
+      "document.addEventListener keydown function",
+      "localStorage.getItem ai-usage-dashboard:theme",
+      "documentElement.removeAttribute data-theme",
+      "localStorage.getItem ai-usage-dashboard:lane-planner-view",
+      "localStorage.setItem ai-usage-dashboard:lane-planner-view",
+      "document.addEventListener click function",
+      "setInterval 60000 updateCountdownBadges",
+      "clearInterval",
+      "setInterval 60000 updateCountdownBadges",
+      "setInterval 60000 pollStatus"
+    ],
+    "modulesLoaded": [
+      "catalog.js",
+      "dialogs.js",
+      "generator.js",
+      "rules.js",
+      "run-view.js",
+      "team-chart.js"
+    ]
+  },
+  "live": {
+    "effects": [
+      "import ./run-view.js",
+      "import ./team-chart.js",
+      "document.addEventListener keydown function",
+      "localStorage.getItem ai-usage-dashboard:theme",
+      "documentElement.removeAttribute data-theme",
+      "localStorage.getItem ai-usage-dashboard:lane-planner-view",
+      "localStorage.setItem ai-usage-dashboard:lane-planner-view",
+      "document.addEventListener click function",
+      "setInterval 60000 updateCountdownBadges",
+      "fetch GET /api/status",
+      "setInterval 60000 pollStatus"
+    ],
+    "modulesLoaded": [
+      "catalog.js",
+      "dialogs.js",
+      "generator.js",
+      "rules.js",
+      "run-view.js",
+      "team-chart.js"
+    ]
+  }
+}

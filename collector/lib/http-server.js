@@ -79,7 +79,10 @@ function serveFromDir(res, baseDir, rel) {
       res.end('Not found');
       return;
     }
-    res.writeHead(200, { 'Content-Type': contentType });
+    // no-cache: the browser revalidates every file on every page load, so
+    // a merge or revert of dashboard/ never mixes old and new modules
+    // (docs/PLAN-2026-09-LANE-PLANNER-SPLIT.md, "Release, rollback and caching").
+    res.writeHead(200, { 'Content-Type': contentType, 'Cache-Control': 'no-cache' });
     res.end(data);
   });
 }
