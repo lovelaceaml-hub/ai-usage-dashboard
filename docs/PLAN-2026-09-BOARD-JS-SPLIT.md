@@ -1,6 +1,6 @@
 # Lane Planner board.js split (September 2026)
 
-Plan id: 2026-09-board-js-split. Status: **drafted 2026-09-22, not started.** Awaiting Anthony's runner choice (Parallel, Steps or Full project).
+Plan id: 2026-09-22-board-js-split. Status: **approved 2026-09-22, Steps mode, not started.** Anthony chose Steps (one section per fresh chat) and **"Opus writes again"**. Lane 0 (plan critic) runs first.
 
 **Goal line (Anthony, 2026-09-22):** file the `board.js` split as its own plan. `dashboard/lane-planner/board.js` is 1,400 lines, the largest file left in the Lane Planner after the app.js split, and the only one still mixing several jobs. Break it into focused modules **with no change to what the page looks like or does**.
 
@@ -67,6 +67,22 @@ After the split:
 - **One allowed cycle**, the same shape the app.js split already governs: `{board, selection, tray, slot, columns, teams-strip, view}`. Inside it no module may read or call another member's binding **while it loads**, only inside functions. Every one of these declarations is a function or a simple `const`/`let`, so this holds at the baseline and the load-effects test enforces it.
 - The wider cycle from the app.js split, `{app, board, warnings, layout, layouts-menu, write-dialog}`, still holds; these seven modules join it rather than replacing it.
 
+### No setter substitution is needed (verified, not assumed)
+
+The app.js split needed two setters because two statements assigned a module-level `let`
+that was moving to a different file. **This plan needs none.** `board.js` has exactly three
+module-level bindings that are not functions, and each is only touched inside the module it
+is going to:
+
+- `touchGhost` (a `let`): every read and every assignment sits inside `startTouchDrag`, and both go to `tray.js`.
+- `TOUCH_DRAG_THRESHOLD_PX` (a `const`): read only by `startTouchDrag`, same module.
+- `VIEW_KEY` (a `const`): read only by `applyView` and `initView`, both going to `view.js`.
+
+So `scripts/check-lane-planner-split.allow.json` must end this plan **byte-identical** to
+how it starts, holding the same three substitutions and two additions. A section that finds
+it needs a new allowlist entry has found something this plan did not predict and must stop
+and ask rather than add one.
+
 ### Known placement judgments
 
 Two helpers sit with their neighbors rather than with their only caller, because contiguous
@@ -115,13 +131,14 @@ trusting a move, not after committing it.**
 |---|---|---|
 | Plan author | Claude Opus 5 · high | Routing table: plan authoring |
 | Plan critic (Lane 0) | Codex `gpt-5.6-sol` · high, read-only (fallback Sonnet 5 · high) | Plan-review gate: three or more sections |
-| Writer, Sections 1 to 3 | Codex lane, `gpt-5.6-luna` · high via `codex-dispatch` (fallback Sonnet 5 · high in the same worktree) | Routing-table default implementer. Anthony's "Opus writes" override was for the app.js split and does not carry over; he can re-apply it |
+| Writer, Sections 1 to 3 | **Claude lane, Opus 5 · high (Anthony's override, 2026-09-22: "Opus writes again")**. Routing-table default was the Codex lane via `codex-dispatch`, executor `gpt-5.6-luna` · high | Anthony re-applied the override he used for the app.js split, where it landed all six sections clean. Explicit choice, not re-litigated. If the Claude weekly runs out mid-plan the section spills to Sonnet 5 · high in the same worktree |
 | Section reviews | Claude Sonnet 5 · high, read-only, after a Haiku 4.5 · low hygiene sweep | The writer never grades its own work |
 | Completion review | Claude Sonnet 5 · high | Local internal tool: one landing round per the blast-radius rule; no Opus without a named reason |
 | Visual parity | The coordinating Claude chat, with the in-app browser | Screenshots and the live walkthrough are coordinator glue |
 
-Runner: **sequential**. Every section edits `board.js`, so there is one writer at a time and
-no independent lanes besides Lane 0.
+Runner: **Steps** (Anthony's choice, 2026-09-22): sequential, one section per fresh chat.
+Every section edits `board.js`, so there is one writer at a time and no independent lanes
+besides Lane 0.
 
 ## Lanes and sections
 
@@ -133,7 +150,7 @@ right, is the cycle analysis correct, does `preview.js` really drop below the cy
 any setter substitution needed that this plan has not named?
 
 ### Section 1: The acyclic leaves and selection
-Setup: frontier · high · Lane: Codex `gpt-5.6-luna` · high (fallback Sonnet 5 · high) · Agents: none · Review: controller Sonnet 5 · high · Hygiene: Haiku 4.5 · low
+Setup: frontier · high · Lane: Claude, Opus 5 · high writes (fallback Sonnet 5 · high) · Agents: none · Review: controller Sonnet 5 · high · Hygiene: Haiku 4.5 · low
 Worktree: own. Depends on: Lane 0.
 
 Create `preview.js`, `assign.js` and `selection.js` (174 baseline lines, the two acyclic
@@ -142,7 +159,7 @@ module list. This section is deliberately small: it proves the manifest and hook
 work before any large body moves.
 
 ### Section 2: The tray and slot rendering
-Setup: frontier · high · Lane: Codex `gpt-5.6-luna` · high (fallback Sonnet 5 · high) · Agents: none · Review: controller Sonnet 5 · high · Hygiene: Haiku 4.5 · low
+Setup: frontier · high · Lane: Claude, Opus 5 · high writes (fallback Sonnet 5 · high) · Agents: none · Review: controller Sonnet 5 · high · Hygiene: Haiku 4.5 · low
 Worktree: own. Depends on: Section 1.
 
 Create `tray.js` and `slot.js` (593 baseline lines, the largest section). `slot.js`'s
@@ -151,7 +168,7 @@ app.js split an afternoon: an identifier used only behind a spread is easy to mi
 computing imports.
 
 ### Section 3: Columns, the teams strip and the view toggles
-Setup: frontier · high · Lane: Codex `gpt-5.6-luna` · high (fallback Sonnet 5 · high) · Agents: none · Review: controller Sonnet 5 · high · Hygiene: Haiku 4.5 · low
+Setup: frontier · high · Lane: Claude, Opus 5 · high writes (fallback Sonnet 5 · high) · Agents: none · Review: controller Sonnet 5 · high · Hygiene: Haiku 4.5 · low
 Worktree: own. Depends on: Section 2.
 
 Create `columns.js`, `teams-strip.js` and `view.js` (541 baseline lines). `view.js` takes
@@ -185,4 +202,5 @@ Files carry no em dash or en dash characters (the existing page test enforces th
 
 ## Build log
 
-- 2026-09-22: Plan drafted by Claude (Opus 5 · high) in the app.js split's Section 6 chat, at Anthony's request ("file the board.js split as its own plan"). Module boundaries, the 34 declarations, their baseline start lines and the call graph were read from `board.js` on main and `app.js` at `c92a186`, not estimated. Not started; awaiting Anthony's runner choice and a Lane 0 critique.
+- 2026-09-22: Plan drafted by Claude (Opus 5 · high) in the app.js split's Section 6 chat, at Anthony's request ("file the board.js split as its own plan"). Module boundaries, the 34 declarations, their baseline start lines and the call graph were read from `board.js` on main and `app.js` at `c92a186`, not estimated. All 34 declarations are assigned to exactly one of nine modules, checked for duplicates and gaps.
+- 2026-09-22: **Anthony approved it and chose Steps and "Opus writes again."** Lane change recorded before any section starts: Sections 1 to 3 move from the Codex lane (Luna) to the Claude lane with Opus 5 · high as writer, an explicit override of the routing row and not re-litigated. Section reviews stay Sonnet 5 · high read-only after a Haiku 4.5 · low hygiene sweep; Section 4 stays Sonnet 5 · high with Opus 5 · high as its fallback. **Lane 0 (plan critic) runs first**, before Section 1, per this plan's own gate. Not started.

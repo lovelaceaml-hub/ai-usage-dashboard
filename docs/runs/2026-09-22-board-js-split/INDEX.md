@@ -1,0 +1,62 @@
+# Run: 2026-09-22-board-js-split
+
+Plan ID: 2026-09-22-board-js-split
+Plan file: /Users/anthony/Projects/ai-usage-dashboard/docs/PLAN-2026-09-BOARD-JS-SPLIT.md
+Runner: steps (sequential, one section per fresh chat)
+Started: not started
+Status: **approved 2026-09-22, Steps mode, Opus writes.** Lane 0 (plan critic) runs first.
+
+## Baselines
+
+| Repo | Path | Branch | Baseline HEAD |
+|---|---|---|---|
+| ai-usage-dashboard | /Users/anthony/Projects/ai-usage-dashboard | main | `ad9683e` (main at the completion of the app.js split). Statement baseline for the checker stays `c92a186`. |
+
+## Lanes
+
+| Lane | Title | State | Model | Worktree | Review | Depends on |
+|---|---|---|---|---|---|---|
+| L0 | Plan critic | planned | gpt-5.6-sol · high (Codex, read-only; fallback Sonnet 5 · high) | none | none | none |
+| S1 | The acyclic leaves and selection (preview.js, assign.js, selection.js) | planned | Claude Opus 5 · high | pending | Sonnet 5 · high | L0 |
+| S2 | The tray and slot rendering (tray.js, slot.js) | planned | Claude Opus 5 · high | pending | Sonnet 5 · high | S1 |
+| S3 | Columns, teams strip and view toggles (columns.js, teams-strip.js, view.js) | planned | Claude Opus 5 · high | pending | Sonnet 5 · high | S2 |
+| S4 | Verify, document, back up | planned | Claude Sonnet 5 · high (fallback Opus 5 · high) | none (main) | completion review | S1 to S3 |
+
+## Folders
+
+- lanes/: one file per lane (work order, result, review). Front matter fields: lane, title, state, model, runner, worktree, review, depends_on, updated.
+- orders/: the kickoff envelope for each lane.
+- research/: attacker output and critique briefs.
+- decisions/: decisions log and integration rulings.
+- logs/: coordinator events, one file per event.
+
+## What this plan inherits
+
+No safety-net section is needed. Every tool this plan depends on was built and proven by
+the app.js split and lives in this same repository:
+
+- `scripts/check-lane-planner-split.mjs` with `--manifest` and `scripts/check-lane-planner-split.manifest.json`
+- `scripts/check-lane-planner-split.allow.json` (three substitutions, two additions; must not grow without a recorded reason)
+- `docs/runs/2026-09-22-lane-planner-split/baseline/journeys.mjs` and its baseline `baseline/fixed/`, which the live page still matches byte for byte
+- `tests/fixtures/lane-planner-split/load-effects.json` and the load-effects test
+- `tests/helpers/lane-planner-fresh-graph.mjs`, whose module list is the one piece of test plumbing this plan must extend
+
+**Never re-record** `baseline/fixed/` or `load-effects.json`.
+
+## Open questions for Lane 0
+
+1. Are the nine module boundaries right, or is there a better seam?
+2. Is the cycle analysis correct, in particular that `assign.js` and `preview.js` fall below the cycle?
+3. The plan claims no setter substitution is needed, so the allowlist must stay byte-identical. Check that against `touchGhost`, `TOUCH_DRAG_THRESHOLD_PX` and `VIEW_KEY`.
+4. Are the two placement judgments (`laneIdForSlot` and `removeLastRemovableSlot` in `slot.js`) acceptable, or should they go to `columns.js` with their caller?
+
+## Artifacts
+
+- Plan: [PLAN-2026-09-BOARD-JS-SPLIT.md](../../PLAN-2026-09-BOARD-JS-SPLIT.md)
+- Predecessor: [the app.js split](../../PLAN-2026-09-LANE-PLANNER-SPLIT.md), complete, and its [run tree](../2026-09-22-lane-planner-split/INDEX.md)
+
+<!-- lane: L0 state: planned model: gpt-5.6-sol worktree: none review: none updated: 2026-09-22T21:40Z -->
+<!-- lane: S1 state: planned model: opus-5 worktree: pending review: pending updated: 2026-09-22T21:40Z -->
+<!-- lane: S2 state: planned model: opus-5 worktree: pending review: pending updated: 2026-09-22T21:40Z -->
+<!-- lane: S3 state: planned model: opus-5 worktree: pending review: pending updated: 2026-09-22T21:40Z -->
+<!-- lane: S4 state: planned model: sonnet-5 worktree: none review: pending updated: 2026-09-22T21:40Z -->
