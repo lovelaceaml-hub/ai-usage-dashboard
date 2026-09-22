@@ -18,9 +18,9 @@ Coordinator: each section's own chat (Section 1: Claude Opus 5 · high)
 |---|---|---|---|---|---|---|
 | L0 | Plan critic | landed | gpt-5.6-sol · high (Codex, read-only) | none | none | none |
 | S1 | Safety net before any code moves | landed | Claude Opus 5 · high | /Users/anthony/.claude/worktrees/2026-09-22-lane-planner-split/S1 | PASS (Sonnet 5 · high) | none |
-| S2 | Move the helpers, focus handling, mock API and state | planned | pending | pending | pending | pending |
+| S2 | Finish the safety net, then move teams, helpers, focus handling, mock API and state | planned | pending | pending | pending | pending |
 | S3 | Move team and layout assembly, warnings and pool badges | planned | pending | pending | pending | pending |
-| S4 | Move selection, tray, slot and board rendering | planned | pending | pending | pending | pending |
+| S4 | Move selection, tray, slot and board rendering (one board.js) | planned | pending | pending | pending | pending |
 | S5 | Move the layouts menu and the write dialog | planned | pending | pending | pending | pending |
 | S6 | Verify, document, back up | planned | pending | pending | pending | pending |
 

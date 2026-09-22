@@ -1,6 +1,6 @@
 # Lane Planner app.js split (September 2026)
 
-Plan id: 2026-09-22-lane-planner-split. Status: approved 2026-09-22, Steps mode, starting with Section 1.
+Plan id: 2026-09-22-lane-planner-split. Status: approved 2026-09-22, Steps mode. Section 1 landed; plan revised 2026-09-22 for the open Lane 0 findings (see Build log); Section 2 next.
 
 **Goal line (Anthony, 2026-09-22):** "Split the Lane Planner": break `dashboard/lane-planner/app.js` (5,086 lines, the largest file in his tools) into focused modules so agents can change the Lane Planner safely and cheaply, with **no change to what the page looks like or does**.
 
@@ -8,42 +8,116 @@ Origin: efficiency sweep 2026-09-22, Lane 8 finding R-lane-planner (`/Users/anth
 
 ## Fixed decisions
 
-1. Pure code motion. Every function keeps its name, parameters and body. The only allowed body edits are (a) import and export lines, and (b) replacing a direct assignment to another module's `let` with a call to that module's setter (see Interfaces). No renames, no "while we are here" fixes, no formatting sweeps.
+1. Pure code motion. Every function keeps its name, parameters and body. The only allowed body edits are (a) import and export lines, and (b) the two setter substitutions named in Interfaces (Shared state and setters), each with its one added setter function. No renames, no "while we are here" fixes, no formatting sweeps.
 2. The page's look and behavior are the authority. `index.html`, `style.css` and `team-chart.css` do not change. The live page at http://127.0.0.1:8990/lane-planner must look and act the same before and after, on desktop and at phone width.
 3. `app.js` stays the page's only entry script and keeps exporting every name it exports today (re-exports are fine), so `index.html` and the existing tests need no import changes.
-4. The collector serves `dashboard/` straight from `/Users/anthony/Projects/ai-usage-dashboard`, so **merging to main is the release**. Each section works in its own worktree and merges only after its checks pass. Rollback is `git revert` of that merge; static files take effect on the next page load, no restart.
+4. The collector serves `dashboard/` straight from `/Users/anthony/Projects/ai-usage-dashboard`, so **merging to main is the release**. Each section works in its own worktree and merges only after its checks pass. Rollback follows "Release, rollback and caching" below; from Section 2 on, static files are served with `Cache-Control: no-cache`, so a merge or revert takes effect on the next page load with no restart.
 5. Tests first: source-text assertions that name `app.js` are moved onto the whole module set before any code moves, without weakening what they check.
 
-## Interfaces (settled, every section follows them)
+## Interfaces (settled, every section follows them; revised 2026-09-22 after Lane 0)
 
-- Target modules, all in `/Users/anthony/Projects/ai-usage-dashboard/dashboard/lane-planner/` (line ranges refer to app.js at the baseline commit below):
-  - `util.js`: small helpers (lines 234 to 362).
-  - `focus.js`: focus preservation, API error banner, copy helper (363 to 580).
-  - `api.js`: in-page mock and `apiFetch`, `fetchJson`, `runViewFetchJson` (581 to 1063).
-  - `state.js`: `state`, the slot sequence counter, `makeSlot`, model helpers, `runtimeLabelForModelId`, initial state (1064 to 1203).
-  - `layout.js`: `TEAM_DEFAULTS`, team helpers and plan-team parsing (23 to 160) plus layout assembly (1204 to 1831).
-  - `warnings.js`: warnings and override translation (1832 to 2002).
-  - `pool-badges.js`: pool badges and countdowns (2003 to 2106).
-  - `assign.js`: selection, find, assign, fallback (2107 to 2233).
-  - `tray.js`: model tray and touch drag (2234 to 2394).
-  - `slot.js`: single-slot rendering (2395 to 2794).
-  - `board.js`: board rendering including `render()` (2795 to 3477).
-  - `layouts-menu.js`: layouts menu (3523 to 4271).
-  - `write-dialog.js`: lane title gate and write dialog (4272 to 4888).
-  - `app.js` keeps: imports, run-view and chart mounting with their top-level dynamic imports (162 to 233), status polling and theme toggle (3478 to 3522), global keyboard and plan title fields (4889 to 4953), `boot()` (4954 to 5064), and the export block.
-- Shared state: a module-level `let` lives in the module that owns its section. Other modules read it through the ES live binding (`import { state } from './state.js'`). A module that must assign another module's `let` calls a setter the owner exports (`setState(next)`, and one small function for the slot counter). Today `state` is assigned in one place (app.js line 1118), so this is a handful of call sites.
-- Import cycles between modules are allowed only for calls made at run time. No new module calls an imported function at top level; only `boot()` in app.js starts work. The existing top-level `await import('./run-view.js')` and team-chart loading in app.js stay exactly as they are.
-- Files carry no em dash or en dash characters (the existing page test enforces this).
+Every fact in this section was taken from app.js at the code baseline `c92a186` by Section 1's own statement splitter (157 top-level statements), not estimated. Line ranges refer to that commit.
+
+### Target modules
+
+All in `/Users/anthony/Projects/ai-usage-dashboard/dashboard/lane-planner/`:
+
+- `teams.js`: `TEAM_DEFAULTS`, team helpers and plan-team parsing (23 to 160). Imports only `./catalog.js` and nothing from any split module, so it is acyclic by rule and `state.js` may call `makeTeam()` while it loads (Lane 0 finding 3).
+- `util.js`: small helpers (234 to 362).
+- `focus.js`: focus preservation, API error banner, copy helper (363 to 580).
+- `api.js`: in-page mock and `apiFetch`, `fetchJson`, `runViewFetchJson` (581 to 1063).
+- `state.js`: `state`, the slot sequence counter, `makeSlot`, model helpers, `runtimeLabelForModelId`, the initial state and `slotRegistry` (1064 to 1203).
+- `layout.js`: layout assembly (1204 to 1831).
+- `warnings.js`: warnings and override translation (1832 to 2002).
+- `pool-badges.js`: pool badges and countdowns, with `countdownNodeRefs` and `countdownTimerHandle` (2003 to 2106).
+- `board.js`: selection, find, assign, fallback, model tray and touch drag (with `touchGhost`), single-slot rendering and board rendering including `render()` (2107 to 3477), as **one** module. These four ranges call each other in both directions; for a pure-motion pass they stay together (Lane 0 finding 8). Splitting board.js further is a later, separate plan.
+- `layouts-menu.js`: layouts menu (3523 to 4271).
+- `write-dialog.js`: lane title gate and write dialog (4272 to 4888).
+- `app.js` keeps: imports; run-view and chart mounting with their top-level dynamic imports, the chart and run-view `let`s and `setChartInstanceForTests` (162 to 233); status polling and theme toggle (3478 to 3522); the global keydown listener and plan title fields (4889 to 4953); `boot()` and its call (4954 to 5064); and the export block.
+
+### Module contracts
+
+"Imports" and "Must export" are the cross-module names each module's moved code uses, computed from c92a186 by identifier matching. The writer confirms each against the moved code: a missing import still passes `node --check` but throws when the code runs, which the tests, the load-effects test and the journeys catch.
+
+| Module | Imports from split modules | Must export for other modules | app.js re-exports from it | Mutable module state | Load-time effects |
+|---|---|---|---|---|---|
+| teams | none (catalog.js only) | TEAM_DEFAULTS, makeTeam, migrateLayout, parsePlanTeams | makeTeamFallback, parsePlanTeams | none | `TEAM_DEFAULTS` reads `catalogMod.TEAM_DEFAULTS` |
+| util | none | PLAN_ID_HELP, announce, el, planIdFromPath, planIdFromPlanText, validatePlanId | none | none | none |
+| focus | util | clearApiError, copyText, currentFocusKey, restoreFocus, showApiError | resolveFocusKey | none | `PRESET_LOAD_KEYS` built from catalog `PRESETS` |
+| api | state | LAYOUT_NAME_HELP, MOCK_ENABLED, apiFetch, fetchJson, runViewFetchJson | fetchJson, mockPlan, mockRun, runViewFetchJson | savedLayoutsMock | `savedLayoutsMock = new Map()`, `MOCK_ENABLED` reads `window.location.search`, `MUTATING_METHODS` |
+| state | teams | coordinatorModels, defaultEffortFor, defaultIntegrationTeamId, defaultTeamId, makeSlot, modelById, nonCoordinatorModels, runtimeLabelForModelId, slotRegistry, state | makeSlot, state | state, nextSlotSeq, slotRegistry | `defaultCoordinator` from `coordinatorModels()`; `state = {...}` calls teams' `makeTeam()` and `todayStamp()`; `slotRegistry = new Map()` |
+| layout | state, warnings, teams | buildLayout, buildLayoutForSave, toApiLayout, toSavedLayoutPayload | the same four | none | none |
+| warnings | state, util, board | isOverridden, keepWarning, renderWarningBadges, resolveOverrideSlotId, stableSlotUidForWireSlotId, translateWireOverridesToStable | swapSlotWithFallback | none | none |
+| pool-badges | state | countdownNodeRefs, poolBadgeInfo, restartCountdownTick, setCountdownNodeRefs (added in Section 3) | formatResetCountdown, poolBadgeInfo, serverCountdownText, tickCountdownNodes | countdownNodeRefs, countdownTimerHandle | none |
+| board | state, util, focus, pool-badges, warnings, teams, layout, app | addTeam, clearSelection, findSlot, handleChartLayoutChange, initChartMode, initView, renderAll, renderPreview, writeStatusFor | VIEW_KEY, addTeam, applyChartMode, applyView, assignToSlot, defaultFallbackFor, deleteTeam, findSlot, handleChartLayoutChange, initView, ownedPathsDisabledFor, removeLastRemovableSlot, renderTeamsStrip, writeStatusFor | touchGhost | none |
+| layouts-menu | state, teams, board, warnings, layout, app, util, focus, api | isBoardNotEmpty, loadPlanIntoBoard, parsePlanLanes, toggleLayoutsMenu | applySavedLayout, isBoardNotEmpty, loadPlanIntoBoard, loadPreset, parsePlanLanes, stubParsePlanLanes | none | none |
+| write-dialog | state, focus, util, api, board, layouts-menu, layout | initWriteDialog | none | none | none |
+| app (entry) | api, state, focus, board, util, layouts-menu, write-dialog, layout | chartInstance, chartMode, computeDefaultRunTreePath, runViewInstance, syncPlanIdValidity, setChartMode (added in Section 4) | keeps every other name of the 46 | runViewMountFn, teamChartMountFn, runViewInstance, chartInstance, chartMode | dynamic import of `./run-view.js`, dynamic import of `./team-chart.js` (both top-level await, unchanged), the document keydown listener, then `boot()` last |
+
+### Shared state and setters (Lane 0 finding 2)
+
+A module-level `let` lives in its owner module (table above). Other modules read it through the ES live binding (`import { state } from './state.js'`). At c92a186 exactly two statements assign a `let` that will live in a different module; each becomes a setter call, and these are the only body edits besides import and export lines:
+
+1. `renderTray` (board.js) assigns `countdownNodeRefs` (pool-badges.js): `countdownNodeRefs = freshCountdownRefs;` becomes `setCountdownNodeRefs(freshCountdownRefs);`, with `export function setCountdownNodeRefs(refs) { countdownNodeRefs = refs; }` added to pool-badges.js. Made in **Section 3**, the first section in which owner and writer live in different files (renderTray is still in app.js then).
+2. `applyChartMode` (board.js) assigns `chartMode`, which stays in app.js with `chartInstance`, `runViewInstance` and `setChartInstanceForTests`: `chartMode = mode === 'live' ? 'live' : 'planned';` becomes `setChartMode(mode === 'live' ? 'live' : 'planned');`, with `export function setChartMode(mode) { chartMode = mode; }` added to app.js. Made in **Section 4**.
+
+`state` and `nextSlotSeq` are assigned only inside state.js's own range, so the `setState` and slot-counter setter this plan first proposed are not needed and must not be added. Each substitution and its added setter go into `scripts/check-lane-planner-split.allow.json` in the section that makes them; the allowlist is otherwise empty.
+
+### Load order and load-time effects (Lane 0 findings 3 and 7)
+
+This replaces the earlier rule "only boot() starts work", which was inaccurate. Loading the page runs exactly the effects in the table's last column, and after the split it must run exactly those and no more:
+
+- `teams.js`, `util.js`, `focus.js`, `api.js`, `state.js` and `pool-badges.js` sit below the one allowed cycle: none of them may import a module that imports it back.
+- The one allowed cycle is {app, board, warnings, layout, layouts-menu, write-dialog}. Inside it no module reads or calls another member's binding while it loads, only inside functions. At c92a186 the only cross-module read during loading is `state = {...}` calling `makeTeam()`, which is why `teams.js` must stay acyclic.
+- app.js is the entry, so its dependencies finish loading before its own body runs; `boot()` stays its last statement.
+- Enforced by the load-effects test (Section 2): a fresh import of the whole graph in mock mode with instrumented document and window listeners, timers, `fetch` and dynamic imports must record exactly the list in `tests/fixtures/lane-planner-split/load-effects.json`, which Section 2 records on the untouched tree before any move.
+
+### Test isolation (Lane 0 finding 4)
+
+`freshApp()` in `tests/lane-planner-page.test.js` re-imports app.js with a new `?t=` so each test gets untouched state. After the split that alone would share `state.js` and every other split module across tests. Settled design: a test-only Node resolve hook, `tests/helpers/lane-planner-fresh-graph.mjs` (`module.registerHooks`, available in the repo's Node 24), registered by the page test, copies the importing module's `?t=` onto every **split** module it imports (the manifest list) and onto nothing else. Each `freshApp()` then gets a complete fresh copy of app.js and every split module, while the six existing sibling modules (catalog, dialogs, generator, rules, run-view, team-chart) stay shared across tests exactly as today. No production code changes for tests, and no reset function is added. A test proves it: two `freshApp()` calls return different `state` objects and distinct `state.js` module instances.
+
+### Destination manifest (Lane 0 findings 8 and 10)
+
+`scripts/check-lane-planner-split.manifest.json` maps each baseline line range above to its destination module. The checker gains `--manifest <file>`: every baseline statement must sit in its assigned module, and statements assigned to a module a later section creates must still be in app.js. This exact placement check replaces the earlier "app.js shrinks by roughly N lines" gates.
+
+### Journeys and screenshot parity (Lane 0 finding 10)
+
+`docs/runs/2026-09-22-lane-planner-split/baseline/journeys.mjs` extends Section 1's `capture.mjs` (same headless Chrome over the DevTools protocol, throwaway profile, never clicks Save, Delete or Confirm). Fixed conditions: `?mock=1`; `Date` frozen at 2026-09-22T12:00:00Z before any page script runs (`Page.addScriptToEvaluateOnNewDocument`); desktop 1280 by 800 and phone 375 by 812, scale 1; dark color scheme and reduced motion as in capture.mjs. It records seven journeys as DOM facts in `journeys.json`:
+
+1. Keyboard: open the layouts menu, Escape closes it and returns focus; select a card, Escape clears the selection.
+2. Dialog: open the write dialog, read the lane-title gate text, cancel closes it.
+3. Drag: mouse-drag a model card onto the first empty slot; record every slot's model id.
+4. Touch: the same with touch events at phone width.
+5. Preset: load "Last run shape"; record team count, every slot's model id and effort, and the warning count and texts.
+6. Write preview: after the preset, open the write dialog's preview; record the SHA-256 of the plan markdown and of the kickoff prompt.
+7. Chart: open the team chart and switch planned and live; record node and edge counts.
+
+It also takes the ten screenshots (same five states and two widths as Section 1) and compares them with a baseline: a screenshot fails when more than 0.1 percent of its pixels differ by more than 8 in any color channel. `--record <dir>` writes a baseline; `--compare <dir>` exits nonzero on any journey fact that differs or any screenshot over the threshold. Section 2 records the baseline in `baseline/fixed/` on the untouched tree before any move.
+
+### Release, rollback and caching (Lane 0 finding 11)
+
+- Known-good points: `c92a186` (code baseline) and Section 1's merge, whose `dashboard/` is identical to it. Each section records its merge commit in the Build log when it merges.
+- Before the next section merges: `git revert -m 1 <that section's merge commit>` alone.
+- After later sections have merged: revert newest first, down to and including the target section. Later sections import earlier modules, so reverting an older section alone would leave broken imports.
+- After any merge or rollback: a cold-load check, `journeys.mjs --compare docs/runs/2026-09-22-lane-planner-split/baseline/fixed --url http://127.0.0.1:8990/lane-planner?mock=1` with its fresh Chrome profile, plus `npm test`.
+- Caching: at c92a186 static responses carry no cache header (only JSON API responses send `no-store`). Section 2 adds `Cache-Control: no-cache` to the static file responses in `collector/lib/http-server.js`, so every page load revalidates every module and never mixes old and new files after a merge or revert. The collector restarts once for this change: `launchctl kickstart -k gui/$(id -u)/com.anthony.ai-usage-collector`.
+
+### Text rule
+
+Files carry no em dash or en dash characters (the existing page test enforces this).
 
 ## Verification commands (every section, run from its worktree)
 
 ```
-node --test tests/lane-planner-*.test.js        # all pass; count never drops below the Section 1 count
-npm test                                        # all pass; count never drops below the baseline
+node --test tests/lane-planner-*.test.js        # all pass; count never drops below the previous section's count (486 after Section 1); includes the load-effects and isolation tests from Section 2 on
+npm test                                        # all pass; count never drops below the previous section's count (792 after Section 1)
 for f in dashboard/lane-planner/*.js; do node --check "$f" || exit 1; done
-node scripts/check-lane-planner-split.mjs c92a186   # from Section 2 on: every baseline top-level function exists exactly once, body identical after normalization, except listed setter substitutions
+node scripts/check-lane-planner-split.mjs c92a186 --manifest scripts/check-lane-planner-split.manifest.json   # from Section 2 on: every baseline statement exactly once, in its assigned module, identical except the allowlisted setter substitutions
+node docs/runs/2026-09-22-lane-planner-split/baseline/journeys.mjs --compare docs/runs/2026-09-22-lane-planner-split/baseline/fixed --url <worktree static server or live page>?mock=1   # from Section 2 on: all seven journeys and ten screenshots match
 git diff --stat main -- dashboard/lane-planner/index.html dashboard/lane-planner/style.css dashboard/lane-planner/team-chart.css   # must be empty
 ```
+
+A worktree's page is served for `journeys.mjs` by a temporary local static server over that worktree's `dashboard/` (as Section 1 did for its screenshots); after a merge the same command runs against the live page at http://127.0.0.1:8990/lane-planner?mock=1.
 
 ## Model, effort, agent and reviewer choices
 
@@ -87,7 +161,7 @@ Hygiene: Haiku 4.5 · low sweep before review
 
 Acceptance: both test commands pass with at least 470 lane-planner and 776 full-suite tests; `APP_JS_PATH` is read only by the file-exists and node-check tests, every source-text assertion reads the whole module set; the checker's self-test passes; ten baseline screenshots exist. Undo: git revert.
 
-### Section 2: Move the helpers, focus handling, mock API and state
+### Section 2: Finish the safety net, then move teams, helpers, focus handling, mock API and state
 Setup: frontier · high (fallback: balanced · high) · Lane: Claude (Opus 5 writes, Anthony's override 2026-09-22) · Review: controller
   Claude: Opus 5 · high (fallback: Sonnet 5 · high)
   Codex: gpt-5.6-sol · high, executor gpt-5.6-luna · high (fallback: gpt-5.6-terra · high)
@@ -98,7 +172,17 @@ Agents: none
 Reviewers: controller=Claude Sonnet 5 · high; independent=none
 Hygiene: Haiku 4.5 · low sweep before review
 
-Create `util.js`, `focus.js`, `api.js` and `state.js` from the line ranges in Interfaces; add `setState` and the slot counter function; app.js imports them and re-exports every name it exported before. Acceptance: all verification commands pass; the checker reports only allowlisted setter substitutions; app.js shrinks by roughly 1,050 lines. Undo: git revert.
+Part A, on the untouched tree and committed before any code moves (each item is specified in Interfaces):
+
+1. Test isolation hook `tests/helpers/lane-planner-fresh-graph.mjs`, registered by `tests/lane-planner-page.test.js`, plus the test that two `freshApp()` calls get distinct `state` objects and `state.js` instances.
+2. Load-effects test and its fixture `tests/fixtures/lane-planner-split/load-effects.json`, recorded now from the untouched graph.
+3. Checker `--manifest` mode, `scripts/check-lane-planner-split.manifest.json` (all eleven modules and app.js), and behavior tests: a statement in the wrong module fails; a statement for a module a later section creates must still be in app.js; the current tree passes.
+4. `docs/runs/2026-09-22-lane-planner-split/baseline/journeys.mjs`, and its baseline recorded with `--record docs/runs/2026-09-22-lane-planner-split/baseline/fixed`.
+5. `Cache-Control: no-cache` on static responses in `collector/lib/http-server.js`, with a collector test that checks the header on `/lane-planner/app.js`; after merge, restart the collector once and confirm the header on the live page.
+
+Part B, the moves: create `teams.js`, `util.js`, `focus.js`, `api.js` and `state.js` from the line ranges in Interfaces, with the imports and exports in the contract table; app.js imports them and re-exports every name it exported before. No setter substitution is needed in this section, so the allowlist stays empty.
+
+Acceptance: all verification commands pass; the manifest check passes with those five modules created and every other statement still in app.js; the allowlist is empty; the load-effects test matches the fixture; all seven journeys and ten screenshots match `baseline/fixed`; at least 486 lane-planner and 792 full-suite tests pass, plus the new ones; after merge and the collector restart, `curl -sI http://127.0.0.1:8990/lane-planner/app.js` shows `Cache-Control: no-cache` and the cold-load check passes. Undo: revert the section's merge (Part A's test tooling and cache header are safe to keep).
 
 ### Section 3: Move team and layout assembly, warnings and pool badges
 Setup: frontier · high (fallback: balanced · high) · Lane: Claude (Opus 5 writes, Anthony's override 2026-09-22) · Review: controller
@@ -111,7 +195,7 @@ Agents: none
 Reviewers: controller=Claude Sonnet 5 · high; independent=none
 Hygiene: Haiku 4.5 · low sweep before review
 
-Create `layout.js`, `warnings.js` and `pool-badges.js`. The countdown timer variables move with `pool-badges.js`. Acceptance: all verification commands pass; checker clean; app.js shrinks by roughly 900 more lines. Undo: git revert.
+Create `layout.js`, `warnings.js` and `pool-badges.js` (teams moved in Section 2). The countdown variables move with `pool-badges.js`, which gains `setCountdownNodeRefs`; `renderTray`, still in app.js, makes setter substitution 1. Both go in the allowlist. Acceptance: all verification commands pass; the manifest check passes with these three added; the allowlist holds exactly substitution 1 and its setter; load effects, journeys and screenshots match. Undo: revert the section's merge (see Release, rollback and caching).
 
 ### Section 4: Move selection, tray, slot and board rendering
 Setup: frontier · high (fallback: balanced · high) · Lane: Claude (Opus 5 writes, Anthony's override 2026-09-22) · Review: controller
@@ -124,7 +208,7 @@ Agents: none
 Reviewers: controller=Claude Sonnet 5 · high; independent=none
 Hygiene: Haiku 4.5 · low sweep before review
 
-Create `assign.js`, `tray.js`, `slot.js` and `board.js` (with `render()`). `touchGhost` moves with `tray.js`. Rendering code is where a careless move shows, so the coordinator repeats the ten screenshots after this section and compares them with the baseline before merging. Acceptance: all verification commands pass; checker clean; screenshots match the baseline; app.js shrinks by roughly 1,370 more lines. Undo: git revert.
+Create `board.js` from 2107 to 3477 as one module (selection, find, assign, fallback, tray, touch drag with `touchGhost`, slot rendering, board rendering and `render()`). app.js gains `setChartMode`, and `applyChartMode` makes setter substitution 2; both go in the allowlist. Rendering code is where a careless move shows, so the journeys and screenshot comparison are the deciding check here. Acceptance: all verification commands pass; the manifest check passes with board added; the allowlist holds exactly substitutions 1 and 2 and their setters; load effects, journeys and screenshots match. Undo: revert the section's merge (see Release, rollback and caching).
 
 ### Section 5: Move the layouts menu and the write dialog
 Setup: frontier · high (fallback: balanced · high) · Lane: Claude (Opus 5 writes, Anthony's override 2026-09-22) · Review: controller
@@ -137,7 +221,7 @@ Agents: none
 Reviewers: controller=Claude Sonnet 5 · high; independent=none
 Hygiene: Haiku 4.5 · low sweep before review
 
-Create `layouts-menu.js` and `write-dialog.js`. What remains in app.js is imports, run-view and chart mounting, status polling, theme, global keyboard, plan title fields, `boot()` and the export block. Acceptance: all verification commands pass; checker clean; app.js is under 700 lines. Undo: git revert.
+Create `layouts-menu.js` and `write-dialog.js`. What remains in app.js is exactly its manifest statements: imports, run-view and chart mounting, status polling, theme, the global keydown listener, plan title fields, `boot()` and the export block. Acceptance: all verification commands pass; the manifest check passes with every module created; the allowlist is unchanged from Section 4; load effects, journeys and screenshots match. Undo: revert the section's merge (see Release, rollback and caching).
 
 ### Section 6: Verify, document, back up
 Setup: frontier · high (fallback: balanced · medium) · Lane: Claude · Review: controller
@@ -150,7 +234,7 @@ Agents: none
 Reviewers: controller=Claude Sonnet 5 · high (completion); independent=none
 Hygiene: Haiku 4.5 · low sweep before review
 
-Real walkthrough on desktop and at phone width (AGENTS.md verification list), side-by-side screenshots against the baseline shown to Anthony, a module map added to `docs/HANDOFF.md` and `README.md`, AGENTS.md active-plan line updated, private remote visibility confirmed and main pushed, worktrees and lane branches removed, ledger rows written. Acceptance: all verification commands pass on main; Anthony has seen the side-by-side; `git status` clean; remote at the same commit.
+Real walkthrough on desktop and at phone width (AGENTS.md verification list), the cold-load check against the live page, side-by-side screenshots against the baseline shown to Anthony, a module map (the Interfaces contract table, updated to what shipped) added to `docs/HANDOFF.md` and `README.md`, the merge commit of every section listed in the Build log for rollback, AGENTS.md active-plan line updated, private remote visibility confirmed and main pushed, worktrees and lane branches removed, ledger rows written. Acceptance: all verification commands pass on main; Anthony has seen the side-by-side; `git status` clean; remote at the same commit.
 
 ## Build log
 
@@ -162,3 +246,12 @@ Real walkthrough on desktop and at phone width (AGENTS.md verification list), si
   - Deviation 3: screenshots are `?mock=1` from a temporary static server over the same files, because the live collector at 127.0.0.1:8990 froze for 30+ minutes during the section (its main loop stuck in a Claude transcript stat loop; filed as a separate task, not this plan's scope). Live set still to be captured into `baseline/live/` with the same script. Parity comparisons in Sections 4 and 6 should use the mock set and ignore countdown numbers.
   - Lane 0 (gpt-5.6-sol · high, read-only) landed: `docs/runs/2026-09-22-lane-planner-split/research/L0-critique.md`. Resolved in Section 1: findings 1, 5, 6, 9, and part of 10 (mock-mode screenshots). **Open, must be settled in the plan before Section 2 starts:** finding 2 (`countdownNodeRefs` and `chartMode` are assigned outside their future owners; add setters and allowlist entries), finding 3 (state.js would call layout.js's `makeTeam()` at load time; the suggested fix is an acyclic `teams.js` for lines 23 to 160), finding 4 (the tests' `?t=` cache-busting re-runs only app.js, so split modules keep state between "fresh" imports; pick a reset or per-test module-graph design), finding 7 (the "only boot() starts work" rule is inaccurate; list the load-time effects), finding 8 (per-module contract table; consider keeping assign, tray, slot and board together), finding 10 rest (exact line-count gates, scripted journeys), finding 11 (rollback order after later merges, static cache policy). Note 12 (parser scope) is rejected: the checker has no dependency and its self-test proves it reads every current lane-planner file completely.
 
+- 2026-09-22T16:13Z: **Plan revised before Section 2** (Claude Opus 5, at Anthony's request), resolving every open Lane 0 finding. Facts were taken from app.js at c92a186 with Section 1's statement splitter (157 top-level statements), not estimated:
+  - Finding 2 (assignments to imported `let`s): exactly two exist, `renderTray` writing `countdownNodeRefs` and `applyChartMode` writing `chartMode`. Settled as setters `setCountdownNodeRefs` (pool-badges.js, substitution made in Section 3) and `setChartMode` (app.js, Section 4), both allowlisted where made. `state` and `nextSlotSeq` are only assigned inside state.js, so the earlier `setState` and slot-counter setter are dropped.
+  - Finding 3 (load-time cycle): lines 23 to 160 become an acyclic `teams.js` (imports only catalog.js) and move in Section 2 with state.js. The only cross-module read during loading at c92a186 is `state = {...}` calling `makeTeam()`.
+  - Finding 4 (test isolation): a test-only Node resolve hook copies `freshApp()`'s `?t=` onto every split module and nothing else; the six sibling modules stay shared as today; no production reset function.
+  - Finding 7 (load-time effects): the "only boot() starts work" rule is replaced by the exact effects list in the contract table and a load-effects test with a fixture recorded on the untouched tree.
+  - Finding 8 (module contracts): a contract table (imports, exports, app.js re-exports, mutable state, load-time effects) replaces bare line ranges; assign, tray, slot and board ranges become one `board.js` (they call each other in both directions). One allowed cycle remains, {app, board, warnings, layout, layouts-menu, write-dialog}, with no cross-member access while loading.
+  - Finding 10 rest (exact gates, journeys): "shrinks by roughly N lines" and "under 700 lines" are replaced by a destination manifest checked by the checker's new `--manifest` mode; seven scripted journeys plus ten screenshots under a frozen clock and fixed viewports, with a 0.1 percent pixel threshold, recorded on the untouched tree in Section 2.
+  - Finding 11 (rollback and caching): single-section revert before the next merge, newest-first cascade after later merges, a cold-load check after any merge or rollback, and `Cache-Control: no-cache` on static responses (the collector sends none today), added in Section 2 with one collector restart.
+  - Section changes: Section 2 gains Part A (the five safety-net items above, on the untouched tree) before its moves and now also moves teams.js; Section 3 no longer moves team helpers and makes substitution 1; Section 4 creates one board.js and makes substitution 2; Sections 5 and 6 use the manifest instead of line counts. Setup lines and Anthony's "Opus writes" override are unchanged. Section 2 is larger than first planned (Part A tooling), still one chat. Section 2 envelope: `docs/runs/2026-09-22-lane-planner-split/orders/S2-envelope.md`.
