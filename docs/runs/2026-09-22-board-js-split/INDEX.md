@@ -3,6 +3,12 @@
 Plan ID: 2026-09-22-board-js-split
 Plan file: /Users/anthony/Projects/ai-usage-dashboard/docs/PLAN-2026-09-BOARD-JS-SPLIT.md
 Runner: steps (sequential, one section per fresh chat)
+Handoffs: **automatic** (Anthony, 2026-09-22). Each section's chat launches the next section's
+chat itself when its own work is complete, reviewed, committed and pushed, and still prints the
+copy box as a fallback. Destructive actions, production deploys and Anthony-only decisions still
+stop and ask. Documentation edits (the plan's Build log, this tree) go in the main checkout at
+/Users/anthony/Projects/ai-usage-dashboard; only code changes go in a section's worktree, so the
+Build log never conflicts at merge.
 Started: 2026-09-22 (Lane 0 done)
 Status: **approved 2026-09-22, Steps mode, Opus writes.** Lane 0 complete; verdict safe with revisions. Two blocking plan-text corrections land before Section 1: see [research/L0-critique.md](research/L0-critique.md).
 
