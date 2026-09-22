@@ -266,6 +266,28 @@ launchctl kickstart -k gui/$UID/com.anthony.ai-usage-collector
 
 Wait about 10–20 seconds, then try opening the dashboard again.
 
+## The dashboard hangs for minutes, and restarting the collector doesn't help
+
+If `http://127.0.0.1:8990` spins for a long time (or the menu bar numbers freeze) and the
+restart command above doesn't fix it, the whole Mac may be out of memory rather than the
+collector being broken. Seen on 2026-09-22: the ChatGPT app's built-in Codex had left
+about 380 old helper programs running after 25 hours (a fresh set of connectors, such as
+Plaud, Stitch, Blender and computer use, for every Codex conversation, never closed).
+Swap was almost full, and even a freshly restarted collector could not finish starting.
+
+**Check:** open **Terminal** and run:
+
+```
+ps -axo ppid,comm | grep -cE "node_repl|SkyComputerUseClient|mcp-for-blender"
+```
+
+A normal count is under 10. Hundreds means the leftover helpers are the problem.
+
+**Fix:** quit the ChatGPT app with ⌘Q and reopen it. That closes every helper it started.
+Let any Codex conversation that is still working finish first, because quitting interrupts
+it. Doing this about once a day keeps the pile-up from coming back. If the Mac is still
+very slow afterwards, restart the Mac.
+
 ## The menu bar icon is missing entirely
 
 If you don't see "AI Usage" anywhere in your menu bar (not even "AI –"), the app itself
