@@ -397,6 +397,69 @@ for the Swift architecture (`MenuBuilder.swift` + new `MenuRowViews.swift`). Com
   dead `dashboard/tabs/gemini.js`, added `docs/STATUS-CONTRACT.md` + a shape test.
   Test count 144 → 172.
 
+## Lane Planner module map (as shipped, 2026-09-22)
+
+`dashboard/lane-planner/app.js` was 5,086 lines, the largest file in these tools. The
+app.js split (`docs/PLAN-2026-09-LANE-PLANNER-SPLIT.md`) broke it into eleven focused
+modules plus a 388-line entry file, as pure code motion: every function kept its name,
+parameters and body, and the page's look and behavior did not change. The ten parity
+screenshots and seven scripted journeys are byte-identical before and after.
+
+`app.js` is still the page's only entry script, and it still exports every name it
+exported before the split, so `index.html` and existing tests needed no import changes.
+
+This table is the real import and export surface on main, read from the shipped files,
+not the plan's pre-split estimates.
+
+| Module | Lines | Imports from split modules | Sibling imports | Exports |
+|---|---|---|---|---|
+| `teams.js` | 149 | none (acyclic by rule, so `state.js` may call `makeTeam()` while it loads) | catalog, generator | TEAM_DEFAULTS, makeTeam, makeTeamFallback, migrateLayout, parsePlanTeams |
+| `util.js` | 137 | none | none | PLAN_ID_HELP, announce, basenameOf, el, planIdFromPath, planIdFromPlanText, slugify, todayStamp, validatePlanId |
+| `focus.js` | 229 | util | catalog | clearApiError, copyText, currentFocusKey, resolveFocusKey, restoreFocus, showApiError |
+| `api.js` | 493 | none | generator | LAYOUT_NAME_HELP, MOCK_ENABLED, apiFetch, fetchJson, mockPlan, mockRun, runViewFetchJson |
+| `state.js` | 154 | teams, util | catalog | coordinatorModels, defaultEffortFor, defaultIntegrationTeamId, defaultTeamId, makeSlot, modelById, nonCoordinatorModels, runtimeLabelForModelId, slotRegistry, state |
+| `layout.js` | 642 | teams, state, warnings | catalog, generator | buildLayout, buildLayoutForSave, toApiLayout, toSavedLayoutPayload |
+| `warnings.js` | 187 | util, state, board | none | isOverridden, keepWarning, renderWarningBadges, resolveOverrideSlotId, stableSlotUidForWireSlotId, swapSlotWithFallback, translateWireOverridesToStable |
+| `pool-badges.js` | 125 | state | rules | countdownNodeRefs, formatResetCountdown, poolBadgeInfo, restartCountdownTick, serverCountdownText, setCountdownNodeRefs, tickCountdownNodes |
+| `board.js` | 1,400 | teams, util, focus, state, layout, warnings, pool-badges, app | catalog, rules, generator, dialogs | VIEW_KEY, addTeam, applyChartMode, applyView, assignToSlot, clearSelection, defaultFallbackFor, deleteTeam, findSlot, handleChartLayoutChange, initChartMode, initView, ownedPathsDisabledFor, removeLastRemovableSlot, renderAll, renderPreview, renderTeamsStrip, writeStatusFor |
+| `layouts-menu.js` | 776 | teams, util, focus, api, state, layout, warnings, board, app | catalog, generator, dialogs | applySavedLayout, isBoardNotEmpty, loadPlanIntoBoard, loadPreset, parsePlanLanes, stubParsePlanLanes, toggleLayoutsMenu |
+| `write-dialog.js` | 638 | util, focus, api, state, layout, board, layouts-menu | dialogs | initWriteDialog |
+| `app.js` (entry) | 388 | util, focus, api, state, layout, board, layouts-menu, write-dialog | dialogs | 51 names: the 46 it exported before the split, plus the five below |
+
+Siblings (`catalog.js`, `dialogs.js`, `generator.js`, `rules.js`, `run-view.js`,
+`team-chart.js`) predate the split and were not touched by it.
+
+### Load order
+
+`teams.js`, `util.js`, `focus.js`, `api.js`, `state.js` and `pool-badges.js` sit below one
+allowed cycle, `{app, board, warnings, layout, layouts-menu, write-dialog}`. Inside that
+cycle no module reads another member's binding while it loads, only inside functions.
+`app.js` is the entry, so its dependencies finish loading before its own body runs, and
+`boot()` is its last statement. A load-effects test pins the exact list of load-time
+effects against `tests/fixtures/lane-planner-split/load-effects.json`.
+
+### The five permanent app.js exports beyond the baseline 46
+
+An ES module cannot read a binding another module has not exported, so the modules that
+moved out needed these five names from the entry file. They are permanent, not a leftover
+of a part-finished split, and `tests/lane-planner-page.test.js` keeps them in their own
+`APP_JS_SPLIT_STRUCTURE_EXPORTS` list so the export assertion stays an exact match.
+
+- `chartInstance`: the mounted team chart. Stays in app.js with the chart mounting; `board.js` reads it.
+- `chartMode`: the current planned or live chart mode, a module-level `let` that stays with `chartInstance`; `board.js` reads it.
+- `setChartMode`: the setter `board.js` calls instead of assigning `chartMode`, because a module cannot assign to an imported binding. One of the plan's two allowed setter substitutions.
+- `runViewInstance`: the mounted run view. Stays in app.js with the run-view mounting; `layouts-menu.js` calls `runViewInstance.setPath(...)` after loading a layout.
+- `syncPlanIdValidity`: validates the plan id field, which stays in app.js with the plan identity fields; `layouts-menu.js` calls it from `applySavedLayout` and `loadPlanIntoBoard`.
+
+### Working on these files
+
+`scripts/check-lane-planner-split.mjs c92a186 --manifest scripts/check-lane-planner-split.manifest.json`
+proves every one of the 157 baseline top-level statements still exists exactly once, in its
+assigned module, unchanged apart from the entries in
+`scripts/check-lane-planner-split.allow.json`. Run it, `npm test`, and the journeys
+comparison after any change to these modules. Splitting `board.js` further is a later,
+separate plan; it is one module because its four ranges call each other in both directions.
+
 ## Running on this Mac
 
 - Collector: LaunchAgent `com.anthony.ai-usage-collector` (KeepAlive). Restart:

@@ -1393,6 +1393,54 @@ test('swapSlotWithFallback: returns false if slot has no fallback or does not ex
   assert.equal(app.swapSlotWithFallback('non-existent-slot-uid'), false);
 });
 
+test('keepWarning: the team card Keep anyway button records one override with its teamId, and is idempotent', async () => {
+  // Coverage gap closed in the app.js split, Section 6: keepWarning
+  // (warnings.js) had no unit test and no journey. Both of its call sites
+  // are click handlers, so this drives the real one on a team card: the
+  // isOverridden guard, the teamId normalisation and the pushed shape.
+  const app = await freshApp();
+  const team = app.addTeam('Unstaffed Team');
+  const warnings = checkLayout(app.buildLayout(), {});
+  const teamWarning = warnings.find((w) => w.teamId === team.id);
+  assert.ok(teamWarning, 'expected a warning on a team with no lanes');
+  assert.equal(app.state.overrides.length, 0);
+
+  const dom = installTeamRenderDom();
+  try {
+    // Render the strip, then find the Keep anyway button on this team's card.
+    const render = () => app.renderTeamsStrip(app.buildLayout(), checkLayout(app.buildLayout(), {}));
+    const keepButton = () => dom.nodes().find((node) => node.getAttribute?.('class')?.includes('lp-warning-badge__keep'));
+    const keptLabels = () => dom.nodes().filter((node) => node.getAttribute?.('class')?.includes('lp-warning-badge__kept'));
+
+    render();
+    const keep = keepButton();
+    assert.ok(keep, 'expected a Keep anyway button on the unstaffed team card');
+    assert.equal(keep.textContent, 'Keep anyway');
+    assert.equal(keptLabels().length, 0, 'nothing is kept before the click');
+
+    await keep.dispatch('click');
+
+    assert.equal(app.state.overrides.length, 1, 'one click must record exactly one override');
+    const override = app.state.overrides[0];
+    assert.equal(override.slotUid, `team:${team.id}`);
+    assert.equal(override.teamId, team.id, 'a team warning must carry its teamId, not null');
+    assert.equal(override.code, teamWarning.code);
+    assert.equal(override.message, teamWarning.message);
+    assert.match(override.keptAt, /^\d{4}-\d{2}-\d{2}T/, 'keptAt must be an ISO timestamp');
+
+    // The isOverridden guard inside keepWarning: re-rendering now shows
+    // "(kept)" and no button, and a second click cannot duplicate the entry.
+    render();
+    assert.equal(keepButton(), undefined, 'a kept warning must render no Keep anyway button');
+    assert.equal(keptLabels().length, 1, 'a kept warning must render the (kept) label');
+
+    await keep.dispatch('click');
+    assert.equal(app.state.overrides.length, 1, 'a second keep of the same warning must not duplicate the override');
+  } finally {
+    dom.restore();
+  }
+});
+
 test('isBoardNotEmpty: accurately detects filled slots and custom titles', async () => {
   const app = await freshApp();
 
