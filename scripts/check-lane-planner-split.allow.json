@@ -5,7 +5,18 @@
       "from": "    toggleLayoutsMenu(false);\n  });\n",
       "to": "    toggleLayoutsMenu(false);\n  });\n  /* 2026-09-22: Escape closes the Layouts menu, restores aria-expanded and\n   * hands focus back to the toggle. Before this, the page had no Escape\n   * handler for the menu at all, so a keyboard or screen reader user could\n   * only dismiss it by clicking somewhere else.\n   *\n   * Registered in the capture phase (the `true` below) so it runs before\n   * the global selection-clearing Escape listener, which is a bubble-phase\n   * listener on document registered while this module loads. Capture always\n   * precedes bubble, so registration order does not matter. The\n   * stopPropagation() then keeps a single Escape from both closing the menu\n   * and clearing a card or slot selection: the topmost thing wins, and a\n   * second Escape clears the selection as it always did.\n   *\n   * A dialog opened over the menu (Save current as..., Delete) owns Escape\n   * first, so this stands aside while isDialogOpen() is true and lets the\n   * native <dialog> close itself. toggleLayoutsMenu(false) is synchronous\n   * on its close path (it only sets `hidden` and aria-expanded before\n   * returning), so the panel is already hidden by the time focus moves. */\n  document.addEventListener('keydown', (ev) => {\n    if (ev.key !== 'Escape') return;\n    const panel = document.getElementById('layouts-menu-panel');\n    if (!panel || panel.hasAttribute('hidden')) return;\n    if (isDialogOpen()) return;\n    ev.stopPropagation();\n    toggleLayoutsMenu(false);\n    document.getElementById('layouts-menu-btn')?.focus();\n  }, true);\n",
       "reason": "2026-09-22, Anthony's explicit override of the pure-motion freeze: Escape closes the Layouts menu, sets aria-expanded=false and returns focus to #layouts-menu-btn. Capture-phase listener plus stopPropagation so it takes precedence over the global selection-clearing Escape without replacing it. This is a deliberate behavior change, not code motion; it is allowlisted so the rest of the split stays verifiable."
+    },
+    {
+      "name": "renderTray",
+      "from": "countdownNodeRefs = freshCountdownRefs;",
+      "to": "setCountdownNodeRefs(freshCountdownRefs);",
+      "reason": "Setter substitution 1 (plan Interfaces, Shared state and setters): countdownNodeRefs moved to pool-badges.js in Section 3 while renderTray stayed in app.js, and a module may not assign another module's let."
     }
   ],
-  "added": []
+  "added": [
+    {
+      "name": "setCountdownNodeRefs",
+      "reason": "The setter pool-badges.js gained in Section 3 so renderTray can replace the countdown node refs that now live there."
+    }
+  ]
 }
