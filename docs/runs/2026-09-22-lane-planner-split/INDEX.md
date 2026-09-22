@@ -44,8 +44,8 @@ Nothing is deferred out of this plan.
 
 ## Known and accepted, not defects of this plan
 
-- Escape does not close the Write plan dialog. Identical to the pre-split baseline; neither version registers a `cancel` listener. Verified by source comparison in Section 6.
-- A modal prompt opened over the Layouts menu does not close on a synthesized Escape. Reproduces identically on the unmodified baseline.
+- **Corrected 2026-09-22:** Section 6 first reported that Escape does not close the Write plan dialog. That was a tooling artefact, not app behavior. A bare native `<dialog>` with no app code on it ignores the same synthesized Escape, so the browser tool cannot reach the platform's dialog close path. No `cancel` listener is registered on `#write-dialog` and nothing prevents default, so by the HTML spec a real Escape closes it. No code change was made. Details in [lanes/S6.md](lanes/S6.md).
+- A modal prompt opened over the Layouts menu does not close on a synthesized Escape. Same cause as above, and it reproduces identically on the unmodified baseline.
 
 ## Later, separate plan
 
