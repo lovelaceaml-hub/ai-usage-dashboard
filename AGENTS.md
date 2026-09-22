@@ -10,6 +10,8 @@ The active plan is `docs/PLAN-2026-08-USAGE-ACCURACY-REVIEW.md`; its `## Build l
 
 A second active plan, `/Users/anthony/Projects/docs/PLAN-lane-planner.md`, is building the Lane Planner page in this same repository (`dashboard/lane-planner/`, a server-side write endpoint, and this lane's documentation). Its own `## Build log` and record tree at `/Users/anthony/Projects/docs/runs/2026-09-05-lane-planner/` are the source of truth for that work.
 
+A third plan, `docs/PLAN-2026-09-LANE-PLANNER-SPLIT.md` (drafted 2026-09-22), splits `dashboard/lane-planner/app.js` into focused modules as pure code motion with no change to the page's look or behavior. Its `## Build log` is the source of truth for that work; until it completes, any other change to `dashboard/lane-planner/*.js` must wait for it or be agreed with its coordinator.
+
 ## Verification
 
 - Focused provider or UI tests for every changed module.
