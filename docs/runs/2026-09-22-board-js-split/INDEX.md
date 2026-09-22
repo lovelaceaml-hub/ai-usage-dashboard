@@ -3,20 +3,20 @@
 Plan ID: 2026-09-22-board-js-split
 Plan file: /Users/anthony/Projects/ai-usage-dashboard/docs/PLAN-2026-09-BOARD-JS-SPLIT.md
 Runner: steps (sequential, one section per fresh chat)
-Started: not started
-Status: **approved 2026-09-22, Steps mode, Opus writes.** Lane 0 (plan critic) runs first.
+Started: 2026-09-22 (Lane 0 done)
+Status: **approved 2026-09-22, Steps mode, Opus writes.** Lane 0 complete; verdict safe with revisions. Two blocking plan-text corrections land before Section 1: see [research/L0-critique.md](research/L0-critique.md).
 
 ## Baselines
 
 | Repo | Path | Branch | Baseline HEAD |
 |---|---|---|---|
-| ai-usage-dashboard | /Users/anthony/Projects/ai-usage-dashboard | main | `ad9683e` (main at the completion of the app.js split). Statement baseline for the checker stays `c92a186`. |
+| ai-usage-dashboard | /Users/anthony/Projects/ai-usage-dashboard | main | `0466f7b` (main; `ad9683e` was the app.js split's completion, and the two commits since are documentation only). Statement baseline for the checker stays `c92a186`. |
 
 ## Lanes
 
 | Lane | Title | State | Model | Worktree | Review | Depends on |
 |---|---|---|---|---|---|---|
-| L0 | Plan critic | planned | gpt-5.6-sol · high (Codex, read-only; fallback Sonnet 5 · high) | none | none | none |
+| L0 | Plan critic | **done** | Claude Opus 5 · high, read-only (Anthony's lane change 2026-09-22, replacing gpt-5.6-sol) | none | none | none |
 | S1 | The acyclic leaves and selection (preview.js, assign.js, selection.js) | planned | Claude Opus 5 · high | pending | Sonnet 5 · high | L0 |
 | S2 | The tray and slot rendering (tray.js, slot.js) | planned | Claude Opus 5 · high | pending | Sonnet 5 · high | S1 |
 | S3 | Columns, teams strip and view toggles (columns.js, teams-strip.js, view.js) | planned | Claude Opus 5 · high | pending | Sonnet 5 · high | S2 |
@@ -55,7 +55,7 @@ the app.js split and lives in this same repository:
 - Plan: [PLAN-2026-09-BOARD-JS-SPLIT.md](../../PLAN-2026-09-BOARD-JS-SPLIT.md)
 - Predecessor: [the app.js split](../../PLAN-2026-09-LANE-PLANNER-SPLIT.md), complete, and its [run tree](../2026-09-22-lane-planner-split/INDEX.md)
 
-<!-- lane: L0 state: planned model: gpt-5.6-sol worktree: none review: none updated: 2026-09-22T21:40Z -->
+<!-- lane: L0 state: done model: opus-5 worktree: none review: none updated: 2026-09-22T22:05Z -->
 <!-- lane: S1 state: planned model: opus-5 worktree: pending review: pending updated: 2026-09-22T21:40Z -->
 <!-- lane: S2 state: planned model: opus-5 worktree: pending review: pending updated: 2026-09-22T21:40Z -->
 <!-- lane: S3 state: planned model: opus-5 worktree: pending review: pending updated: 2026-09-22T21:40Z -->

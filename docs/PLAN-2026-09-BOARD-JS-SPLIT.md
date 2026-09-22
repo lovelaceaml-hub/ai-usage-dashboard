@@ -50,7 +50,24 @@ each declaration's **baseline start line** (which is exactly what the manifest k
 | `board.js` keeps | renderBoard 3372, renderAll 3460 | 63 |
 
 `board.js` ends at roughly **85 lines** with its header and imports, down from 1,400. Every
-range stays contiguous so each section's diff is reviewable.
+module's range is contiguous except `board.js`'s own, which is two ranges because
+`preview.js` sits between `renderBoard` and `renderAll` (Lane 0 finding 5).
+
+These are the exact baseline ranges each section writes into the manifest. They were
+re-derived from `board.js`'s real declaration offsets, so a section copies them rather than
+recomputing them:
+
+| Module | Baseline range | Lines |
+|---|---|---|
+| `selection.js` | `[2107, 2139]` | 33 |
+| `assign.js` | `[2140, 2237]` | 98 |
+| `tray.js` | `[2238, 2434]` | 197 |
+| `slot.js` | `[2435, 2830]` | 396 |
+| `columns.js` | `[2831, 2943]` | 113 |
+| `teams-strip.js` | `[2944, 3260]` | 317 |
+| `view.js` | `[3261, 3371]` | 111 |
+| `preview.js` | `[3417, 3459]` | 43 |
+| `board.js` | `[3372, 3416]`, `[3460, 3477]` | 63 |
 
 ### The dependency shape, and why it is safe
 
@@ -63,9 +80,35 @@ the thing this plan has to handle rather than pretend away.
 
 After the split:
 
-- **Below the cycle, acyclic:** `assign.js` (its `assignToSlot` calls only `findSlot` and `defaultFallbackFor`, both internal) and `preview.js` (`renderPreview` calls only `planPathFor` and `runTreePathFor`, both internal). Splitting `preview.js` out is a real gain, not cosmetic: four cycle members call `renderPreview`, and moving it below the cycle removes all four of those edges.
-- **One allowed cycle**, the same shape the app.js split already governs: `{board, selection, tray, slot, columns, teams-strip, view}`. Inside it no module may read or call another member's binding **while it loads**, only inside functions. Every one of these declarations is a function or a simple `const`/`let`, so this holds at the baseline and the load-effects test enforces it.
-- The wider cycle from the app.js split, `{app, board, warnings, layout, layouts-menu, write-dialog}`, still holds; these seven modules join it rather than replacing it.
+- **Below the cycle, acyclic: `assign.js` only.** `assignToSlot` calls `findSlot` and `defaultFallbackFor` internally, plus `defaultEffortFor`, `modelById` and `announce` from `state.js` and `util.js`. None of `state.js`, `util.js` or `catalog.js` imports back into the cycle, so `assign.js` really does sit below it. Do not read "internal" as "no imports": see the import table below.
+- **One allowed cycle, eight modules:** `{board, selection, tray, slot, columns, teams-strip, view, preview}`. Inside it no module may read or call another member's binding **while it loads**, only inside functions. Every one of these declarations is a function or a simple `const`/`let`, so this holds at the baseline and the load-effects test enforces it.
+- **`preview.js` is a cycle member, corrected by Lane 0.** An earlier draft of this plan claimed it fell below the cycle. It does not: `renderPreview` calls `buildLayout` and `toApiLayout` from `layout.js`, `layout.js` imports `warnings.js`, `warnings.js` imports `board.js`, and `board.js`'s `renderAll` calls `renderPreview` back. So the four calling edges from `renderSlot`, `renderIntegrationColumn`, `renderTeamsStrip` and `renderAll` are **not** removed by the split. `preview.js` is still worth extracting, because it takes 43 lines out of `board.js` and isolates the generator-facing code, but that is the whole of the gain. This is not a page-load risk: `renderPreview` touches `layout.js` only inside the function body.
+- The wider cycle from the app.js split, `{app, board, warnings, layout, layouts-menu, write-dialog}`, still holds; these modules join it rather than replacing it.
+
+### Per-module imports (Lane 0 finding 4, derived mechanically)
+
+Every external name each module must import, matched against each declaration's real body.
+The two entries most likely to be missed are the ones the app.js split was bitten by, because
+they appear only inside a `...spread()`: `nonCoordinatorModels` and `el` at `board.js:644`
+(going to `slot.js`), and `MODELS` and `el` at `board.js:926, 990, 1045` (going to
+`teams-strip.js`).
+
+| Module | External names it must import |
+|---|---|
+| `selection.js` | `state` |
+| `assign.js` | `DEFAULTS`, `announce`, `defaultEffortFor`, `modelById`, `state` |
+| `tray.js` | `MODELS`, `currentFocusKey`, `el`, `modelById`, `poolBadgeInfo`, `restoreFocus`, `setCountdownNodeRefs`, `state` |
+| `slot.js` | `confirmDialog`, `defaultEffortFor`, `defaultTeamId`, `el`, `modelById`, `nonCoordinatorModels`, `renderWarningBadges`, `restoreFocus`, `slotRegistry`, `state` |
+| `columns.js` | `coordinatorModels`, `defaultIntegrationTeamId`, `el`, `makeSlot`, `modelById`, `renderWarningBadges`, `state` |
+| `teams-strip.js` | `MODELS`, `TEAM_DEFAULTS`, `currentFocusKey`, `defaultEffortFor`, `el`, `isOverridden`, `keepWarning`, `makeTeam`, `modelById`, `restoreFocus`, `state` |
+| `view.js` | `buildLayout`, `chartInstance`, `chartMode`, `makeTeam`, `setChartMode`, `state`, `toApiLayout` |
+| `preview.js` | `buildLayout`, `generatorMod`, `state`, `toApiLayout` |
+| `board.js` keeps | `announce`, `buildLayout`, `chartInstance`, `checkLayout`, `currentFocusKey`, `isOverridden`, `renderWarningBadges`, `restartCountdownTick`, `restoreFocus`, `stableSlotUidForWireSlotId`, `state`, `toApiLayout` |
+
+Cross-module imports sit on top of these: `selection.js` needs `assignToSlot`, `renderAll`
+and `renderTray`; `columns.js` needs `renderSlot`, `laneIdForSlot`, `removeLastRemovableSlot`
+and `renderPreview`; `board.js` needs `renderTray`, `renderTeamsStrip`, `renderPreview`,
+`renderColumn` and `renderIntegrationColumn`.
 
 ### No setter substitution is needed (verified, not assumed)
 
@@ -105,8 +148,11 @@ The export-surface test must stay an exact `deepEqual` and `APP_JS_TEMPORARY_SPL
 must be empty again at the end of every section.
 
 `board.js` currently reads `chartInstance` and `chartMode` from app.js and calls
-`setChartMode`. Those three names move with `applyChartMode` into `view.js`, so
-`view.js` takes on that import and board.js drops it.
+`setChartMode`. `view.js` takes on all three with `applyChartMode`. **`board.js` keeps
+`chartInstance`** (Lane 0 finding 2): `renderAll` still reads it, so board.js ends with
+`import { chartInstance } from './app.js';` and drops only `chartMode` and `setChartMode`.
+Deleting the whole import would pass `node --check` and all 504 tests and fail only in the
+journeys, which is exactly how the app.js split was bitten.
 
 ## Verification commands (every section, from its worktree)
 
@@ -153,10 +199,33 @@ any setter substitution needed that this plan has not named?
 Setup: frontier · high · Lane: Claude, Opus 5 · high writes (fallback Sonnet 5 · high) · Agents: none · Review: controller Sonnet 5 · high · Hygiene: Haiku 4.5 · low
 Worktree: own. Depends on: Lane 0.
 
-Create `preview.js`, `assign.js` and `selection.js` (174 baseline lines, the two acyclic
-modules plus the smallest cycle member). Update the manifest and the fresh-graph hook's
-module list. This section is deliberately small: it proves the manifest and hook changes
-work before any large body moves.
+Create `preview.js`, `assign.js` and `selection.js` (174 baseline lines: `assign.js` below
+the cycle, `preview.js` and `selection.js` inside it). This section is deliberately small: it
+proves the manifest change works before any large body moves. Three Lane 0 corrections apply
+here:
+
+- **Manifest, per section only** (finding 6). Add exactly these three modules and carve their
+  ranges out of `board.js`'s entry in the same edit. Naming a module the section does not
+  create makes the checker demand its statements in `app.js`, where they are not, and the
+  checker fails.
+- **The fresh-graph hook needs no edit** (finding 7). `tests/helpers/lane-planner-fresh-graph.mjs`
+  derives `SPLIT_MODULES` from the manifest, so updating the manifest updates it. There is no
+  hand-maintained list; do not add one.
+- **Repair `warnings.js`** (finding 8). `warnings.js:13` is
+  `import { findSlot, renderAll } from './board.js';` and `findSlot` moves to `assign.js` in
+  this section. Split that import across the two modules rather than re-exporting `findSlot`
+  from `board.js`: it keeps `APP_JS_TEMPORARY_SPLIT_EXPORTS` empty and adds no re-export. Apply
+  the same treatment to `app.js:23` and `app.js:36` per Export surface above.
+
+```allowlist
+/Users/anthony/Projects/ai-usage-dashboard/dashboard/lane-planner/board.js
+/Users/anthony/Projects/ai-usage-dashboard/dashboard/lane-planner/preview.js
+/Users/anthony/Projects/ai-usage-dashboard/dashboard/lane-planner/assign.js
+/Users/anthony/Projects/ai-usage-dashboard/dashboard/lane-planner/selection.js
+/Users/anthony/Projects/ai-usage-dashboard/dashboard/lane-planner/warnings.js
+/Users/anthony/Projects/ai-usage-dashboard/dashboard/lane-planner/app.js
+/Users/anthony/Projects/ai-usage-dashboard/scripts/check-lane-planner-split.manifest.json
+```
 
 ### Section 2: The tray and slot rendering
 Setup: frontier · high · Lane: Claude, Opus 5 · high writes (fallback Sonnet 5 · high) · Agents: none · Review: controller Sonnet 5 · high · Hygiene: Haiku 4.5 · low
@@ -165,16 +234,37 @@ Worktree: own. Depends on: Section 1.
 Create `tray.js` and `slot.js` (593 baseline lines, the largest section). `slot.js`'s
 `renderSlot` is 249 lines on its own. Watch for the `...name()` spread shape that cost the
 app.js split an afternoon: an identifier used only behind a spread is easy to miss when
-computing imports.
+computing imports. The two at risk here are named in the import table above
+(`nonCoordinatorModels` and `el` at `board.js:644`, and `MODELS` and `el` in
+`renderTeamsStrip`). Add only `tray.js` and `slot.js` to the manifest in this section.
+
+```allowlist
+/Users/anthony/Projects/ai-usage-dashboard/dashboard/lane-planner/board.js
+/Users/anthony/Projects/ai-usage-dashboard/dashboard/lane-planner/tray.js
+/Users/anthony/Projects/ai-usage-dashboard/dashboard/lane-planner/slot.js
+/Users/anthony/Projects/ai-usage-dashboard/dashboard/lane-planner/app.js
+/Users/anthony/Projects/ai-usage-dashboard/scripts/check-lane-planner-split.manifest.json
+```
 
 ### Section 3: Columns, the teams strip and the view toggles
 Setup: frontier · high · Lane: Claude, Opus 5 · high writes (fallback Sonnet 5 · high) · Agents: none · Review: controller Sonnet 5 · high · Hygiene: Haiku 4.5 · low
 Worktree: own. Depends on: Section 2.
 
 Create `columns.js`, `teams-strip.js` and `view.js` (541 baseline lines). `view.js` takes
-over the `chartInstance` / `chartMode` / `setChartMode` import from app.js. After this
-section `board.js` holds only `renderBoard` and `renderAll`, and every module the plan
-names exists.
+over `chartInstance`, `chartMode` and `setChartMode` from app.js, but **`board.js` keeps
+its own `chartInstance` import** because `renderAll` still reads it (Lane 0 finding 2). Add
+only these three modules to the manifest, and finish `board.js`'s entry as the two ranges
+`[3372, 3416]` and `[3460, 3477]`. After this section `board.js` holds only `renderBoard` and
+`renderAll`, and every module the plan names exists.
+
+```allowlist
+/Users/anthony/Projects/ai-usage-dashboard/dashboard/lane-planner/board.js
+/Users/anthony/Projects/ai-usage-dashboard/dashboard/lane-planner/columns.js
+/Users/anthony/Projects/ai-usage-dashboard/dashboard/lane-planner/teams-strip.js
+/Users/anthony/Projects/ai-usage-dashboard/dashboard/lane-planner/view.js
+/Users/anthony/Projects/ai-usage-dashboard/dashboard/lane-planner/app.js
+/Users/anthony/Projects/ai-usage-dashboard/scripts/check-lane-planner-split.manifest.json
+```
 
 ### Section 4: Verify, document, back up
 Setup: frontier · high · Lane: Claude Sonnet 5 · high (fallback Opus 5 · high) · Agents: none · Review: controller Sonnet 5 · high, completion review · Hygiene: Haiku 4.5 · low
@@ -186,6 +276,13 @@ or Confirm; live versus baseline shown to Anthony for acknowledgement; update th
 map in `docs/HANDOFF.md` and `README.md` to the nine new modules; update the AGENTS.md
 active-plan line; confirm the remote is private and push; remove the worktrees and lane
 branches; write the ledger rows.
+
+```allowlist
+/Users/anthony/Projects/ai-usage-dashboard/docs/HANDOFF.md
+/Users/anthony/Projects/ai-usage-dashboard/README.md
+/Users/anthony/Projects/ai-usage-dashboard/AGENTS.md
+/Users/anthony/Projects/ai-usage-dashboard/docs/PLAN-2026-09-BOARD-JS-SPLIT.md
+```
 
 ## Release, rollback and caching
 
@@ -204,3 +301,6 @@ Files carry no em dash or en dash characters (the existing page test enforces th
 
 - 2026-09-22: Plan drafted by Claude (Opus 5 · high) in the app.js split's Section 6 chat, at Anthony's request ("file the board.js split as its own plan"). Module boundaries, the 34 declarations, their baseline start lines and the call graph were read from `board.js` on main and `app.js` at `c92a186`, not estimated. All 34 declarations are assigned to exactly one of nine modules, checked for duplicates and gaps.
 - 2026-09-22: **Anthony approved it and chose Steps and "Opus writes again."** Lane change recorded before any section starts: Sections 1 to 3 move from the Codex lane (Luna) to the Claude lane with Opus 5 · high as writer, an explicit override of the routing row and not re-litigated. Section reviews stay Sonnet 5 · high read-only after a Haiku 4.5 · low hygiene sweep; Section 4 stays Sonnet 5 · high with Opus 5 · high as its fallback. **Lane 0 (plan critic) runs first**, before Section 1, per this plan's own gate. Not started.
+- 2026-09-22: **Lane 0 runtime changed before work resumed, on Anthony's instruction: "use Opus instead of Sol."** Lane 0 was declared Codex `gpt-5.6-sol` · high, read-only, in both this plan and `docs/runs/2026-09-22-board-js-split/orders/L0-envelope.md`. Sol was probed (available, Codex primary 95 percent), dispatched read-only, and stopped mid-run when Anthony changed the lane; it wrote nothing (working tree verified clean). The critique was then produced by Claude Opus 5 · high, read-only, in the coordinator session. Recorded here before Section 1 starts, per the runtime-change rule.
+- 2026-09-22: **Lane 0 complete.** Critique at `docs/runs/2026-09-22-board-js-split/research/L0-critique.md`. Verdict: safe with revisions. Ten findings, two blocking, both wrong statements of fact rather than boundary problems: (1) `preview.js` does not fall below the cycle, because `renderPreview` calls `buildLayout`/`toApiLayout` from `layout.js`, and `layout.js` imports `warnings.js`, which imports `board.js`; the cycle is eight modules, not seven, and the claimed removal of four edges does not happen. (2) "board.js drops it" is wrong: `renderAll` still reads `chartInstance`, so `board.js` keeps that `app.js` import while `chartMode` and `setChartMode` leave with `applyChartMode`. **The nine module boundaries and the three section boundaries both stand.** Confirmed correct: the no-setter claim in full (`touchGhost`, `TOUCH_DRAG_THRESHOLD_PX`, `VIEW_KEY` each touched only inside their destination module, so the allowlist stays byte-identical), both placement judgments (`laneIdForSlot` and `removeLastRemovableSlot` keep to `slot.js`), the line arithmetic for all nine modules, the 504-test floor, and the checker green at `c92a186`.
+- 2026-09-22: **Lane 0's findings applied to this plan, before Section 1 starts.** Blocking findings 1 and 2 corrected in "The dependency shape" and "Export surface": the allowed cycle is now stated as eight modules including `preview.js`, `preview.js`'s justification is restated honestly as 43 lines out of `board.js` rather than leaving the cycle, and `board.js` is recorded as keeping its `chartInstance` import. Non-blocking findings folded in: the `assign.js` sentence reworded (3); a per-module import table added, naming the two spread-hidden identifiers (4); the contiguity sentence corrected and a baseline range table added, with `board.js` as two ranges (5); Sections 1 to 3 told to add only their own modules to the manifest (6); the fresh-graph clause removed from Section 1, because `SPLIT_MODULES` is derived from the manifest (7); Section 1 given the `warnings.js` `findSlot` repair, split-the-import rather than re-export (8); fenced allowlist blocks added to Sections 1 to 4 so a section can compile for Codex if it ever spills (9). The run INDEX's stale baseline corrected to `0466f7b` (10). No module boundary and no section boundary changed.
