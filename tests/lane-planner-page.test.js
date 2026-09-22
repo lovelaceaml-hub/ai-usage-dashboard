@@ -719,11 +719,15 @@ const APP_JS_EXPORTS_AT_SPLIT_BASELINE = [
 const APP_JS_TEMPORARY_SPLIT_EXPORTS = [];
 
 // Names app.js exports permanently because of how the split is shaped, not
-// because it exported them at the baseline. These are module-level state
-// that stays in app.js with the chart mounting, plus the setter a module
-// must use instead of assigning it (plan Interfaces, setter substitution 2).
-// Unlike a temporary export nothing later removes them.
-const APP_JS_SPLIT_STRUCTURE_EXPORTS = ['chartInstance', 'chartMode', 'setChartMode'];
+// because it exported them at the baseline. These are module-level state and
+// helpers that stay in app.js with the run-view and chart mounting and the
+// plan identity fields, plus the setter a module must use instead of
+// assigning one of them (plan Interfaces, setter substitution 2). Section 4
+// added the three chart names for board.js; Section 5 added runViewInstance
+// and syncPlanIdValidity, which layouts-menu.js reads. Unlike a temporary
+// export nothing later removes them, and the plan's Interfaces contract
+// table lists all five in app.js's "Must export for other modules" cell.
+const APP_JS_SPLIT_STRUCTURE_EXPORTS = ['chartInstance', 'chartMode', 'setChartMode', 'runViewInstance', 'syncPlanIdValidity'];
 
 // Exports that are not functions, and the typeof each one must have.
 const APP_JS_NON_FUNCTION_EXPORTS = new Map([
@@ -731,6 +735,7 @@ const APP_JS_NON_FUNCTION_EXPORTS = new Map([
   ['VIEW_KEY', 'string'],
   ['chartInstance', 'object'],
   ['chartMode', 'string'],
+  ['runViewInstance', 'object'],
 ]);
 
 test('app.js still exports exactly the names it exported before the split', async () => {
@@ -948,13 +953,18 @@ test('F4: .lp-slot__remove and every text input inside .lp-integration declare a
   pxAtLeast32(integrationInputBlock, 'min-height', '.lp-integration input[type="text"]');
 });
 
-test('dialogs.js: app.js imports promptDialog/confirmDialog/isDialogOpen and no longer calls the native window.prompt/confirm/alert', () => {
+test('dialogs.js: the page modules import promptDialog/confirmDialog/isDialogOpen and no longer call the native window.prompt/confirm/alert', () => {
   const { js } = readAll();
-  assert.match(
-    js,
-    /import\s*\{\s*promptDialog,\s*confirmDialog,\s*isDialogOpen\s*\}\s*from\s*['"]\.\/dialogs\.js['"]/,
-    'expected app.js to import promptDialog, confirmDialog, and isDialogOpen from dialogs.js',
-  );
+  // One assertion per name rather than one fixed import line: the split
+  // spread these three across app.js, layouts-menu.js and write-dialog.js,
+  // and each must still come from dialogs.js.
+  for (const name of ['promptDialog', 'confirmDialog', 'isDialogOpen']) {
+    assert.match(
+      js,
+      new RegExp(String.raw`import\s*\{[^}]*\b${name}\b[^}]*\}\s*from\s*['"]\./dialogs\.js['"]`),
+      `expected a page module to import ${name} from dialogs.js`,
+    );
+  }
   assert.ok(!/window\.prompt\(/.test(js), 'app.js still calls window.prompt');
   assert.ok(!/window\.confirm\(/.test(js), 'app.js still calls window.confirm');
   assert.ok(!/window\.alert\(/.test(js), 'app.js still calls window.alert');
