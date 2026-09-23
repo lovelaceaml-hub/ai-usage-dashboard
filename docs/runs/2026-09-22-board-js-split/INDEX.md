@@ -10,7 +10,7 @@ stop and ask. Documentation edits (the plan's Build log, this tree) go in the ma
 /Users/anthony/Projects/ai-usage-dashboard; only code changes go in a section's worktree, so the
 Build log never conflicts at merge.
 Started: 2026-09-22 (Lane 0 done)
-Status: **all three code sections complete.** Sections 1 and 2 merged; Section 3 merged as `b1da5ac`. Every one of the nine modules the plan names now exists and `board.js` is 90 lines, down from 1,400. Section 4, the completion section, is unblocked.
+Status: **COMPLETE 2026-09-22.** All four sections done. Sections 1 to 3 merged as `3447ade`, `23b0568` and `b1da5ac`; Section 4 verified merged `main`, wrote the documentation and cleaned up, and its completion review passed. `board.js` is 90 lines holding only `renderBoard` and `renderAll`, down from 1,400, and all nine modules exist. No worktree and no lane branch survives. There is no Section 5.
 
 ## Baselines
 
@@ -25,8 +25,8 @@ Status: **all three code sections complete.** Sections 1 and 2 merged; Section 3
 | L0 | Plan critic | **done** | Claude Opus 5 · high, read-only (Anthony's lane change 2026-09-22, replacing gpt-5.6-sol) | none | none | none |
 | S1 | The acyclic leaves and selection (preview.js, assign.js, selection.js) | **merged** `3447ade` | Claude Opus 5 · high | removed after merge | Sonnet 5 · high, PASS | L0 (done) |
 | S2 | The tray and slot rendering (tray.js, slot.js) | **merged** `23b0568` | Claude Opus 5 · high | removed after merge | Sonnet 5 · high, PASS | S1 (merged) |
-| S3 | Columns, teams strip and view toggles (columns.js, teams-strip.js, view.js) | **merged** `b1da5ac` | Claude Opus 5 · high | `/Users/anthony/.claude/worktrees/2026-09-22-board-js-split/S3` (branch `lane/2026-09-22-board-js-split/S3`), remove in S4 | Sonnet 5 · high, PASS | S2 (merged) |
-| S4 | Verify, document, back up | **ready, gate satisfied by `b1da5ac`** | Claude Sonnet 5 · high (fallback Opus 5 · high) | none (main) | completion review | S1 to S3 (all merged) |
+| S3 | Columns, teams strip and view toggles (columns.js, teams-strip.js, view.js) | **merged** `b1da5ac` | Claude Opus 5 · high | removed in S4 | Sonnet 5 · high, PASS | S2 (merged) |
+| S4 | Verify, document, back up | **done** | Claude Opus 5 · high (the declared fallback; the chat opened on Opus) | none (main) | completion review, Sonnet 5 · high, PASS | S1 to S3 (all merged) |
 
 ## Folders
 
@@ -49,7 +49,7 @@ the app.js split and lives in this same repository:
 
 **Never re-record** `baseline/fixed/` or `load-effects.json`.
 
-## Open questions for Lane 0
+## Open questions for Lane 0 (all answered, Lane 0 done)
 
 1. Are the nine module boundaries right, or is there a better seam?
 2. Is the cycle analysis correct, in particular that `assign.js` and `preview.js` fall below the cycle?
@@ -64,5 +64,5 @@ the app.js split and lives in this same repository:
 <!-- lane: L0 state: done model: opus-5 worktree: none review: none updated: 2026-09-22T22:05Z -->
 <!-- lane: S1 state: merged model: opus-5 worktree: removed review: pass updated: 2026-09-22T22:35Z -->
 <!-- lane: S2 state: merged model: opus-5 worktree: removed review: pass updated: 2026-09-22T23:05Z -->
-<!-- lane: S3 state: merged model: opus-5 worktree: /Users/anthony/.claude/worktrees/2026-09-22-board-js-split/S3 review: pass updated: 2026-09-22T23:20Z -->
-<!-- lane: S4 state: ready model: sonnet-5 worktree: none review: pending updated: 2026-09-22T23:05Z -->
+<!-- lane: S3 state: merged model: opus-5 worktree: removed review: pass updated: 2026-09-23T01:25Z -->
+<!-- lane: S4 state: done model: opus-5 worktree: none review: pass updated: 2026-09-23T01:25Z -->

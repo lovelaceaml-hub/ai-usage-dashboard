@@ -45,8 +45,8 @@ export { applySavedLayout, isBoardNotEmpty, loadPlanIntoBoard, loadPreset, parse
 
 // chartInstance, chartMode, setChartMode, runViewInstance and
 // syncPlanIdValidity are not baseline exports: they are the split's own
-// structure. board.js reads the two chart lets and writes the mode through
-// the setter; layouts-menu.js reads the mounted run view and revalidates
+// structure. board.js reads chartInstance; view.js reads both chart lets and
+// writes the mode through the setter; layouts-menu.js reads the mounted run view and revalidates
 // the plan id field. All of them stay here with the run-view and chart
 // mounting and the plan identity fields, so unlike a temporary export
 // nothing later removes them.
@@ -109,7 +109,7 @@ export function setChartInstanceForTests(instance) {
   chartInstance = instance;
 }
 
-/** board.js's applyChartMode sets the mode; chartMode lives here with
+/** view.js's applyChartMode sets the mode; chartMode lives here with
  * chartInstance and the chart mounting, and a module may not assign
  * another module's let (plan Interfaces, setter substitution 2). */
 export function setChartMode(mode) {

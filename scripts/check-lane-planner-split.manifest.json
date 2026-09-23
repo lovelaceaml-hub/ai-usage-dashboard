@@ -2,7 +2,7 @@
   "baseline": "c92a186",
   "note": "Destination of every top-level statement of dashboard/lane-planner/app.js at the baseline commit, by the baseline line on which the statement starts (docs/PLAN-2026-09-LANE-PLANNER-SPLIT.md, Interfaces). A statement whose module file does not exist yet must still be in app.js.",
   "modules": {
-    "app.js": [[1, 22], [162, 233], [3478, 3522], [4889, 5086]],
+    "app.js": [[1, 22], [161, 233], [3478, 3522], [4889, 5086]],
     "teams.js": [[23, 160]],
     "util.js": [[234, 362]],
     "focus.js": [[363, 580]],

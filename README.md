@@ -70,17 +70,23 @@ subscription usage in one place:
   and the three winged desktop sheep that float above every app and Space with the same
   numbers always visible under them (see the User Manual).
 - `dashboard/` — the web dashboard the menu bar opens.
-- `dashboard/lane-planner/` — the Lane Planner page. Its `app.js` was split into focused
-  modules on 2026-09-22 (pure code motion, no change to how the page looks or behaves),
-  so `app.js` is now a 388-line entry file and the work lives in eleven modules:
+- `dashboard/lane-planner/` - the Lane Planner page. Two plans broke its `app.js` up on
+  2026-09-22, both pure code motion with no change to how the page looks or behaves. The
+  work now lives in twenty modules plus a 394-line entry file. Below the board:
   `teams.js` (team defaults, helpers and plan-team parsing), `util.js` (small helpers),
   `focus.js` (focus preservation, the API error banner, copy), `api.js` (the in-page mock
   and the fetch helpers), `state.js` (the board state and model helpers), `layout.js`
-  (layout assembly), `warnings.js` (kept warnings and the fallback swap),
-  `pool-badges.js` (pool badges and countdowns), `board.js` (selection, the model tray,
-  drag and touch, slot and board rendering), `layouts-menu.js` (the Layouts menu, presets
-  and saved layouts) and `write-dialog.js` (the write dialog). `app.js` still exports
-  every name it exported before the split. The full map, with each module's real imports
+  (layout assembly), `warnings.js` (kept warnings and the fallback swap) and
+  `pool-badges.js` (pool badges and countdowns). The board itself, once a single
+  1,400-line `board.js`, is now nine: `assign.js` (putting a model into a slot),
+  `selection.js` (which card or slot is picked), `tray.js` (the model card strip, drag
+  and touch), `slot.js` (one slot card and its reviewer blocks), `columns.js` (the
+  Critics, Writers, Researchers and Integration columns), `teams-strip.js` (the teams
+  panel, add and delete), `view.js` (Board or Chart, Planned or Live), `preview.js` (the
+  plan markdown and kickoff prompt) and `board.js`, down to 90 lines holding only
+  `renderBoard` and `renderAll`. Then `layouts-menu.js` (the Layouts menu, presets and
+  saved layouts) and `write-dialog.js` (the write dialog). `app.js` still exports every
+  name it exported before either split. The full map, with each module's real imports
   and exports and the rules that keep the load order safe, is in
   [HANDOFF](docs/HANDOFF.md#lane-planner-module-map-as-shipped-2026-09-22).
 - `design/` — the visual design system, kept in sync with the "AI Usage Dashboard" project
