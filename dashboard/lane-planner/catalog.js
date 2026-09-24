@@ -34,7 +34,7 @@ const ANTIGRAVITY_EFFORTS = Object.freeze(['low', 'medium', 'high']);
 const FULL_EFFORTS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']);
 
 /**
- * The ten model cards, derived from the routing table at
+ * The model cards (ten, plus the three GPT-6 cards added 2026-09-23), derived from the routing table at
  * /Users/anthony/.claude/skills/steps/references/routing.md and the
  * Decisions locked list.
  *
@@ -133,6 +133,41 @@ export const MODELS = Object.freeze([
     provider: 'codex',
     poolKeys: Object.freeze(['primary', null]),
     allowedRoles: Object.freeze([ROLES.REVIEWER]),
+    efforts: FULL_EFFORTS,
+    coordinatorOnly: false,
+  }),
+  // GPT-6 family (Anthony, 2026-09-23): the executor, document/fact
+  // reviewer, and critic moved off the 5.6 models, which Codex now marks
+  // "Older". Same roles as the 5.6 entries above: Luna -> gpt-6-luna,
+  // Terra -> gpt-6-sol, Sol -> gpt-6-astra. The 5.6 entries stay so
+  // older plans and history still resolve.
+  Object.freeze({
+    id: 'gpt-6-luna',
+    label: 'GPT-6 Luna',
+    runtime: 'codex-dispatch',
+    provider: 'codex',
+    poolKeys: Object.freeze(['primary', null]),
+    allowedRoles: Object.freeze([ROLES.WRITER]),
+    efforts: FULL_EFFORTS,
+    coordinatorOnly: false,
+  }),
+  Object.freeze({
+    id: 'gpt-6-sol',
+    label: 'GPT-6 Sol',
+    runtime: 'codex-dispatch',
+    provider: 'codex',
+    poolKeys: Object.freeze(['primary', null]),
+    allowedRoles: Object.freeze([ROLES.REVIEWER]),
+    efforts: FULL_EFFORTS,
+    coordinatorOnly: false,
+  }),
+  Object.freeze({
+    id: 'gpt-6-astra',
+    label: 'GPT-6 Astra',
+    runtime: 'codex-dispatch',
+    provider: 'codex',
+    poolKeys: Object.freeze(['primary', null]),
+    allowedRoles: Object.freeze([ROLES.CRITIC]),
     efforts: FULL_EFFORTS,
     coordinatorOnly: false,
   }),
