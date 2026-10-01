@@ -25,9 +25,7 @@ fail() { printf '\033[1;31m[install] ERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 
 # --- 1. Resolve an absolute node path (launchd has no PATH/nvm) -------------
 NODE_BIN=""
-if [ -x /usr/local/bin/node ]; then
-  NODE_BIN="/usr/local/bin/node"
-elif [ -d "$HOME/.nvm/versions/node" ]; then
+if [ -d "$HOME/.nvm/versions/node" ]; then
   NODE_BIN="$(ls -d "$HOME/.nvm/versions/node"/*/bin/node 2>/dev/null | sort -V | tail -1 || true)"
 fi
 if [ -z "$NODE_BIN" ] || [ ! -x "$NODE_BIN" ]; then

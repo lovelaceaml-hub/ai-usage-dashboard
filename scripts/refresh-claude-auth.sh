@@ -94,9 +94,7 @@ trap 'rm -rf "$LOCK_DIR" 2>/dev/null || true' EXIT
 
 # --- Resolve node (launchd has no PATH/nvm), same style as run-collector.sh -
 NODE_BIN=""
-if [ -x /usr/local/bin/node ]; then
-  NODE_BIN="/usr/local/bin/node"
-elif [ -d "$HOME/.nvm/versions/node" ]; then
+if [ -d "$HOME/.nvm/versions/node" ]; then
   NODE_BIN="$(ls -d "$HOME/.nvm/versions/node"/*/bin/node 2>/dev/null | sort -V | tail -1 || true)"
 fi
 if [ -z "$NODE_BIN" ] || [ ! -x "$NODE_BIN" ]; then

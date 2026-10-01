@@ -172,7 +172,9 @@ easier and recommended path; this is just documented here so it's not a mystery.
 As of today, all three services are already installed and confirmed running:
 
 - **`com.anthony.ai-usage-collector`** — running with `KeepAlive`, using
-  `/usr/local/bin/node` against `/Users/anthony/Projects/ai-usage-dashboard/collector/main.js`.
+  the newest nvm Node (resolved at launch by `/bin/sh -c`) against
+  `/Users/anthony/Projects/ai-usage-dashboard/collector/main.js`. The old
+  `/usr/local/bin/node` installer copy was retired on 2026-09-30.
 - **`com.anthony.ai-usage-app`** — set to launch
   `/Applications/AI Usage.app/Contents/MacOS/AIUsageMenuBar` at login.
 - **`com.anthony.ai-usage-claude-refresh`** (added 2026-07-17) — runs
