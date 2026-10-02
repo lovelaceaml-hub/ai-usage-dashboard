@@ -1,0 +1,184 @@
+{
+  "generatedAt": "2026-10-02T15:00:00.000Z",
+  "window": {
+    "days": 30,
+    "from": "2026-09-02T15:00:00.000Z",
+    "to": "2026-10-02T15:00:00.000Z"
+  },
+  "prices": {
+    "currency": "USD",
+    "claude": 200,
+    "codex": 100,
+    "antigravity": 19.99,
+    "source": "default"
+  },
+  "helperJobs": {
+    "groups": [
+      {
+        "jobType": "build",
+        "rows": [
+          {
+            "model": "gpt-6-luna",
+            "effort": "all",
+            "jobs": 16,
+            "families": 14,
+            "firstTryPct": 79,
+            "reworkPct": 21,
+            "problemsFoundPct": null,
+            "medianMinutes": 5.2,
+            "weightedTokens": 1534567,
+            "tokensRecordedJobs": 15,
+            "usdPerFinishedJob": 0.36,
+            "usdIsUpperBound": false,
+            "weeklyPctPerJob": null,
+            "enoughData": true
+          },
+          {
+            "model": "gpt-6-luna",
+            "effort": "high",
+            "jobs": 12,
+            "families": 10,
+            "firstTryPct": 80,
+            "reworkPct": 20,
+            "problemsFoundPct": null,
+            "medianMinutes": 6.1,
+            "weightedTokens": 1234567,
+            "tokensRecordedJobs": 11,
+            "usdPerFinishedJob": 0.41,
+            "usdIsUpperBound": false,
+            "weeklyPctPerJob": 0.3,
+            "enoughData": true
+          },
+          {
+            "model": "gpt-6-luna",
+            "effort": "medium",
+            "jobs": 4,
+            "families": 4,
+            "firstTryPct": 75,
+            "reworkPct": 25,
+            "problemsFoundPct": null,
+            "medianMinutes": 3.5,
+            "weightedTokens": 300000,
+            "tokensRecordedJobs": 4,
+            "usdPerFinishedJob": 0.2,
+            "usdIsUpperBound": false,
+            "weeklyPctPerJob": 0.1,
+            "enoughData": false
+          },
+          {
+            "model": "claude-opus-5-5",
+            "effort": "high",
+            "jobs": 3,
+            "families": 3,
+            "firstTryPct": 100,
+            "reworkPct": 0,
+            "problemsFoundPct": null,
+            "medianMinutes": 14.5,
+            "weightedTokens": 2400000,
+            "tokensRecordedJobs": 3,
+            "usdPerFinishedJob": 1.85,
+            "usdIsUpperBound": false,
+            "weeklyPctPerJob": 1.2,
+            "enoughData": false
+          },
+          {
+            "model": "gemini-3.8-flash-high",
+            "effort": null,
+            "jobs": 7,
+            "families": 6,
+            "firstTryPct": 67,
+            "reworkPct": 17,
+            "problemsFoundPct": null,
+            "medianMinutes": 4.0,
+            "weightedTokens": 310000,
+            "tokensRecordedJobs": 5,
+            "usdPerFinishedJob": 0.22,
+            "usdIsUpperBound": true,
+            "weeklyPctPerJob": 0.04,
+            "enoughData": true
+          }
+        ]
+      },
+      {
+        "jobType": "review",
+        "rows": [
+          {
+            "model": "claude-opus-5-5",
+            "effort": "high",
+            "jobs": 9,
+            "families": 9,
+            "firstTryPct": null,
+            "reworkPct": null,
+            "problemsFoundPct": 44,
+            "medianMinutes": 3.2,
+            "weightedTokens": 900000,
+            "tokensRecordedJobs": 9,
+            "usdPerFinishedJob": 0.95,
+            "usdIsUpperBound": false,
+            "weeklyPctPerJob": 0.5,
+            "enoughData": true
+          }
+        ]
+      },
+      {
+        "jobType": "explore",
+        "rows": [
+          {
+            "model": "gemini-3.8-flash-low",
+            "effort": "low",
+            "jobs": 6,
+            "families": 6,
+            "firstTryPct": 100,
+            "reworkPct": 0,
+            "problemsFoundPct": null,
+            "medianMinutes": null,
+            "weightedTokens": 0,
+            "tokensRecordedJobs": 0,
+            "usdPerFinishedJob": null,
+            "usdIsUpperBound": true,
+            "weeklyPctPerJob": null,
+            "enoughData": true
+          }
+        ]
+      },
+      {
+        "jobType": "docs",
+        "rows": []
+      }
+    ],
+    "notRecorded": {
+      "tokens": 9,
+      "effort": 7,
+      "duration": 6
+    },
+    "skippedRows": 4
+  },
+  "chats": {
+    "rows": [
+      {
+        "provider": "claude",
+        "model": "claude-opus-5-5",
+        "sessions": 120,
+        "medianMinutes": 9.0,
+        "weightedTokens": 98000000,
+        "usd": 142.5,
+        "weeklyPct": 61
+      },
+      {
+        "provider": "codex",
+        "model": "gpt-6-luna",
+        "sessions": 34,
+        "medianMinutes": 22.4,
+        "weightedTokens": 41000000,
+        "usd": 63.1,
+        "weeklyPct": null
+      }
+    ],
+    "note": "Chats cover all projects; the project filter applies to helper jobs only. Antigravity reports no per-chat usage."
+  },
+  "projects": [
+    "ai-usage-dashboard",
+    "worship-duty",
+    "Work project (hidden)"
+  ]
+}

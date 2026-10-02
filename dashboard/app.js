@@ -11,6 +11,7 @@ import { renderCodex } from './tabs/codex.js';
 import { renderAntigravity } from './tabs/antigravity.js';
 import { renderHistory } from './tabs/history.js';
 import { renderAdvisor } from './tabs/advisor.js';
+import { renderResults } from './tabs/results.js';
 
 const TABS = [
   { key: 'overview', label: 'Overview', render: renderOverview },
@@ -19,6 +20,7 @@ const TABS = [
   { key: 'antigravity', label: 'Antigravity', provider: 'antigravity', render: renderAntigravity },
   { key: 'history', label: 'History', render: renderHistory },
   { key: 'advisor', label: 'Advisor', render: renderAdvisor },
+  { key: 'results', label: 'Results', render: renderResults },
 ];
 const STATUS_POLL_MS = 30000;
 

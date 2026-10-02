@@ -967,3 +967,235 @@ html, body {
 }
 
 
+
+/* ---- Results tab (dashboard/tabs/results.js) ----
+   Reuses hist-controls-bar, hist-pill, dash-select, hist-table and hist-btn
+   for the shared look. The honesty marks follow the measured-locally note
+   (.dash-note: muted italic) for estimates ("about", "at most") and the
+   unclassified verdict chip (.adv-verdict-tag[data-verdict="unclassified"])
+   for gaps ("not recorded", "not enough data yet"). */
+.rs-root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+.rs-controls { margin-bottom: calc(-1 * var(--space-4)); }
+
+.rs-project {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.rs-project__label {
+  font-size: var(--text-xs-size);
+  font-weight: var(--weight-semibold);
+  color: var(--text-secondary);
+}
+
+.rs-project .dash-select { max-width: 260px; }
+
+.rs-window { margin-top: calc(-1 * var(--space-3)); }
+
+.rs-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.rs-group__title {
+  font-size: var(--text-md-size);
+  font-weight: var(--weight-semibold);
+  margin: var(--space-2) 0 0;
+}
+
+.rs-group__count {
+  font-size: var(--text-xs-size);
+  font-weight: var(--weight-medium);
+  color: var(--text-muted);
+  margin-left: var(--space-1);
+}
+
+.rs-table td { font-variant-numeric: tabular-nums; }
+
+.rs-controls .hist-pill { white-space: nowrap; }
+
+.rs-model {
+  display: block;
+  font-weight: var(--weight-semibold);
+}
+
+.rs-effort,
+.rs-sub {
+  display: block;
+  font-size: var(--text-2xs-size);
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.rs-sub--inline {
+  display: inline;
+  margin: 0 0 0 var(--space-1);
+  font-weight: var(--weight-medium);
+  color: var(--text-muted);
+}
+
+.rs-mark[data-mark="about"],
+.rs-mark[data-mark="at-most"] {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.rs-mark[data-mark="not-recorded"],
+.rs-mark[data-mark="not-enough"],
+.rs-mark[data-mark="none"] {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-raised);
+  color: var(--text-muted);
+  font-size: var(--text-2xs-size);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.rs-prices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.rs-prices__title {
+  font-size: var(--text-md-size);
+  font-weight: var(--weight-semibold);
+  margin: 0;
+}
+
+.rs-prices__row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--space-4);
+}
+
+.rs-price {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.rs-price__field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.rs-price__unit,
+.rs-price__per {
+  font-size: var(--text-sm-size);
+  color: var(--text-secondary);
+  flex: none;
+}
+
+.rs-price__input {
+  width: 100%;
+  min-width: 0;
+  max-width: 140px;
+}
+
+.rs-price__input:focus-visible,
+.rs-save:focus-visible,
+.hist-pill[data-rs-days]:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.rs-prices__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.rs-save {
+  min-height: 36px;
+  padding: var(--space-2) var(--space-4);
+}
+
+.rs-save[disabled] { opacity: 0.6; cursor: progress; }
+
+.rs-price-msg {
+  margin: 0;
+  font-size: var(--text-xs-size);
+  color: var(--text-secondary);
+}
+
+.rs-price-msg:empty { display: none; }
+.rs-price-msg[data-kind="ok"] { color: var(--status-ok-text); }
+.rs-price-msg[data-kind="error"] { color: var(--status-critical-text); }
+
+/* Phones: each table row becomes a small labeled card so nothing scrolls
+   sideways at 375 px. The Model cell heads the card without a label. */
+@media (max-width: 640px) {
+  .rs-controls .hist-pill-group { width: 100%; }
+  .rs-project { width: 100%; }
+  .rs-project .dash-select { max-width: none; flex: 1; }
+
+  .rs-table-wrap { overflow-x: visible; }
+  .rs-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .rs-table,
+  .rs-table tbody,
+  .rs-table tr,
+  .rs-table td { display: block; width: 100%; }
+  .rs-table tr {
+    padding: var(--space-3) var(--space-4);
+    border-bottom: 1px solid var(--border);
+  }
+  .rs-table tr:last-child { border-bottom: none; }
+  .rs-table td {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--space-3);
+    padding: var(--space-1) 0;
+    border-bottom: none;
+    text-align: right;
+  }
+  .rs-table td::before {
+    content: attr(data-label);
+    color: var(--text-secondary);
+    font-weight: var(--weight-medium);
+    text-align: left;
+    flex: none;
+  }
+  .rs-table td[data-label="Model"] {
+    display: block;
+    text-align: left;
+    padding-bottom: var(--space-2);
+  }
+  .rs-table td[data-label="Model"]::before { content: none; }
+  .rs-table td .rs-sub { text-align: right; }
+  .rs-table td[data-label="Model"] .rs-sub { text-align: left; }
+  .rs-price__input { max-width: none; }
+}
+
+.rs-table tr.rs-row--total td { background: var(--surface-raised); }
+.rs-effort--all { font-weight: var(--weight-semibold); color: var(--text-primary); }
+
+@media (max-width: 640px) {
+  .rs-table tr.rs-row--total { background: var(--surface-raised); }
+  .rs-table tr.rs-row--total td { background: transparent; }
+}
