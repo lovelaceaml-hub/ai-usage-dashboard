@@ -168,6 +168,9 @@ function workloadTier(f) {
   return { tier: 'T2', reasons };
 }
 
+/** Sessions longer than this never get right-tool advice. */
+export const MAX_TOOL_ADVICE_TURNS = 15;
+
 /**
  * Which kind of mechanical-class job a session looks like, or null when it is
  * judgment work or there is not enough signal to say.
@@ -176,7 +179,11 @@ function workloadTier(f) {
  * @returns {'mechanical'|'exploration'|'implementation'|null}
  */
 export function mechanicalJobKind(f, tier) {
-  if (tier === 'T3' || f.subagentCount > 0 || f.judgmentKeywords || !f.firstPrompt) return null;
+  if (tier === 'T3' || f.subagentCount > 0 || !f.firstPrompt) return null;
+  // Judgment work, prose a person reads, and debugging stay on Opus 5.5 per the
+  // routing table; so does any session long enough to show it was not routine.
+  if (f.judgmentKeywords || f.proseKeywords || f.debugKeywords) return null;
+  if (f.turns > MAX_TOOL_ADVICE_TURNS) return null;
   if (tier === 'T1' && f.lightKeywords) return 'mechanical';
   if (f.filesEdited === 0 && f.exploreKeywords) return 'exploration';
   if (f.filesEdited >= 1 && f.implementKeywords) return 'implementation';

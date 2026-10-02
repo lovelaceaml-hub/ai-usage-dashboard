@@ -31,11 +31,11 @@ export const ROUTING_SOURCE = 'the routing table';
 export const ROUTING_ROWS = Object.freeze({
   mechanical: Object.freeze({ job: 'Bulk mechanical batch, renames, small edits', provider: 'antigravity', model: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Low)', effort: 'low', pool: 'Antigravity Gemini pool' }),
   exploration: Object.freeze({ job: 'Codebase exploration, bulk sweeps', provider: 'antigravity', model: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (High)', effort: 'high', pool: 'Antigravity Gemini pool' }),
-  implementation: Object.freeze({ job: 'Implementation', provider: 'codex', model: 'gpt-6-luna', label: 'gpt-6-luna · high', effort: 'high', pool: 'Codex weekly pool' }),
+  implementation: Object.freeze({ job: 'Implementation (run from Claude: Opus 5.5, ruling of 2026-10-02)', provider: 'claude', model: 'claude-opus-5-5', label: 'Opus 5.5 \u00b7 high', effort: 'high', pool: 'Claude weekly pool' }),
 });
 
 /** Effort levels, lowest first, as Claude Code and Codex record them. */
-export const EFFORT_ORDER = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']);
+export const EFFORT_ORDER = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
 
 /** The effort the Advisor suggests for a light Opus 5.5 session run at high or above. */
 export const LIGHT_SESSION_EFFORT = 'medium';

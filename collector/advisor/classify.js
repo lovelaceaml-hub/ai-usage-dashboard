@@ -25,6 +25,14 @@ export const ADVISOR_RULES_KEY = 'advisor_rules_version';
 /** Bump to re-classify every stored session and weekly report on the next start. */
 export const ADVISOR_RULES_VERSION = 'opus-only-2026-10-02';
 
+/** Set when the migration threw during this process's life; not retried until restart. */
+let migrationFailedThisStart = false;
+
+/** Test hook: forget an in-memory migration failure (as a collector restart would). */
+export function resetMigrationStateForTests() {
+  migrationFailedThisStart = false;
+}
+
 /**
  * Classify sessions and write advisor_sessions rows (INSERT OR REPLACE, so a
  * re-classification with fresh features overwrites the old verdict).
@@ -37,12 +45,22 @@ export const ADVISOR_RULES_VERSION = 'opus-only-2026-10-02';
  *
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {any} config  Parsed config.json.
- * @param {{sessionIds?: Iterable<string>}} [opts]
+ * @param {{sessionIds?: Iterable<string>, log?: (level:string, msg:string) => void}} [opts]
  * @returns {{ classified: number, skipped: number, migrated?: boolean, weeklyRegenerated?: number }}
  */
 export function classifyNewSessions(db, config, opts = {}) {
-  if (getMeta(db, ADVISOR_RULES_KEY) !== ADVISOR_RULES_VERSION) {
-    return migrateAdvisorRules(db, config);
+  if (!migrationFailedThisStart && getMeta(db, ADVISOR_RULES_KEY) !== ADVISOR_RULES_VERSION) {
+    try {
+      return migrateAdvisorRules(db, config);
+    } catch (err) {
+      // Try once per collector start: remember the failure in memory so every
+      // ingest round does not repeat a multi-second migration, log it, and fall
+      // through to ordinary classification. The read path still filters any
+      // leftover smaller-Claude advice; the next start tries again.
+      migrationFailedThisStart = true;
+      const log = opts.log || ((level, msg) => console.error(`[${level}] ${msg}`));
+      log('warn', `advisor rules migration failed (will retry on next collector start): ${(err && /** @type {any} */ (err).message) || err}`);
+    }
   }
 
   let rows;

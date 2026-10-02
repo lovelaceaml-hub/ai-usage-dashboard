@@ -146,8 +146,8 @@ test('effort: a light Opus 5.5 session at xhigh gets "Opus 5.5 at medium effort"
   assert.strictEqual(weightedIfAdvised(f, r, CONFIG, 'claude'), f.weightedUsed);
 });
 
-test('effort: high and max count; medium, low and not-recorded do not', () => {
-  for (const effort of ['high', 'max']) {
+test('effort: high, max and ultra count; medium, low and not-recorded do not', () => {
+  for (const effort of ['high', 'xhigh', 'max', 'ultra']) {
     assert.strictEqual(classifySession(features({ effort }), CONFIG, 'claude').advice.kind, 'effort', effort);
   }
   for (const effort of ['medium', 'low', null]) {
@@ -201,15 +201,26 @@ test('right tool: exploration goes to Gemini 3.8 Flash (High)', () => {
   assert.strictEqual(r.advice.label, 'Gemini 3.8 Flash (High)');
 });
 
-test('right tool: a bounded implementation job cites the routing table implementation row', () => {
-  const f = features({ turns: 8, output: 9000, filesEdited: 3, implementKeywords: true, heavyKeywords: true, firstPrompt: 'Implement the export button' });
+test('right tool: implementation run from Claude stays on Opus 5.5 (routing table, 2026-10-02), so no "move to Luna" advice', () => {
+  assert.strictEqual(ROUTING_ROWS.implementation.provider, 'claude');
+  assert.strictEqual(ROUTING_ROWS.implementation.model, 'claude-opus-5-5');
+  const f = features({ turns: 8, output: 9000, filesEdited: 3, implementKeywords: true, heavyKeywords: true, firstPrompt: 'Implement the export button', effort: 'xhigh' });
   const r = classifySession(f, CONFIG, 'claude');
   assert.strictEqual(r.tier, 'T2');
+  assert.strictEqual(r.advice, null);
+  assert.ok(!r.reasons.some((t) => /luna/i.test(t)));
+});
+
+test('right tool: if the implementation row named a non-Claude tool, the same session would cite it', () => {
+  const rows = {
+    ...ROUTING_ROWS,
+    implementation: { job: 'Implementation', provider: 'codex', model: 'gpt-6-luna', label: 'gpt-6-luna \u00b7 high', effort: 'high', pool: 'Codex weekly pool' },
+  };
+  const f = features({ turns: 8, output: 9000, filesEdited: 3, implementKeywords: true, firstPrompt: 'Implement the export button' });
+  const r = classifySession(f, CONFIG, 'claude', { routingRows: rows });
   assert.strictEqual(r.advice.kind, 'tool');
-  assert.strictEqual(r.advice.jobKind, 'implementation');
-  assert.strictEqual(r.advice.model, ROUTING_ROWS.implementation.model);
-  assert.strictEqual(r.advice.routingRow, 'Implementation');
-  assert.ok(r.reasons.some((t) => t.includes(ROUTING_ROWS.implementation.label)));
+  assert.strictEqual(r.advice.model, 'gpt-6-luna');
+  assert.ok(r.reasons.some((t) => /routing table/.test(t)));
 });
 
 test('right tool: when the implementation row points at Opus 5.5, a Claude session gets no tool advice', () => {
@@ -404,4 +415,125 @@ test('tab: guidance and calculator read the routing summary and config weights',
   const res = moveOffClaude(100000, w, ROUTING_ROWS.mechanical);
   assert.strictEqual(res.freed, 500000);
   assert.match(res.note, /Antigravity Gemini pool/);
+});
+
+// ---------- Review corrections: tighter tool-advice heuristics ----------
+
+/** Classify a real (synthetic) prompt through extractFeatures, as the collector does. */
+function fromPrompt(prompt, over = {}) {
+  const f = extractFeatures({
+    provider: 'claude', turns: 4, output: 2000, input: 1000, files_edited: 0, tool_calls: 3,
+    models_json: '{"claude-opus-5-5":2000}', first_prompt: prompt, dominant_effort: 'xhigh', ...over,
+  }, CONFIG);
+  return classifySession(f, CONFIG, 'claude');
+}
+
+test('heuristics: transcript cleanup, church and education writing, and other prose never get tool advice', () => {
+  for (const prompt of [
+    'Clean up the transcript from my Plaud recording and fix the formatting',
+    'Format the education recap for Sunday',
+    'Fix the typo in the sermon manuscript',
+    'Summarize this meeting into a short report for the team',
+    'Find the quote in the church newsletter draft',
+    'Rename the headings in the Bible study handout',
+  ]) {
+    const r = fromPrompt(prompt);
+    assert.ok(!r.advice || r.advice.kind !== 'tool', `${prompt} -> ${JSON.stringify(r.advice)}`);
+  }
+});
+
+test('heuristics: keywords match whole words, so "research" is not "search"', () => {
+  const research = fromPrompt('Do some research on pricing pages');
+  assert.ok(!research.advice || research.advice.kind !== 'tool');
+  const search = fromPrompt('Search the repo for the config loader');
+  assert.strictEqual(search.advice.kind, 'tool');
+  assert.strictEqual(search.advice.jobKind, 'exploration');
+  const important = extractFeatures({ provider: 'claude', turns: 3, first_prompt: 'This is important' }, CONFIG);
+  assert.strictEqual(important.lightKeywords, false, '"important" is not "import"');
+});
+
+test('heuristics: debugging and failing tests never get tool advice', () => {
+  for (const prompt of [
+    'The tests are failing after the rename, find out why',
+    'Debug the crash when I search',
+    'Find the error in the build output',
+    'Fix the typo that broke the build, tests fail',
+  ]) {
+    const r = fromPrompt(prompt);
+    assert.ok(!r.advice || r.advice.kind !== 'tool', `${prompt} -> ${JSON.stringify(r.advice)}`);
+  }
+});
+
+test('heuristics: sessions over 15 turns never get tool advice', () => {
+  const short = fromPrompt('Find where the README links are defined', { turns: 15, output: 9000 });
+  assert.strictEqual(short.advice && short.advice.kind, 'tool');
+  const long = fromPrompt('Find where the README links are defined', { turns: 16, output: 9000 });
+  assert.ok(!long.advice || long.advice.kind !== 'tool');
+});
+
+// ---------- Review corrections: migration failure, right_sized, history labels ----------
+
+test('rules version: a failing migration is logged and tried only once per collector start', async () => {
+  const { resetMigrationStateForTests } = await import('../collector/advisor/classify.js');
+  resetMigrationStateForTests();
+  const dir = tmpDir();
+  const db = openDb(path.join(dir, 'usage.db'));
+  insertSession(db, 'a', 'claude', { first_prompt: 'Update wording' });
+  db.exec('DROP TABLE advisor_weekly'); // makes the weekly-report step of the migration throw
+  /** @type {string[]} */
+  const logs = [];
+  const log = (/** @type {string} */ level, /** @type {string} */ msg) => logs.push(`${level} ${msg}`);
+  const first = classifyNewSessions(db, CONFIG, { log });
+  assert.strictEqual(first.migrated, undefined);
+  assert.strictEqual(logs.length, 1);
+  assert.match(logs[0], /^warn advisor rules migration failed/);
+  assert.strictEqual(getMeta(db, ADVISOR_RULES_KEY), null);
+  // Next ingest round: no second attempt, ordinary classification still runs.
+  const second = classifyNewSessions(db, CONFIG, { sessionIds: ['a'], log });
+  assert.strictEqual(logs.length, 1, 'not retried in the same start');
+  assert.strictEqual(second.classified, 1);
+  resetMigrationStateForTests(); // a restart tries again
+  db.exec('CREATE TABLE advisor_weekly (week_start TEXT PRIMARY KEY, report_json TEXT NOT NULL)');
+  assert.strictEqual(classifyNewSessions(db, CONFIG, { log }).migrated, true);
+  db.close();
+});
+
+test('/api/sessions: right_sized is false exactly when the session has advice (effort advice included)', async () => {
+  const { startServer } = await import('../collector/lib/http-server.js');
+  const dir = tmpDir();
+  const db = openDb(path.join(dir, 'usage.db'));
+  const now = new Date().toISOString();
+  insertSession(db, 'effort', 'claude', { started_at: now, ended_at: now, first_prompt: 'Update the header text' });
+  insertTurns(db, 'effort', 'claude', 'claude-opus-5-5', 'xhigh');
+  insertSession(db, 'tool', 'claude', { started_at: now, ended_at: now, first_prompt: 'Fix the typo in the footer' });
+  insertSession(db, 'fine', 'claude', { started_at: now, ended_at: now, first_prompt: 'Update the header text' });
+  insertSession(db, 'luna', 'codex', { started_at: now, ended_at: now, models_json: '{"gpt-6-luna":2000}', first_prompt: 'Rename a helper' });
+  classifyNewSessions(db, CONFIG, {});
+  const server = await startServer({ config: { ...CONFIG, port: 0 }, db, getStatus: () => ({}) });
+  try {
+    const port = /** @type {any} */ (server.address()).port;
+    const body = await (await fetch(`http://127.0.0.1:${port}/api/sessions?days=1&limit=50`)).json();
+    const byId = Object.fromEntries(body.sessions.map((s) => [s.session_id, s.advisor]));
+    assert.strictEqual(byId.effort.right_sized, false);
+    assert.strictEqual(byId.tool.right_sized, false);
+    assert.strictEqual(byId.fine.right_sized, true);
+    assert.strictEqual(byId.luna.right_sized, true);
+  } finally {
+    server.close();
+    db.close();
+  }
+});
+
+test('history tab: verdict tags use the Advisor labels', async () => {
+  const { advisorTagLabel } = await import('../dashboard/tabs/history.js');
+  assert.strictEqual(advisorTagLabel({ right_sized: true, recommended_model: 'claude-opus-5-5' }), 'Right-Sized');
+  assert.strictEqual(advisorTagLabel({ right_sized: false, recommended_model: 'claude-opus-5-5 \u00b7 medium effort' }), 'Lower Effort');
+  assert.strictEqual(advisorTagLabel({ right_sized: false, recommended_model: 'gemini-3.8-flash' }), 'Better-Suited Tool');
+});
+
+test('tab: the Claude implementation row is shown as staying on Claude, not as a pool move', () => {
+  const rows = guidanceRows({ claudeModelLabel: 'Opus 5.5', rows: ROUTING_ROWS });
+  const impl = rows.find((r) => r.tool === ROUTING_ROWS.implementation.label);
+  assert.ok(impl);
+  assert.match(impl.why, /Stays on Claude/);
 });

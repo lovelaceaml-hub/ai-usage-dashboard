@@ -7,14 +7,20 @@
  * Pure function, no side effects.
  */
 
+/*
+ * Keyword lists are matched on word boundaries (see promptHas): "search" does
+ * not match "research". A trailing "*" also matches longer forms of the word
+ * ("plan*" matches plan, plans, planning).
+ */
+
 /**
  * Keywords that signal a heavy workload, the kind of task where Opus 5.5 at a
  * high effort earns its weight.
  */
 const HEAVY_KEYWORDS = [
-  'plan', 'architecture', 'refactor', 'migrate', 'rewrite', 'redesign',
-  'debug complex', 'implement', 'build from scratch', 'create', 'design system',
-  'multi-file', 'large-scale', 'full rewrite', 'overhaul',
+  'plan*', 'architecture', 'refactor*', 'migrat*', 'rewrit*', 'redesign*',
+  'debug complex', 'implement*', 'build from scratch', 'creat*', 'design system',
+  'multi-file', 'large-scale', 'full rewrite', 'overhaul*',
 ];
 
 /**
@@ -22,8 +28,8 @@ const HEAVY_KEYWORDS = [
  * mechanical rows).
  */
 const LIGHT_KEYWORDS = [
-  'typo', 'rename', 'tweak', 'summarize', 'format', 'comment', 'lint',
-  'import', 'version', 'fix spelling', 'add a comment', 'update wording',
+  'typo*', 'renam*', 'tweak*', 'summarize', 'format', 'formatting', 'comment', 'comments',
+  'lint', 'import', 'imports', 'version', 'fix spelling', 'add a comment', 'update wording',
   'one-liner', 'quick fix', 'simple change',
 ];
 
@@ -31,8 +37,8 @@ const LIGHT_KEYWORDS = [
  * Keywords that signal exploration: finding and reading, not changing.
  */
 const EXPLORE_KEYWORDS = [
-  'find ', 'search', 'explore', 'look up', 'look for', 'where is', 'where are',
-  'which file', 'list the', 'list all', 'inventory', 'investigate', 'locate',
+  'find', 'search*', 'explore', 'look up', 'look for', 'where is', 'where are',
+  'which file*', 'list the', 'list all', 'inventory', 'investigate', 'locate',
   'what does', 'how does',
 ];
 
@@ -40,7 +46,7 @@ const EXPLORE_KEYWORDS = [
  * Keywords that signal a bounded implementation job.
  */
 const IMPLEMENT_KEYWORDS = [
-  'implement', 'build ', 'add a ', 'add an ', 'add the ', 'create', 'wire up',
+  'implement*', 'build', 'add a', 'add an', 'add the', 'create', 'wire up',
   'write a script', 'write a function', 'fix the bug', 'fix a bug',
 ];
 
@@ -50,9 +56,46 @@ const IMPLEMENT_KEYWORDS = [
  * gets right-tool advice.
  */
 const JUDGMENT_KEYWORDS = [
-  'plan', 'review', 'architecture', 'design', 'decide', 'decision', 'interview',
-  'grill', 'adjudicate', 'critique', 'attack', 'audit', 'strategy',
+  'plan*', 'review*', 'architect*', 'design*', 'decide', 'decision*', 'interview*',
+  'grill*', 'adjudicat*', 'critique*', 'attack*', 'audit*', 'strateg*',
 ];
+
+/**
+ * Keywords that signal prose a person reads (transcripts, church and education
+ * writing, letters, reports). The routing table keeps this Claude-side, so it
+ * never gets right-tool advice.
+ */
+const PROSE_KEYWORDS = [
+  'transcript*', 'recap*', 'education*', 'sermon*', 'church', 'manuscript*', 'letter*',
+  'email*', 'essay*', 'article*', 'newsletter*', 'summar*', 'write-up', 'writeup', 'write up',
+  'announcement*', 'bible', 'quiz*', 'study guide*', 'docx', 'word doc*', 'report*', 'blog*',
+  'prose', 'caption*', 'speech*', 'handout*', 'watv', 'devotional*', 'testimon*',
+];
+
+/**
+ * Keywords that signal debugging or failing tests: judgment work, kept on
+ * Opus 5.5, never right-tool advice.
+ */
+const DEBUG_KEYWORDS = [
+  'debug*', 'fail', 'failing', 'fails', 'failed', 'broke', 'breaks', 'breaking', 'failure*', 'error*', 'crash*', 'stack trace*',
+  'broken', 'regression*', 'flaky', 'traceback*', 'exception*', 'not working', "doesn't work",
+];
+
+/**
+ * True when the lowercased prompt contains any keyword on word boundaries.
+ * @param {string} promptLower
+ * @param {string[]} keywords
+ * @returns {boolean}
+ */
+function promptHas(promptLower, keywords) {
+  if (!promptLower) return false;
+  return keywords.some((kw) => {
+    const prefix = kw.endsWith('*');
+    const body = (prefix ? kw.slice(0, -1) : kw).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(?<![a-z0-9])${body}${prefix ? '[a-z0-9]*' : ''}(?![a-z0-9])`);
+    return re.test(promptLower);
+  });
+}
 
 /**
  * Resolve a model's weight from config by case-insensitive substring match.
@@ -93,6 +136,8 @@ function modelWeight(config, provider, model) {
  * @property {boolean} exploreKeywords   First prompt reads like exploration.
  * @property {boolean} implementKeywords First prompt reads like a bounded implementation job.
  * @property {boolean} judgmentKeywords  First prompt reads like planning, review or design.
+ * @property {boolean} [proseKeywords]  First prompt is about prose a person reads.
+ * @property {boolean} [debugKeywords]  First prompt is about debugging or failing tests.
  * @property {string|null} effort    The effort most of the session's turns ran at
  *   (from turn_metrics), or null when it was not recorded.
  * @property {boolean} incomplete    Record is missing enrichment we would expect
@@ -153,11 +198,13 @@ export function extractFeatures(session, config) {
   // Keyword scan on first prompt.
   const firstPrompt = session.first_prompt || null;
   const promptLower = (firstPrompt || '').toLowerCase();
-  const heavyKeywords = HEAVY_KEYWORDS.some((kw) => promptLower.includes(kw));
-  const lightKeywords = LIGHT_KEYWORDS.some((kw) => promptLower.includes(kw));
-  const exploreKeywords = EXPLORE_KEYWORDS.some((kw) => promptLower.includes(kw));
-  const implementKeywords = IMPLEMENT_KEYWORDS.some((kw) => promptLower.includes(kw));
-  const judgmentKeywords = JUDGMENT_KEYWORDS.some((kw) => promptLower.includes(kw));
+  const heavyKeywords = promptHas(promptLower, HEAVY_KEYWORDS);
+  const lightKeywords = promptHas(promptLower, LIGHT_KEYWORDS);
+  const exploreKeywords = promptHas(promptLower, EXPLORE_KEYWORDS);
+  const implementKeywords = promptHas(promptLower, IMPLEMENT_KEYWORDS);
+  const judgmentKeywords = promptHas(promptLower, JUDGMENT_KEYWORDS);
+  const proseKeywords = promptHas(promptLower, PROSE_KEYWORDS);
+  const debugKeywords = promptHas(promptLower, DEBUG_KEYWORDS);
   const effort = typeof session.dominant_effort === 'string' && session.dominant_effort.trim()
     ? session.dominant_effort.trim().toLowerCase()
     : null;
@@ -189,6 +236,8 @@ export function extractFeatures(session, config) {
     exploreKeywords,
     implementKeywords,
     judgmentKeywords,
+    proseKeywords,
+    debugKeywords,
     effort,
     firstPrompt,
     incomplete,

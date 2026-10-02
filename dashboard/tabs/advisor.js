@@ -118,7 +118,13 @@ export function guidanceRows(routing) {
   for (const key of ['mechanical', 'exploration', 'implementation']) {
     const r = rows[key];
     if (!r) continue;
-    out.push({ job: r.job, tool: r.label, why: `Uses the ${r.pool}, not your Claude weekly limit.` });
+    out.push({
+      job: r.job,
+      tool: r.label,
+      why: r.provider === 'claude'
+        ? 'Stays on Claude: plans run from Claude build with Opus 5.5.'
+        : `Uses the ${r.pool}, not your Claude weekly limit.`,
+    });
   }
   out.push({
     job: 'Planning, review, design, hard debugging',
@@ -382,7 +388,8 @@ function renderCalculatorOptions(panel, result) {
   if (!toSelect) return;
   const rows = (result && result.ok && result.data && result.data.currentWeek && result.data.currentWeek.routing
     && result.data.currentWeek.routing.rows) || {};
-  const keys = Object.keys(rows);
+  // Only tools outside Claude free Claude weekly capacity.
+  const keys = Object.keys(rows).filter((k) => rows[k] && rows[k].provider !== 'claude');
   toSelect.innerHTML = keys.length
     ? keys.map((k, i) => `<option value="${escapeHtml(k)}"${i === 0 ? ' selected' : ''}>${escapeHtml(rows[k].label)} (${escapeHtml(rows[k].job)})</option>`).join('')
     : '<option value="">No tools available</option>';

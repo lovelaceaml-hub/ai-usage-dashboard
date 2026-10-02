@@ -17,8 +17,8 @@ const WINDOW_KEY_LABELS = {
   five_hour: '5-hour', seven_day: 'Weekly', seven_day_opus: 'Weekly Opus',
   seven_day_sonnet: 'Weekly Sonnet', seven_day_fable: 'Weekly Fable',
   seven_day_fable_5: 'Weekly Fable 5', primary: 'Weekly', secondary: 'Secondary',
-  spark: 'GPT-5.3 Codex Spark limit', gemini_bucket: 'Gemini models — 5-hour limit',
-  claude_gpt_bucket: 'Claude & GPT models — 5-hour limit',
+  spark: 'GPT-5.3 Codex Spark limit', gemini_bucket: 'Gemini models: 5-hour limit',
+  claude_gpt_bucket: 'Claude & GPT models: 5-hour limit',
 };
 
 let activeCharts = [];
@@ -662,7 +662,7 @@ function renderSessionsTable(panel) {
           <div class="hist-detail-box">
             <div><strong>Session ID:</strong> <code>${escapeHtml(s.session_id)}</code> &middot; <strong>Tools:</strong> ${s.tool_calls} &middot; <strong>Subagents:</strong> ${s.subagent_count} &middot; <strong>Files Edited:</strong> ${s.files_edited}</div>
             ${s.first_prompt ? `<div><strong>First Prompt:</strong></div><div class="hist-detail-box__prompt">${escapeHtml(s.first_prompt)}</div>` : ''}
-            ${s.advisor ? `<div style="margin-top:4px;"><span class="adv-verdict-tag" data-verdict="${s.advisor.right_sized ? 'right-sized' : 'lighter'}">${s.advisor.right_sized ? 'Right-Sized' : 'Could Be Lighter'}</span> Rec: ${escapeHtml(cleanModelName(s.advisor.recommended_model))}</div>` : ''}
+            ${s.advisor ? `<div style="margin-top:4px;"><span class="adv-verdict-tag" data-verdict="${s.advisor.right_sized ? 'right-sized' : 'lighter'}">${advisorTagLabel(s.advisor)}</span> Rec: ${escapeHtml(cleanModelName(s.advisor.recommended_model))}</div>` : ''}
           </div>
         </td>
       </tr>
@@ -842,6 +842,16 @@ function hexToRgba(hex, alpha) {
 function localDayToDate(dayStr) {
   const [y, m, d] = (dayStr || '').split('-').map(Number);
   return new Date(y || 2026, (m || 1) - 1, d || 1);
+}
+
+/**
+ * Verdict tag for a session's advisor row, matching the Advisor tab's labels.
+ * @param {{right_sized?: boolean, recommended_model?: string}} advisor
+ * @returns {string}
+ */
+export function advisorTagLabel(advisor) {
+  if (!advisor || advisor.right_sized) return 'Right-Sized';
+  return / effort$/.test(String(advisor.recommended_model || '')) ? 'Lower Effort' : 'Better-Suited Tool';
 }
 
 function cleanModelName(m) {
