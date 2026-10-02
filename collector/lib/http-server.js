@@ -13,6 +13,7 @@ import { historyDaily, historySnapshots, historyHourly, performanceSummary } fro
 import { backfillHourlyRollups } from './rollups.js';
 import { getAdvisorSummary } from '../advisor/weekly-report.js';
 import { handleLanePlannerRequest } from './lane-planner-api.js';
+import { handleResultsRequest } from '../results/api.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DASHBOARD_DIR = path.resolve(__dirname, '..', '..', 'dashboard');
@@ -545,6 +546,11 @@ function handleRequest(req, res, { config, db, performanceDb, getStatus, hooks }
       } catch (err) {
         return sendJson(res, 500, { error: String((err && err.message) || err) });
       }
+    }
+
+    // Results tab: GET /api/results and PUT /api/results/prices.
+    if (pathname === '/api/results' || pathname === '/api/results/prices') {
+      if (handleResultsRequest(req, res, { config, db: performanceDb || db })) return;
     }
 
     if (pathname === '/api/test-notification' && req.method === 'POST') {
