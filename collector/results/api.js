@@ -190,6 +190,7 @@ export function getResults({ config, db }, days, project) {
   const sharedKey = `shared|${days}`;
   const sharedHit = cache.get(sharedKey);
   const opts = (config && config.results) || {};
+  const started = performance.now();
   const result = computeResults({
     ledgerText: readLedger(opts.ledgerPath || LEDGER_PATH),
     prices: readPrices(resolveDataDir(config)),
@@ -209,6 +210,11 @@ export function getResults({ config, db }, days, project) {
   });
   if (result.status === 200) cache.set(key, { at: sharedHit ? sharedHit.at : now, status: result.status, body: result.body });
   pruneCache(now);
+  if (!sharedHit && result.status === 200) {
+    // Same line format as the collector's log(); how long a fresh window held the thread.
+    const ms = Math.round(performance.now() - started);
+    process.stderr.write(`${new Date().toISOString()} [info] results: computed ${days} days in ${ms} ms\n`);
+  }
   return { status: result.status, body: result.body, cached: false };
 }
 
