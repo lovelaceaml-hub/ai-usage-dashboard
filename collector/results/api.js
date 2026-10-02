@@ -14,9 +14,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { computeResults } from './compute.js';
-import { loadNeverProjects } from './privacy.js';
 import { readPrices, validatePrices, writePrices } from './prices.js';
-import { ALLOWED_DAYS, CACHE_TTL_MS, DEFAULT_DAYS, LEDGER_PATH, MANIFEST_PATH } from './defaults.js';
+import { ALLOWED_DAYS, CACHE_TTL_MS, DEFAULT_DAYS, LEDGER_PATH } from './defaults.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
@@ -171,7 +170,6 @@ export function getResults({ config, db }, days, project, nowMs) {
   const opts = (config && config.results) || {};
   const result = computeResults({
     ledgerText: readLedger(opts.ledgerPath || LEDGER_PATH),
-    neverProjects: loadNeverProjects(opts.manifestPath || MANIFEST_PATH),
     prices: readPrices(resolveDataDir(config)),
     db,
     config,

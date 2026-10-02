@@ -7,8 +7,7 @@ import fs from 'node:fs';
 import { join } from 'node:path';
 import { startServer } from '../collector/lib/http-server.js';
 import { clearResultsCache } from '../collector/results/api.js';
-import { HIDDEN_PROJECT_LABEL } from '../collector/results/defaults.js';
-import { LEDGER_FIXTURE, MANIFEST_FIXTURE, MODEL_WEIGHTS, makeTempDb } from './fixtures/results/fixture.mjs';
+import { LEDGER_FIXTURE, MODEL_WEIGHTS, makeTempDb } from './fixtures/results/fixture.mjs';
 
 /**
  * Starts a server on an ephemeral port over a seeded temp database. The
@@ -22,7 +21,7 @@ async function withServer(fn, existing) {
     dataDir: t.dir,
     providers: {},
     modelWeights: MODEL_WEIGHTS,
-    results: { ledgerPath: LEDGER_FIXTURE, manifestPath: MANIFEST_FIXTURE },
+    results: { ledgerPath: LEDGER_FIXTURE },
   };
   clearResultsCache();
   const server = await startServer({ config, db: t.db, getStatus: () => ({}) });
@@ -76,7 +75,7 @@ test('GET /api/results: settled shape with defaults (days=30, project=all)', asy
     for (const key of ['tokens', 'effort', 'duration']) assert.equal(typeof b.helperJobs.notRecorded[key], 'number');
     assert.equal(typeof b.helperJobs.skippedRows, 'number');
     assert.ok(Array.isArray(b.chats.rows));
-    assert.ok(b.projects.includes(HIDDEN_PROJECT_LABEL));
+    assert.ok(b.projects.includes('Secret Client Co'), 'no project is hidden');
   });
 });
 
@@ -89,21 +88,23 @@ test('GET /api/results: days outside 7/30/90 falls back to 30; days=90 is honore
   });
 });
 
-test('GET /api/results: project filter refuses work projects with a plain JSON error', async () => {
+test('GET /api/results: project filter accepts every listed project and refuses unknown names with a plain JSON error', async () => {
   await withServer(async ({ port }) => {
-    const res = await request(port, { path: `/api/results?days=90&project=${encodeURIComponent(HIDDEN_PROJECT_LABEL)}` });
+    const res = await request(port, { path: '/api/results?days=90&project=nope' });
     assert.equal(res.status, 400);
     assert.deepEqual(res.body, { error: 'unknown project' });
     const ok = await request(port, { path: '/api/results?days=90&project=gamma' });
     assert.equal(ok.status, 200);
+    const work = await request(port, { path: `/api/results?days=90&project=${encodeURIComponent('Secret Client Co')}` });
+    assert.equal(work.status, 200);
   });
 });
 
-test('GET /api/results: no work-project name, section, dispatch id or note in the body', async () => {
+test('GET /api/results: no section, dispatch id or note text in the body', async () => {
   await withServer(async ({ port }) => {
     for (const days of [7, 30, 90]) {
       const res = await request(port, { path: `/api/results?days=${days}` });
-      for (const secret of ['acme-billing-tool', 'Secret Client Co', 'secret_client_co', 'SECRET-SECTION-TEXT', 'SECRET-NOTE', 'acme-secret-dispatch']) {
+      for (const secret of ['SECRET-SECTION-TEXT', 'SECRET-NOTE', 'acme-secret-dispatch']) {
         assert.ok(!res.text.includes(secret), `${secret} leaked at days=${days}`);
       }
     }

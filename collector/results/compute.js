@@ -40,7 +40,7 @@
 
 import { readLedgerText, providerForModel } from './ledger.js';
 import { makeProjectDisplay } from './privacy.js';
-import { CHATS_NOTE, HIDDEN_PROJECT_LABEL, MIN_JOBS_FOR_RATE } from './defaults.js';
+import { CHATS_NOTE, MIN_JOBS_FOR_RATE } from './defaults.js';
 
 const JOB_TYPE_ORDER = ['build', 'review', 'explore', 'docs', 'other'];
 const WEEK_MS = 7 * 86400000;
@@ -303,7 +303,6 @@ function buildUnits(rows, config) {
 /**
  * @typedef {object} ResultsInputs
  * @property {string|null} ledgerText   null when the ledger could not be read
- * @property {string[]} neverProjects
  * @property {{currency:string, claude:number, codex:number, antigravity:number, source:string}} prices
  * @property {import('node:sqlite').DatabaseSync|null} db
  * @property {any} config
@@ -318,7 +317,7 @@ function buildUnits(rows, config) {
  * @returns {{ status: number, body: any }}
  */
 export function computeResults(inputs) {
-  const { ledgerText, neverProjects, prices, db, config, days } = inputs;
+  const { ledgerText, prices, db, config, days } = inputs;
   const nowMs = inputs.nowMs ?? Date.now();
   const fromMs = nowMs - days * 86400000;
 
@@ -326,11 +325,10 @@ export function computeResults(inputs) {
   const allRows = parsed.jobs;
   const keptAll = allRows.filter((r) => r.skipReason == null);
 
-  const { display, visibleProjects, hasHidden } = makeProjectDisplay(keptAll, neverProjects);
-  const projects = hasHidden ? [...visibleProjects, HIDDEN_PROJECT_LABEL] : visibleProjects;
+  const { display, visibleProjects } = makeProjectDisplay(keptAll);
+  const projects = visibleProjects;
 
-  // Project filter: a visible project name (as listed) or "all". Work
-  // projects are never filterable.
+  // Project filter: a listed project name or "all".
   const project = inputs.project || 'all';
   if (project !== 'all' && !visibleProjects.includes(project)) {
     return { status: 400, body: { error: 'unknown project' } };
@@ -684,7 +682,9 @@ function computeChats({ db, config, fromMs, nowMs, allRows, prices, dbTotals, bu
         medianMinutes: round(median(r.durations), 1),
         weightedTokens: Math.round(r.weighted),
         usd: round(r.usd, 2),
-        weeklyPct: budget ? round((r.weighted / budget) * 100, 2) : null,
+        // Average per week of the window, so a 30 or 90 day view never reads as
+        // several weeks' use against one week's limit.
+        weeklyPct: budget ? round((r.weighted / Math.max(1, (nowMs - fromMs) / (7 * 86400000)) / budget) * 100, 2) : null,
       };
     })
     .sort((a, b) => a.provider.localeCompare(b.provider) || b.weightedTokens - a.weightedTokens);

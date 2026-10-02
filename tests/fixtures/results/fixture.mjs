@@ -9,7 +9,6 @@ import { openDb, setMeta } from '../../../collector/lib/db.js';
 const here = dirname(fileURLToPath(import.meta.url));
 export const FIXTURE_DIR = join(here, '.');
 export const LEDGER_FIXTURE = join(FIXTURE_DIR, 'ledger-synthetic.csv');
-export const MANIFEST_FIXTURE = join(FIXTURE_DIR, 'manifest-synthetic.json');
 export const ledgerText = () => readFileSync(LEDGER_FIXTURE, 'utf8');
 
 /** The fixture's clock: every expected number assumes this instant. */

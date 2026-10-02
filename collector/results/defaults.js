@@ -9,9 +9,6 @@
 /** The orchestrator usage log: one row per helper dispatch. Read only. */
 export const LEDGER_PATH = '/Users/anthony/Projects/docs/orchestrator-ledger.csv';
 
-/** The docs mirror manifest whose `neverProjects` list names work projects. Read only. */
-export const MANIFEST_PATH = '/Users/anthony/Projects/docs/docs-mirror-manifest.json';
-
 /** File name (inside the collector's data directory) holding edited plan prices. */
 export const PRICES_FILE_NAME = 'subscription-prices.json';
 
@@ -35,34 +32,6 @@ export const CACHE_TTL_MS = 60 * 1000;
 
 /** A rate is trusted at this many jobs or more ("not enough data yet" below it). */
 export const MIN_JOBS_FOR_RATE = 5;
-
-/** The label every work project is shown under. */
-export const HIDDEN_PROJECT_LABEL = 'Work project (hidden)';
-
-/**
- * The same fallback list weekly_report.py carries (FALLBACK_NEVER_PROJECTS),
- * unioned with the manifest's neverProjects at read time.
- */
-export const FALLBACK_NEVER_PROJECTS = Object.freeze([
-  'OptimuMedicine',
-  'NEW OPTIMUMEDICINE',
-  'Finances',
-  'Family budget',
-  'Operations Meeting',
-]);
-
-/** weekly_report.py CONFIDENTIAL_SUBSTRINGS: any project containing one is hidden. */
-export const CONFIDENTIAL_SUBSTRINGS = Object.freeze([
-  'optum',
-  'optimu',
-  'medic',
-  'patient',
-  'phi',
-  'billing',
-  'claim',
-  'financ',
-  'budget',
-]);
 
 /** Note shown with the chats section. */
 export const CHATS_NOTE = 'Antigravity reports no per-chat usage.';

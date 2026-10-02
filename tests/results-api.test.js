@@ -6,12 +6,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { computeResults } from '../collector/results/compute.js';
 import { readLedgerText, mapRoleToJobType, mapOutcome, familyId, parseLedgerCsv } from '../collector/results/ledger.js';
-import { loadNeverProjects, isConfidentialText } from '../collector/results/privacy.js';
-import { FALLBACK_NEVER_PROJECTS, HIDDEN_PROJECT_LABEL, MANIFEST_PATH } from '../collector/results/defaults.js';
 import {
   ledgerText,
   makeTempDb,
-  MANIFEST_FIXTURE,
   MODEL_WEIGHTS,
   NOW_MS,
 } from './fixtures/results/fixture.mjs';
@@ -19,8 +16,8 @@ import {
 const PRICES = { currency: 'USD', claude: 200, codex: 100, antigravity: 19.99, source: 'default' };
 const CONFIG = { modelWeights: MODEL_WEIGHTS };
 
-function run({ db = null, days = 30, project = 'all', text = ledgerText(), never = loadNeverProjects(MANIFEST_FIXTURE), prices = PRICES } = {}) {
-  return computeResults({ ledgerText: text, neverProjects: never, prices, db, config: CONFIG, days, project, nowMs: NOW_MS });
+function run({ db = null, days = 30, project = 'all', text = ledgerText(), prices = PRICES } = {}) {
+  return computeResults({ ledgerText: text, prices, db, config: CONFIG, days, project, nowMs: NOW_MS });
 }
 
 function group(body, jobType) {
@@ -183,49 +180,18 @@ test('window: 7 days excludes older rows; the response echoes the window', () =>
   assert.ok(row(body, 'build', 'gpt-6-sol', 'high'));
 });
 
-test('privacy: all three hiding rules plus grouping; no section, dispatch id or notes text', () => {
+test('projects: nothing is hidden (Anthony, 2026-10-02); spellings group; no section, dispatch id or notes text', () => {
   const { body } = run();
-  assert.deepEqual(body.projects, ['alpha-app', 'Beta_App', 'gamma', 'old-project', HIDDEN_PROJECT_LABEL]);
+  assert.deepEqual(body.projects, ['acme-billing-tool', 'alpha-app', 'Beta_App', 'gamma', 'old-project', 'Secret Client Co']);
   const text = JSON.stringify(body);
-  for (const secret of [
-    'acme-billing-tool', // CONFIDENTIAL_SUBSTRINGS ("billing")
-    'Secret Client Co', // manifest neverProjects
-    'secret_client_co', // same group as a manifest entry
-    'SECRET-SECTION-TEXT',
-    'SECRET-NOTE',
-    'acme-secret-dispatch',
-    'Build one', // a visible project's section text
-  ]) {
+  for (const secret of ['SECRET-SECTION-TEXT', 'SECRET-NOTE', 'acme-secret-dispatch', 'Build one']) {
     assert.ok(!text.includes(secret), `response must not contain ${secret}`);
   }
-  // Work jobs still count in the totals, by model only.
+  assert.ok(!text.includes('secret_client_co'), 'a second spelling groups under the first');
   assert.equal(row(body, 'build', 'gpt-6-sol', 'high').jobs, 3);
 });
 
-test('privacy: the built-in fallback list hides projects even with an empty manifest', () => {
-  const header = 'timestamp_utc,dispatch_id,attempt,project,section,role,model,effort,outcome';
-  const lines = FALLBACK_NEVER_PROJECTS.map((p, i) => `2026-09-20T10:00:00Z,f${i},1,"${p}",x,executor,gpt-6-luna,high,pass`);
-  const { body } = run({ text: [header, ...lines].join('\n'), never: loadNeverProjects('/nonexistent/manifest.json') });
-  assert.deepEqual(body.projects, [HIDDEN_PROJECT_LABEL]);
-  const text = JSON.stringify(body);
-  for (const p of FALLBACK_NEVER_PROJECTS) assert.ok(!text.includes(p));
-});
-
-test('privacy: no name from the real manifest list appears in the response', () => {
-  if (!fs.existsSync(MANIFEST_PATH)) return;
-  const never = loadNeverProjects(MANIFEST_PATH);
-  const header = 'timestamp_utc,dispatch_id,attempt,project,section,role,model,effort,outcome';
-  const lines = never.map((p, i) => `2026-09-20T10:00:00Z,m${i},1,"${p.replace(/"/g, '""')}",x,executor,gpt-6-luna,high,pass`);
-  const { body } = run({ text: [header, ...lines, '2026-09-20T10:00:00Z,v1,1,visible-thing,x,executor,gpt-6-luna,high,pass'].join('\n'), never });
-  const text = JSON.stringify(body);
-  for (const p of never) {
-    assert.ok(isConfidentialText(p, never));
-    assert.ok(!text.includes(JSON.stringify(p)), 'a manifest entry leaked into the response');
-  }
-  assert.ok(body.projects.includes('visible-thing'));
-});
-
-test('project filter: helper jobs only; work projects and unknown names are refused', () => {
+test('project filter: helper jobs only; every listed project is accepted, unknown names are refused', () => {
   withDb({}, (db) => {
     const all = run({ db });
     const beta = run({ db, project: 'Beta_App' });
@@ -234,8 +200,8 @@ test('project filter: helper jobs only; work projects and unknown names are refu
     assert.equal(group(beta.body, 'build'), undefined);
     assert.deepEqual(beta.body.chats, all.body.chats, 'chats ignore the project filter');
     assert.match(beta.body.chats.note, /project filter applies to helper jobs only/);
-    assert.equal(run({ project: HIDDEN_PROJECT_LABEL }).status, 400);
-    assert.equal(run({ project: 'acme-billing-tool' }).status, 400);
+    assert.equal(run({ project: 'acme-billing-tool' }).status, 200);
+    assert.equal(run({ project: 'Secret Client Co' }).status, 200);
     const unknown = run({ project: 'nope' });
     assert.equal(unknown.status, 400);
     assert.deepEqual(unknown.body, { error: 'unknown project' });
@@ -261,7 +227,8 @@ test('chats: logged helpers are not counted twice, unlogged subagents stay, Code
     assert.equal(codex[0].sessions, 1);
     assert.equal(codex[0].weightedTokens, 20000);
     assert.equal(codex[0].usd, 20);
-    assert.equal(codex[0].weeklyPct, 50);
+    // 50% of a week's budget spread over the 30-day window: a per-week average.
+    assert.equal(codex[0].weeklyPct, 11.67);
     assert.match(body.chats.note, /Antigravity reports no per-chat usage/);
   });
 });
@@ -306,7 +273,7 @@ test('prices are echoed with their source and the today-prices note', () => {
 });
 
 test('a missing ledger still answers with empty helper jobs', () => {
-  const { status, body } = computeResults({ ledgerText: null, neverProjects: [], prices: PRICES, db: null, config: CONFIG, days: 30, project: 'all', nowMs: NOW_MS });
+  const { status, body } = computeResults({ ledgerText: null, prices: PRICES, db: null, config: CONFIG, days: 30, project: 'all', nowMs: NOW_MS });
   assert.equal(status, 200);
   assert.deepEqual(body.helperJobs.groups, []);
   assert.equal(body.helperJobs.ledgerAvailable, false);
