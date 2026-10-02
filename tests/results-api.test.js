@@ -385,3 +385,12 @@ test('a job whose rows use two providers charges each row to its own provider', 
   assert.ok(Math.abs(debug.months['claude|2026-09'].helpers - 200) < 1e-9);
   assert.ok(Math.abs(debug.months['codex|2026-09'].helpers - 100) < 1e-9);
 });
+
+test('ledger: a row shifted one column (thread id in duration_s) is malformed, not misread', () => {
+  const header = 'timestamp_utc,dispatch_id,attempt,project,section,role,model,effort,thread_id,duration_s,input_tokens,cached_input_tokens,output_tokens,total_tokens,outcome';
+  const good = '2026-09-20T10:00:00Z,g1,1,alpha-app,x,executor,gpt-6-luna,high,thr-1,60,1000,0,100,1100,pass';
+  const shifted = '2026-09-20T11:00:00Z,s1,1,alpha-app,x,executor,gpt-6-luna,high,,01a06462-0000-4000-8000-000000000000,44.4,694628,624128,18524,pass';
+  const { jobs, malformed } = readLedgerText([header, good, shifted].join('\n'));
+  assert.equal(malformed, 1);
+  assert.equal(jobs.length, 1);
+});

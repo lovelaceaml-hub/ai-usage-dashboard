@@ -248,6 +248,13 @@ export function readLedgerText(text) {
       malformed++;
       return;
     }
+    // A row shifted one column (a thread id sitting in duration_s, every later
+    // field off by one) would misread every token count, so it is malformed.
+    const durationCell = cleanCell(row.duration_s);
+    if (durationCell && parseNumber(durationCell) == null) {
+      malformed++;
+      return;
+    }
     const attemptNum = parseNumber(row.attempt);
     // A blank attempt is attempt 1 (ruling R5).
     const attempt = attemptNum == null ? 1 : Math.trunc(attemptNum);
