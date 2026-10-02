@@ -394,3 +394,16 @@ test('ledger: a row shifted one column (thread id in duration_s) is malformed, n
   assert.equal(malformed, 1);
   assert.equal(jobs.length, 1);
 });
+
+test('ledger: "not-recorded" effort counts as not recorded and "not-recorded" model is skipped', () => {
+  const header = 'timestamp_utc,dispatch_id,attempt,project,section,role,model,effort,outcome';
+  const lines = [
+    '2026-09-20T10:00:00Z,n1,1,alpha-app,x,executor,claude-opus-5-5,not-recorded,pass',
+    '2026-09-20T10:05:00Z,n2,1,alpha-app,x,executor,claude-opus-5-5,,pass',
+    '2026-09-20T10:10:00Z,n3,1,alpha-app,x,executor,not-recorded,high,pass',
+  ];
+  const { body } = run({ text: [header, ...lines].join('\n') });
+  const efforts = group(body, 'build').rows.filter((r) => r.model === 'claude-opus-5-5').map((r) => r.effort);
+  assert.deepEqual(efforts.sort((a, b) => String(a).localeCompare(String(b))), ['all', null]);
+  assert.equal(group(body, 'build').rows.some((r) => r.model === 'not-recorded'), false);
+});

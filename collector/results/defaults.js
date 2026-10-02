@@ -27,8 +27,14 @@ export const PRICE_MAX = 10000;
 export const ALLOWED_DAYS = Object.freeze([7, 30, 90]);
 export const DEFAULT_DAYS = 30;
 
-/** Results are recomputed at most once a minute per distinct query. */
-export const CACHE_TTL_MS = 60 * 1000;
+/**
+ * Results are recomputed at most once every 10 minutes per distinct query
+ * (saving prices clears the cache at once). A cold 90-day computation can
+ * hold the collector's single thread for several seconds on live data, and
+ * the Lane Planner asks for the 30-day results every 5 minutes, so a short
+ * cache would pay that cost on nearly every badge refresh.
+ */
+export const CACHE_TTL_MS = 10 * 60 * 1000;
 
 /** A rate is trusted at this many jobs or more ("not enough data yet" below it). */
 export const MIN_JOBS_FOR_RATE = 5;

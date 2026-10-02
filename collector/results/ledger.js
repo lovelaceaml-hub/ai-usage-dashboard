@@ -199,14 +199,14 @@ export function parseNumber(value) {
 }
 
 /** Effort values that mean "not recorded". */
-const EFFORT_NOT_RECORDED = new Set(['', 'none', 'n/a', 'na', 'null', 'unknown', 'inherited', '-']);
+const EFFORT_NOT_RECORDED = new Set(['', 'none', 'n/a', 'na', 'null', 'unknown', 'inherited', '-', 'not-recorded', 'not recorded']);
 
 /**
  * @param {string} model lowercased model
  * @returns {boolean}
  */
 function isSkippedModel(model) {
-  return model === '' || model === 'none' || model === 'stub' || model.startsWith('stub-');
+  return model === '' || model === 'none' || model === 'not-recorded' || model === 'stub' || model.startsWith('stub-');
 }
 
 /**

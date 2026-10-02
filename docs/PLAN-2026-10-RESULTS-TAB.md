@@ -245,6 +245,14 @@ Provisional completion-review baselines, to be confirmed by the first implementa
   - Advisor: rules version `opus-only-2026-10-02`, 0 smaller-Claude recommendations.
   - Lane Planner tray: Opus 5.5, GPT-6 Luna, Sol and Astra, and Gemini 3.8 Flash only.
 - 2026-10-02, ledger rows added for all 12 Opus 5.5 agents in this run (section `2026-10-results-tab/<lane>`).
+- 2026-10-02, completion review (fresh Opus 5.5, read-only, all four repos). Two findings, both fixed and re-released:
+  - (1) Lane 5's new `not-recorded` effort and model values were not treated as missing by the Results parser.
+  - (2) Cold requests block the collector for several seconds (90 days 7 to 11 s live). The results cache is now 10 minutes, and the HANDOFF figure is corrected.
+  - Also: sub-cent costs now read "under $0.01", and the manual's upper-bound wording is corrected.
+  - After the fix: suite 917 pass. Live cold timings were 7 days 1.5 s, 30 days 2.2 s and 90 days 6.9 s; cached 0.01 s.
+  - No credentials or PHI in any diff (reviewer scan).
+  - Open: a faster 90-day query (likely a covering index on usage_events) is a follow-up.
+  - The live `~/.codex/config.toml` still trusts two deleted folders, so the live audit warns. This is Anthony's settings file.
 
 ## Decisions log
 

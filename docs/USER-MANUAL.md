@@ -269,8 +269,13 @@ Honesty marks on this tab:
   because the estimate is too shaky then.
 - **not enough data yet (n)**: fewer than 5 jobs, so no rate is shown. Numbers are never
   borrowed from an older version of a model.
-- **at most**: an upper bound. Gemini costs are always upper bounds, and so are a few
-  Claude helper runs that could not be matched to the dashboard's own records.
+- **at most**: an upper bound. Gemini costs are always upper bounds, and so are many
+  Claude helper runs: those that could not be matched exactly to the dashboard's own
+  records (older runs especially).
+- **under $0.01**: a real cost smaller than one cent.
+
+The numbers refresh at most every 10 minutes (saving new prices refreshes them at
+once). The first 90-day view after a refresh can take several seconds to appear.
 
 ## Understanding the honesty marks
 

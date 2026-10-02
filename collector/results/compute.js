@@ -186,6 +186,17 @@ function round(v, digits) {
  * @param {number} den
  * @returns {number|null}
  */
+/**
+ * Dollars to the cent, but a positive amount under one cent keeps 4 decimals
+ * so the page can say "under $0.01" instead of "$0.00".
+ * @param {number} v
+ * @returns {number}
+ */
+function roundUsd(v) {
+  if (v > 0 && v < 0.005) return Math.max(round(v, 4), 0.0001);
+  return round(v, 2);
+}
+
 function pct(num, den) {
   return den > 0 ? Math.round((100 * num) / den) : null;
 }
@@ -828,7 +839,7 @@ function summarizeRows(jobType, model, effort, list, helperUsd, clampedKeys, bud
     ? withTokens.filter((u) => u.outcome === 'pass' || u.outcome === 'fail').length
     : withTokens.filter((u) => u.outcome === 'pass').length;
   const usdDen = provider === 'antigravity' ? withTokens.length : finished;
-  const usdPerFinishedJob = haveUsd && usdDen > 0 ? round(usd / usdDen, 2) : null;
+  const usdPerFinishedJob = haveUsd && usdDen > 0 ? roundUsd(usd / usdDen) : null;
 
   const budget = provider === 'claude' || provider === 'codex' ? budgets[provider] : null;
   const weeklyPctPerJob =
@@ -969,7 +980,7 @@ function computeChats({ db, config, fromMs, nowMs, allRows, monthDenominator, bu
         sessions: r.sessions,
         medianMinutes: round(median(r.durations), 1),
         weightedTokens: Math.round(r.weighted),
-        usd: round(r.usd, 2),
+        usd: roundUsd(r.usd),
         // Average per week of the window, so a 30 or 90 day view never reads as
         // several weeks' use against one week's limit.
         weeklyPct: budget ? round((r.weighted / weeks / budget) * 100, 2) : null,

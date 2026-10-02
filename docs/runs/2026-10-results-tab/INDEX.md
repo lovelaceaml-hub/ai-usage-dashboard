@@ -43,7 +43,7 @@ Coordinator: Claude Opus 5.5 · high (this chat)
 | claude-config | /Users/anthony/.claude | main | 1adcf45 |
 | claude-skills | /Users/anthony/.claude/skills | main | e08639e |
 | projects-index | /Users/anthony/Projects | main | b6a73ea (only scripts/weekly_report.py in scope) |
-| L6 | Integration, docs, release | running | opus-5.5 | shared | opus-5.5 controller + independent | L0-L5 |
+| L6 | Integration, docs, release | deployed | opus-5.5 | shared | opus-5.5 controller + independent | L0-L5 |
 | claude-config | /Users/anthony/.claude | main | 1adcf45 |
 | claude-skills | /Users/anthony/.claude/skills | main | e08639e |
 | projects-index | /Users/anthony/Projects | main | b6a73ea (only scripts/weekly_report.py in scope) |
@@ -67,4 +67,4 @@ Coordinator: Claude Opus 5.5 · high (this chat)
 <!-- lane: L3 state: deployed model: opus-5.5 worktree: /Users/anthony/.claude/worktrees/2026-10-results-tab/L3 review: opus-5.5 on landing updated: 2026-10-02T14:17Z -->
 <!-- lane: L4 state: deployed model: opus-5.5 worktree: /Users/anthony/.claude/worktrees/2026-10-results-tab/L4 review: opus-5.5 on landing updated: 2026-10-02T14:17Z -->
 <!-- lane: L5 state: deployed model: opus-5.5 worktree: /Users/anthony/.claude/worktrees/2026-10-results-tab/L5-config + /Users/anthony/.claude/worktrees/2026-10-results-tab/L5-skills review: opus-5.5 on landing updated: 2026-10-02T14:17Z -->
-<!-- lane: L6 state: running model: opus-5.5 worktree: shared review: opus-5.5 controller + independent updated: 2026-10-02T14:17Z -->
+<!-- lane: L6 state: deployed model: opus-5.5 worktree: shared review: opus-5.5 controller + independent updated: 2026-10-02T14:24Z -->
