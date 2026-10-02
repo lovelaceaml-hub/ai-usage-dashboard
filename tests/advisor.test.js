@@ -14,14 +14,14 @@ import { classifyNewSessions } from '../collector/advisor/classify.js';
 
 const MOCK_CONFIG = {
   modelWeights: {
-    claude: { fable: 5.0, opus: 5.0, sonnet: 1.0, haiku: 0.25, default: 1.0 },
-    codex: { default: 1.0, mini: 0.25 },
-    gemini: { flash: 0.5, pro: 1.0, default: 1.0 },
+    claude: { 'claude-opus-5-5': 5.0, opus: 5.0, fable: 5.0, sonnet: 1.0, haiku: 0.25, default: 1.0 },
+    codex: { 'gpt-6-astra': 1.0, 'gpt-6-sol': 1.0, 'gpt-6-luna': 1.0, mini: 0.25, default: 1.0 },
+    gemini: { 'gemini-3.8-flash': 0.5, flash: 0.5, pro: 1.0, default: 1.0 },
   },
   modelLadders: {
-    claude: { T1: 'haiku', T2: 'sonnet', T3: 'opus' },
-    codex: { T1: 'mini', T2: 'standard', T3: 'sol' },
-    gemini: { T1: 'flash', T2: 'pro', T3: 'pro' },
+    claude: { T1: 'claude-opus-5-5', T2: 'claude-opus-5-5', T3: 'claude-opus-5-5' },
+    codex: { T1: 'gpt-6-luna', T2: 'gpt-6-sol', T3: 'gpt-6-astra' },
+    gemini: { T1: 'gemini-3.8-flash', T2: 'gemini-3.8-flash', T3: 'gemini-3.8-flash' },
   },
 };
 
@@ -124,7 +124,8 @@ test('classifySession: T3 for subagent sessions', () => {
   assert.ok(result);
   assert.strictEqual(result.tier, 'T3');
   assert.ok(result.reasons[0].includes('subagent'));
-  assert.strictEqual(result.recommendedModel, 'opus');
+  assert.strictEqual(result.recommendedModel, 'claude-opus-5-5');
+  assert.strictEqual(result.advice, null);
 });
 
 test('classifySession: T3 for many turns', () => {
@@ -162,7 +163,9 @@ test('classifySession: T1 for short, simple sessions', () => {
   const result = classifySession(features, MOCK_CONFIG, 'claude');
   assert.ok(result);
   assert.strictEqual(result.tier, 'T1');
-  assert.strictEqual(result.recommendedModel, 'haiku');
+  // No effort recorded and no job-kind signal: no advice, and never a smaller Claude model.
+  assert.strictEqual(result.recommendedModel, 'claude-opus-5-5');
+  assert.strictEqual(result.advice, null);
 });
 
 test('classifySession: T1 for light keyword sessions', () => {
@@ -187,7 +190,7 @@ test('classifySession: T2 for moderate sessions', () => {
   const result = classifySession(features, MOCK_CONFIG, 'claude');
   assert.ok(result);
   assert.strictEqual(result.tier, 'T2');
-  assert.strictEqual(result.recommendedModel, 'sonnet');
+  assert.strictEqual(result.recommendedModel, 'claude-opus-5-5');
 });
 
 test('classifySession: null for sessions with < 2 turns', () => {
@@ -205,13 +208,14 @@ test('classifySession: codex provider uses codex ladder', () => {
   const features = {
     turns: 3, output: 2000, input: 1000, cacheCreation: 0,
     toolCalls: 1, filesEdited: 1, subagentCount: 0, durationMin: 5,
-    weightedUsed: 3000, actualModel: 'gpt-4.1-mini', actualWeight: 0.25,
+    weightedUsed: 3000, actualModel: 'gpt-6-astra', actualWeight: 1.0,
     heavyKeywords: false, lightKeywords: false, firstPrompt: 'Rename a variable',
   };
   const result = classifySession(features, MOCK_CONFIG, 'codex');
   assert.ok(result);
   assert.strictEqual(result.tier, 'T1');
-  assert.strictEqual(result.recommendedModel, 'mini');
+  assert.strictEqual(result.recommendedModel, 'gpt-6-luna');
+  assert.strictEqual(result.advice.kind, 'model');
 });
 
 test('classifySession: incomplete record forces low confidence + reason', () => {

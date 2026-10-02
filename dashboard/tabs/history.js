@@ -10,7 +10,7 @@
  * - Searchable & Expandable Session Activity & Performance Table
  * - CSV and JSON Data Export
  */
-import { fetchJsonCached, formatTokens, formatDay, PROVIDER_LABELS, emptyState } from '../lib.js';
+import { fetchJsonCached, formatTokens, formatDay, formatModelName, PROVIDER_LABELS, emptyState } from '../lib.js';
 
 const DOW_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const WINDOW_KEY_LABELS = {
@@ -846,12 +846,11 @@ function localDayToDate(dayStr) {
 
 function cleanModelName(m) {
   if (!m) return 'Unknown';
-  return m.replace(/^claude-3-7-/, 'Sonnet 3.7 ')
-          .replace(/^claude-3-5-sonnet.*/, 'Sonnet 3.5')
-          .replace(/^claude-3-5-haiku.*/, 'Haiku 3.5')
-          .replace(/^gpt-4o.*/, 'GPT-4o')
-          .replace(/^o3-mini.*/, 'o3-mini')
-          .replace(/^gemini-2.5-flash.*/, 'Gemini 2.5 Flash');
+  // Current model ids (claude-opus-5-5, gpt-6-luna, gemini-3.8-flash, ...) use the
+  // shared friendly-name formatter; a stored recommendation may carry an effort.
+  const [model, effort] = String(m).split(' \u00b7 ');
+  const name = formatModelName(model);
+  return effort ? `${name} at ${effort}` : name;
 }
 
 function cleanProjectName(p) {
