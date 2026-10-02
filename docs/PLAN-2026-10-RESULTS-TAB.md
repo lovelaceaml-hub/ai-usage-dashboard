@@ -68,6 +68,8 @@ What exists and is reused, not rebuilt:
 
 Runner: coordinator
 
+Run tree: /Users/anthony/Projects/ai-usage-dashboard/docs/runs/2026-10-results-tab/ (the coordinator creates it at launch with `/Users/anthony/.claude/scripts/new-run-tree.sh`).
+
 Every build lane writes in its own worktree under `/Users/anthony/.claude/worktrees/2026-10-results-tab/<lane>`. Lanes 1 to 5 start together; Lanes 2 and 3 build against a fixture of the settled `/api/results` shape and switch to the live route at integration. Lane 6 runs last.
 
 Recommended start: after the Codex primary refill (Saturday 2026-10-03, 11:18 PM local; read `resetsAt` live), because Codex was at 86 percent of its week on 2026-10-01. Claude weekly refills Tuesday 2026-10-06, 11 PM.
