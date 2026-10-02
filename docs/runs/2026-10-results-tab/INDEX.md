@@ -19,7 +19,7 @@ Coordinator: Claude Opus 5.5 · high (this chat)
 
 | Lane | Title | State | Model | Worktree | Review | Depends on |
 |---|---|---|---|---|---|---|
-| L0 | Plan critique (attacker) | running | opus-5.5 | none | none | none |
+| L0 | Plan critique (attacker) | landed | opus-5.5 | none | none | none |
 | claude-config | /Users/anthony/.claude | main | 1adcf45 |
 | claude-skills | /Users/anthony/.claude/skills | main | e08639e |
 | projects-index | /Users/anthony/Projects | main | b6a73ea (only scripts/weekly_report.py in scope) |
@@ -61,7 +61,7 @@ Coordinator: Claude Opus 5.5 · high (this chat)
 - Rule diagram: pending
 - Lane board: pending
 
-<!-- lane: L0 state: running model: opus-5.5 worktree: none review: none updated: 2026-10-02T13:26Z -->
+<!-- lane: L0 state: landed model: opus-5.5 worktree: none review: none updated: 2026-10-02T13:33Z -->
 <!-- lane: L1 state: running model: opus-5.5 worktree: /Users/anthony/.claude/worktrees/2026-10-results-tab/L1 review: opus-5.5 on landing updated: 2026-10-02T13:26Z -->
 <!-- lane: L2 state: running model: opus-5.5 worktree: /Users/anthony/.claude/worktrees/2026-10-results-tab/L2 review: opus-5.5 on landing updated: 2026-10-02T13:26Z -->
 <!-- lane: L3 state: running model: opus-5.5 worktree: /Users/anthony/.claude/worktrees/2026-10-results-tab/L3 review: opus-5.5 on landing updated: 2026-10-02T13:26Z -->

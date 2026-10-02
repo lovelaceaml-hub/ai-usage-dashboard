@@ -224,6 +224,7 @@ Provisional completion-review baselines, to be confirmed by the first implementa
 - 2026-10-01, Claude Opus 5.5, planning chat: plan written after the interview; gate phrase "I'm ready to plan". Not started.
 - 2026-10-02, Claude Opus 5.5 coordinator: Parallel run launched. Confirmed baselines immediately before the first edit: dashboard 3b88c7b (only plan commits since a477b85), `/Users/anthony/.claude` 1adcf45, `/Users/anthony/.claude/skills` e08639e (another session committed after 151eb2f; clean), Projects index b6a73ea. Untracked `.agents/` and `.claude/settings.json` remain out of scope. Worktrees under `/Users/anthony/.claude/worktrees/2026-10-results-tab/`, branches `lane/2026-10-results-tab/<lane>`. Pool preflight: Codex primary 88% (resets 2026-10-04 06:18 UTC), Claude seven_day 3%, Gemini 0%.
 - 2026-10-02, lane change by Anthony's explicit override: every lane (Lane 0 critic and Lanes 1 to 5 writers) runs on Claude Opus 5.5 · high instead of Codex. His words: "why is it relying on codex? ive stated multiple times to use opus 5.5". Reviews stay Opus 5.5 · high, each a fresh read-only agent that did not write the diff.
+- 2026-10-02, Lane 0 critique landed (Opus 5.5): 17 findings, rulings in `docs/runs/2026-10-results-tab/decisions/2026-10-02-lane0-rulings.md`, relayed to the running lanes. Anthony's answer on C5 (privacy): "dont hide anything". Work projects are shown by name on every tab, overriding this plan's "Privacy" definition and Lane 1 acceptance 3.
 
 ## Decisions log
 
