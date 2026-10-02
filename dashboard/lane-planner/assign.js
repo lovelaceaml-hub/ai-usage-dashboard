@@ -6,7 +6,7 @@
  * Section 1. Imports only catalog.js, util.js and state.js, none of which
  * import back into the plan's allowed cycle, so this module loads below it.
  */
-import { DEFAULTS } from './catalog.js';
+import { DEFAULTS, findModel } from './catalog.js';
 import { announce } from './util.js';
 import { defaultEffortFor, modelById, state } from './state.js';
 
@@ -41,7 +41,7 @@ function defaultFallbackFor(role, modelId, prevFallback) {
   if (prevFallback) return { modelId: prevFallback.modelId, effort: prevFallback.effort };
   if (role !== 'writer') return null;
   const def = DEFAULTS.writerFallback;
-  if (!def || !def.modelId || def.modelId === modelId) return null;
+  if (!def || !def.modelId || def.modelId === modelId || findModel(modelId)?.provider === 'claude') return null;
   return { modelId: def.modelId, effort: def.effort };
 }
 

@@ -211,13 +211,7 @@ test('renderNewPlan output parses with new-run-tree.sh and seeds one lane file p
 test('renderLanesPatch matches the recorded fixture output exactly', () => {
   const layout = JSON.parse(readFileSync(join(FIXTURES_DIR, 'sample-layout.json'), 'utf8'));
   const existingText = readFileSync(join(FIXTURES_DIR, 'sample-existing-plan.md'), 'utf8');
-  // The recorded fixture predates the 2026-10-01 Opus-only ruling, when the
-  // default Hygiene sentence named Haiku 4.5 as the sweep's fallback. The
-  // generator now writes the routing table's fallback instead (the Opus
-  // 5.5 controller does the sweep itself); every other byte must still
-  // match the recording. (Results plan 2026-10, Lane 3: the fixture file is
-  // outside that lane's ownership, so the sentence is swapped here.)
-  const expectedText = readFileSync(join(FIXTURES_DIR, 'expected-patched-plan.md'), 'utf8')
+const expectedText = readFileSync(join(FIXTURES_DIR, 'expected-patched-plan.md'), 'utf8')
     .split('Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)')
     .join('Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback: the Opus 5.5 controller does it itself)');
 

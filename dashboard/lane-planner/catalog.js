@@ -323,9 +323,11 @@ export function pickerModels(currentId, role) {
  * for the hygiene field (every other model reference in the Layout JSON
  * is a plain `{ modelId, effort }` pair; hygiene alone is a single token
  * because it is never a droppable slot, only a fixed sweep line).
- * `writerFallback` is the declared spill target for a build lane,
- * matching the routing table's Implementation row: at 80 percent, Gemini
- * 3.8 Flash (High).
+ * `writerFallback` is the declared spill target for a Codex or
+ * Antigravity build lane, matching the routing table's Implementation
+ * row: at 80 percent, Gemini 3.8 Flash (High). An Opus 5.5 lane gets no
+ * default fallback: it waits for the Claude reset instead (routing
+ * table, 2026-10-02; see defaultFallbackFor in assign.js).
  */
 export const DEFAULTS = Object.freeze({
   reviewer: Object.freeze({ modelId: 'opus-5-5', effort: 'high' }),
@@ -406,12 +408,12 @@ export const PRESETS = Object.freeze([
     id: 'last-run-shape',
     label: 'Last run shape',
     description:
-      'The 2026-09-04 run shape with today\'s models: one GPT-6 Astra critic, four empty writer slots, one empty researcher slot, and the integration lane run by Opus 5.5 with the default Opus 5.5 completion review.',
+      'The 2026-09-04 run shape with today\'s models: one Opus 5.5 critic, four empty writer slots, one empty researcher slot, and the integration lane run by Opus 5.5 with the default Opus 5.5 completion review.',
     lanes: Object.freeze([
       Object.freeze({
         role: ROLES.CRITIC,
         title: 'Attack this plan',
-        modelId: 'gpt-6-astra',
+        modelId: 'opus-5-5',
         effort: 'high',
         readOnly: true,
         fallback: null,

@@ -42,7 +42,7 @@ Worktree: /Users/anthony/.claude/worktrees/2026-09-05-sample-plan/L1
 Depends on: none
 Agents: none
 Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=Claude/Opus 5 · high
-Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)
+Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback: the Opus 5.5 controller does it itself)
 
 ```allowlist
 # Lane 1 owns these paths.
@@ -80,7 +80,7 @@ Worktree: none (read-only)
 Depends on: none
 Agents: none
 Reviewers: controller=none; independent=none
-Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)
+Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback: the Opus 5.5 controller does it itself)
 
 Work order:
 

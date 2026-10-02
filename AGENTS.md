@@ -14,11 +14,11 @@ Current status and next steps: docs/HANDOFF.md
 - `node --check` on changed JavaScript in collector, dashboard, scripts and tests.
 - Database: `sqlite3 data/usage.db 'PRAGMA quick_check;'` must return `ok`.
 - Any change to `dashboard/lane-planner/*.js`: also run `node scripts/check-lane-planner-split.mjs c92a186 --manifest scripts/check-lane-planner-split.manifest.json`. Deliberate new work will show up in its report, which is fine; an unexplained report is not.
-- Anything that could touch the Lane Planner page: also run `node docs/runs/2026-09-22-lane-planner-split/baseline/journeys.mjs --compare docs/runs/2026-09-22-lane-planner-split/baseline/fixed --serve .` (the bar is 7 of 7 journeys and 10 of 10 screenshots at 0 differing pixels). Read `docs/runs/2026-09-22-lane-planner-split/decisions/followup-layouts-menu-escape.md` first: it is the one approved behavior change in `scripts/check-lane-planner-split.allow.json`.
+- Anything that could touch the Lane Planner page: also run `node docs/runs/2026-09-22-lane-planner-split/baseline/journeys.mjs --compare docs/runs/2026-10-results-tab/baseline/fixed --serve .` (the bar is 7 of 7 journeys and 10 of 10 screenshots at 0 differing pixels). Read `docs/runs/2026-09-22-lane-planner-split/decisions/followup-layouts-menu-escape.md` and `docs/runs/2026-10-results-tab/decisions/lane-planner-new-baseline.md` first: they are the approved behavior changes in `scripts/check-lane-planner-split.allow.json`. The September set in `docs/runs/2026-09-22-lane-planner-split/baseline/fixed/` is kept as history only.
 - Real dashboard walkthrough on desktop and a narrow phone viewport, including tab keyboard navigation and current provider values.
 
 ## Rules for this project
-- Never re-record `docs/runs/2026-09-22-lane-planner-split/baseline/fixed/` or `tests/fixtures/lane-planner-split/load-effects.json`. If they disagree with the page, the change is wrong, not the baseline.
+- Never re-record `docs/runs/2026-10-results-tab/baseline/fixed/` or `tests/fixtures/lane-planner-split/load-effects.json`. If they disagree with the page, the change is wrong, not the baseline. Never modify `docs/runs/2026-09-22-lane-planner-split/baseline/fixed/` either: it is the September reference, kept as history. A new reference set needs Anthony's approval and its own dated folder and decision note.
 - `data/` (the live SQLite database and status files) is local application state. Never commit it.
 - Never print, store or commit Claude or Codex credentials. Provider diagnostics may print only quota fields.
 - The collector binds to 127.0.0.1. Phone access goes through the existing authenticated Tailscale path; do not broaden the bind address.

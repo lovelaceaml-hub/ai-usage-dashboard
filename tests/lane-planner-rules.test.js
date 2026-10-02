@@ -193,7 +193,7 @@ test('checkLayout\'s pool-full message falls back to the raw resetsAt when reset
   assert.match(laneWarning.message, /resets 2026-09-05T17:00:00Z/);
 });
 
-test('checkLayout fires fanout-on-opus-or-fable for Opus 5.5 in a writer slot, but not for Opus 5.5 as a reviewer', () => {
+test('checkLayout no longer fires fanout-on-opus-or-fable: Opus 5.5 writes plans run from Claude (routing table, 2026-10-02)', () => {
   const layout = {
     lanes: [
       { id: 'L0', role: 'critic', modelId: 'gpt-6-astra', readOnly: true },
@@ -202,17 +202,14 @@ test('checkLayout fires fanout-on-opus-or-fable for Opus 5.5 in a writer slot, b
     ],
   };
   const warnings = checkLayout(layout, {});
-  assert.ok(warnings.some((warning) => warning.slotId === 'L1' && warning.code === 'fanout-on-opus-or-fable'));
-  assert.ok(
-    !warnings.some((warning) => warning.slotId === 'L9:completionReviewer' && warning.code === 'fanout-on-opus-or-fable')
-  );
+  assert.ok(!warnings.some((warning) => warning.code === 'fanout-on-opus-or-fable'));
 });
 
 test('checkLayout fires writer-grades-self when a lane\'s own model matches its reviewer\'s model', () => {
   const layout = {
     lanes: [
       { id: 'L0', role: 'critic', modelId: 'gpt-6-astra', readOnly: true },
-      { id: 'L1', role: 'writer', modelId: 'opus-5-5', reviewer: { modelId: 'opus-5-5' } },
+      { id: 'L1', role: 'writer', modelId: 'gpt-6-luna', reviewer: { modelId: 'gpt-6-luna' } },
     ],
   };
   const warnings = checkLayout(layout, {});
@@ -350,7 +347,7 @@ test('checkLayout emits no role-not-allowed for a null or empty modelId', () => 
   assert.ok(!warnings.some((warning) => warning.code === 'role-not-allowed'));
 });
 
-test('checkLayout emits no role-not-allowed and no model-retired for the "Last run shape" preset (Astra critic, Opus 5.5 integration)', () => {
+test('checkLayout emits no role-not-allowed and no model-retired for the "Last run shape" preset (Opus 5.5 critic, Opus 5.5 integration)', () => {
   const preset = PRESETS.find((entry) => entry.id === 'last-run-shape');
   const layout = {
     lanes: preset.lanes.map((lane, index) => ({ ...lane, id: `L${index}` })),
@@ -437,7 +434,7 @@ test('poolStateFor and checkLayout emit no pool-unknown or partial when both win
   assert.ok(!warnings.some((warning) => warning.slotId === 'L1' && warning.code === 'pool-unknown'));
 });
 
-test('checkLayout does not fire fanout-on-opus-or-fable for Opus 5.5 in a critic slot (F6, 2026-09-06), but still does for a researcher slot', () => {
+test('checkLayout does not fire fanout-on-opus-or-fable for Opus 5.5 in a critic or researcher slot', () => {
   const layout = {
     schemaVersion: 1, runner: 'coordinator', coordinator: { modelId: 'opus-5-5' },
     lanes: [
@@ -447,8 +444,7 @@ test('checkLayout does not fire fanout-on-opus-or-fable for Opus 5.5 in a critic
     overrides: [],
   };
   const warnings = checkLayout(layout, { providers: {} });
-  assert.ok(!warnings.some((w) => w.slotId === 'L0' && w.code === 'fanout-on-opus-or-fable'));
-  assert.ok(warnings.some((w) => w.slotId === 'L1' && w.code === 'fanout-on-opus-or-fable'));
+  assert.ok(!warnings.some((w) => w.code === 'fanout-on-opus-or-fable'));
 });
 
 // ---------------------------------------------------------------------

@@ -77,7 +77,7 @@ function renderReviewerBlock(parent, uid, current, labelText, warnings, slotIdFo
     'data-focus-key': `slot:${uid}`,
     tabindex: '0',
     role: 'group',
-    'aria-label': current ? `${labelText}: ${modelById(current.modelId)?.label || current.modelId}, press Enter to reassign` : `Empty ${labelText.toLowerCase()} drop zone, press Enter to select then choose a card`,
+    'aria-label': current ? `${labelText}: ${modelDisplayLabel(modelById(current.modelId)) || current.modelId}, press Enter to reassign` : `Empty ${labelText.toLowerCase()} drop zone, press Enter to select then choose a card`,
     // This slot nests inside a writer/integration slot that has its own
     // click handler; stop propagation so a tap here does not also re-select
     // the outer lane slot underneath it.
@@ -195,7 +195,7 @@ function renderSlot(slot, role, warnings, laneId) {
     tabindex: '0',
     role: 'group',
     'aria-label': slot.assigned
-      ? `${role} slot, ${modelById(slot.assigned.modelId)?.label || slot.assigned.modelId}, press Enter to select`
+      ? `${role} slot, ${modelDisplayLabel(modelById(slot.assigned.modelId)) || slot.assigned.modelId}, press Enter to select`
       : `Empty ${role} slot, press Enter to select then choose a card, or drop a card here`,
     onclick: (ev) => {
       // Defense in depth: the nested reviewer sub-slot stops its own click

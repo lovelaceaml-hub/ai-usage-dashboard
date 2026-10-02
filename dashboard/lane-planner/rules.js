@@ -321,11 +321,10 @@ function pushRoleWarning(warnings, slotId, modelId, role) {
   }
 }
 
-// Narrowed on 2026-09-06 (Lane Planner Follow-ups, F6): Opus in a critic
-// slot is the ordinary attacker and no longer warns; writer and researcher
-// slots still do. Since 2026-10-02 this names Opus 5.5, the one Claude
-// model in use; retired cards are caught by model-retired instead.
-const FANOUT_ROLES = Object.freeze([ROLES.WRITER, ROLES.RESEARCHER]);
+// The fan-out check (`fanout-on-opus-or-fable`, Opus 5 or Fable 5.1 in a
+// writer or researcher slot) was retired on 2026-10-02: the routing table
+// now has plans run from Claude written by Opus 5.5, and both of the
+// cards it named are retired, which model-retired already reports.
 
 /**
  * Sweeps a Layout JSON object for every routing rule violation, per
@@ -344,15 +343,10 @@ const FANOUT_ROLES = Object.freeze([ROLES.WRITER, ROLES.RESEARCHER]);
  *   `poolStateFor`'s return), in which case the message names the
  *   unreadable window and notes that the shown percent comes from the
  *   other one.
- * - `fanout-on-opus-or-fable`: Opus 5.5 is assigned to a writer or
- *   researcher lane (a critic slot is exempt since 2026-09-06). This does
- *   not apply to a reviewer or completion reviewer slot, where Opus 5.5
- *   is the ordinary default. The code keeps its old name so overrides
- *   already recorded in plan files still match.
  * - `writer-grades-self`: a lane's own model matches its reviewer's or
- *   its completion reviewer's model. Not raised for the integration lane
- *   on Opus 5.5 with an Opus 5.5 completion reviewer, the standard setup
- *   since the 2026-10-01 Opus-only ruling (the reviewer is a fresh agent).
+ *   its completion reviewer's model. Never raised for Opus 5.5 on both
+ *   sides: the routing table (2026-10-02) has an Opus 5.5 lane reviewed
+ *   by a fresh Opus 5.5 agent.
  * - `model-retired`: a lane's own model, its reviewer, its completion
  *   reviewer, its fallback, or a team's review or judge model names a
  *   retired card (catalog.js RETIRED_MODELS), typically from a saved
@@ -396,14 +390,6 @@ export function checkLayout(layout, status) {
       pushRoleWarning(warnings, laneId, lane.modelId, lane.role);
     }
 
-    if (lane.modelId && FANOUT_ROLES.includes(lane.role) && isOpus(lane.modelId)) {
-      warnings.push({
-        slotId: laneId,
-        code: 'fanout-on-opus-or-fable',
-        message: `${labelFor(lane.modelId)} is assigned to a ${lane.role} slot. It spends Claude's scarce weekly pool; the routing table puts writers and researchers on GPT-6 Luna or Gemini 3.8 Flash.`,
-      });
-    }
-
     if (lane.fallback && lane.fallback.modelId) {
       pushRetiredWarning(warnings, laneId, lane.fallback.modelId, `lane ${laneId}'s fallback`);
     }
@@ -427,13 +413,11 @@ export function checkLayout(layout, status) {
     const graders = [];
     if (lane.reviewer && lane.reviewer.modelId) graders.push(lane.reviewer.modelId);
     if (lane.completionReviewer && lane.completionReviewer.modelId) graders.push(lane.completionReviewer.modelId);
-    // Since the 2026-10-01 ruling Opus 5.5 is the only model that can
-    // coordinate, and every Claude-side review is Opus 5.5, run as a
-    // fresh read-only agent that did not write the diff. The integration
-    // lane (the coordinator merging other lanes' work) reviewed by Opus
-    // 5.5 is therefore the standard setup, not a model grading itself.
-    const integrationOnOpus = lane.role === ROLES.INTEGRATION && isOpus(lane.modelId);
-    if (lane.modelId && graders.includes(lane.modelId) && !integrationOnOpus) {
+    // Routing table, 2026-10-02: an Opus 5.5 lane is reviewed by a fresh
+    // Opus 5.5 reviewer (new context, read-only), so Opus 5.5 on both
+    // sides is the standard setup, not a model grading its own work.
+    // Every other identical pair still warns.
+    if (lane.modelId && graders.includes(lane.modelId) && !isOpus(lane.modelId)) {
       warnings.push({
         slotId: laneId,
         code: 'writer-grades-self',
@@ -646,10 +630,12 @@ function formatDollars(n, isUpperBound) {
  *   (review), typical time, and dollars per finished job, "at most" when
  *   the dollar figure is an upper bound.
  *
- * Row matching: the row whose model is one of the card's exact
- * `resultsModels` names and whose effort equals the slot's effort; when
- * no row has that effort, a row for the same model whose effort was not
- * recorded is used and the text says so. Never a different effort.
+ * Row matching (only rows whose model is one of the card's exact
+ * `resultsModels` names, so never an older version of the model): the
+ * row with the slot's effort when it has 5 or more jobs; otherwise the
+ * model's effort "all" row, labeled "all efforts"; otherwise the row whose
+ * effort was not recorded, labeled so; otherwise the thin row with the
+ * slot's effort. Never a single different effort.
  */
 export function trackRecordFor(results, modelId, effort, role) {
   const groups = results && results.helperJobs && Array.isArray(results.helperJobs.groups)
@@ -671,14 +657,23 @@ export function trackRecordFor(results, modelId, effort, role) {
     .map((row) => ({ row, id: rowIdentity(row, model) }))
     .filter(({ id }) => model.resultsModels.includes(id.name));
   const byJobs = (a, b) => (Number(b.row.jobs) || 0) - (Number(a.row.jobs) || 0);
-  let pick = mine.filter(({ id }) => wanted && id.effort === wanted).sort(byJobs)[0] || null;
-  let effortUnrecorded = false;
-  if (!pick) {
-    pick = mine.filter(({ id }) => id.effort === null).sort(byJobs)[0] || null;
-    effortUnrecorded = Boolean(pick);
-  }
+  const best = (pred) => mine.filter(({ id }) => pred(id.effort)).sort(byJobs)[0] || null;
+  const isRich = (entry) => Boolean(entry) && (Number(entry.row.jobs) || 0) >= TRACK_RECORD_MIN_JOBS && entry.row.enoughData !== false;
+  const exact = wanted ? best((e) => e === wanted) : null;
+  const allEfforts = best((e) => e === 'all');
+  const unrecorded = best((e) => e === null);
+  // Coordinator ruling M1 (2026-10-02): the slot's own effort when that
+  // row has enough jobs; otherwise the model's "all efforts" row; then
+  // the row whose effort was not recorded; then whatever thin exact row
+  // there is, so the badge still says how many jobs it has seen.
+  let pick = null;
+  let basis = 'exact';
+  if (isRich(exact)) pick = exact;
+  else if (allEfforts) { pick = allEfforts; basis = 'all'; }
+  else if (unrecorded) { pick = unrecorded; basis = 'unrecorded'; }
+  else pick = exact;
 
-  const effortWords = effortUnrecorded ? 'effort not recorded' : (wanted || 'any effort');
+  const effortWords = basis === 'all' ? 'all efforts' : basis === 'unrecorded' ? 'effort not recorded' : (wanted || 'any effort');
   const jobs = pick ? Number(pick.row.jobs) || 0 : 0;
   const title = `${model.label} ${words}, last ${days} days (${effortWords}): ${jobs} ${jobs === 1 ? 'job' : 'jobs'}`;
 
@@ -703,7 +698,7 @@ export function trackRecordFor(results, modelId, effort, role) {
   } else {
     parts.push('cost not recorded');
   }
-  if (effortUnrecorded) parts.push('effort not recorded');
+  if (basis !== 'exact') parts.push(effortWords);
   const text = parts.join(' · ');
   return { state: 'data', jobType, jobs, text: text.charAt(0).toUpperCase() + text.slice(1), title };
 }

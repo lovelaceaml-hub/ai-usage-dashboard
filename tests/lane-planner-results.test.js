@@ -165,17 +165,29 @@ test('a plan written with Opus 5.5 reads back as Opus 5.5', () => {
   assert.deepEqual(parsed.lanes[1].fallback, { modelId: 'gemini-3.8-flash', effort: 'high' });
 });
 
-test('the default integration lane (Opus 5.5 coordinator, Opus 5.5 completion review) raises no writer-grades-self, while a writer lane still does', () => {
+test('Opus 5.5 reviewed by a fresh Opus 5.5 raises no writer-grades-self and no fan-out warning; other identical pairs still warn', () => {
   const layout = {
     lanes: [
-      { id: 'L0', role: 'critic', modelId: 'gpt-6-astra', readOnly: true },
+      { id: 'L0', role: 'critic', modelId: 'opus-5-5', readOnly: true },
       { id: 'L1', role: 'writer', modelId: 'opus-5-5', reviewer: { modelId: 'opus-5-5' } },
-      { id: 'L2', role: 'integration', modelId: DEFAULTS.coordinator.modelId, completionReviewer: { ...DEFAULTS.completionReviewer } },
+      { id: 'L2', role: 'researcher', modelId: 'opus-5-5' },
+      { id: 'L3', role: 'writer', modelId: 'gemini-3.8-flash', reviewer: { modelId: 'gemini-3.8-flash' } },
+      { id: 'L4', role: 'integration', modelId: DEFAULTS.coordinator.modelId, completionReviewer: { ...DEFAULTS.completionReviewer } },
     ],
   };
   const warnings = checkLayout(layout, { providers: {} });
-  assert.ok(!warnings.some((w) => w.slotId === 'L2' && w.code === 'writer-grades-self'));
-  assert.ok(warnings.some((w) => w.slotId === 'L1' && w.code === 'writer-grades-self'));
+  for (const id of ['L1', 'L4']) {
+    assert.ok(!warnings.some((w) => w.slotId === id && w.code === 'writer-grades-self'), id);
+  }
+  assert.ok(!warnings.some((w) => w.code === 'fanout-on-opus-or-fable'));
+  assert.ok(warnings.some((w) => w.slotId === 'L3' && w.code === 'writer-grades-self'));
+  for (const w of warnings) assert.ok(!/Luna or Gemini/.test(w.message), w.message);
+});
+
+test('an Opus 5.5 writer gets no default fallback (it waits for the Claude reset); a Codex writer gets Gemini 3.8 Flash', async () => {
+  const page = await freshPage();
+  assert.equal(page.app.defaultFallbackFor('writer', 'opus-5-5', null), null);
+  assert.deepEqual(page.app.defaultFallbackFor('writer', 'gpt-6-luna', null), { modelId: 'gemini-3.8-flash', effort: 'high' });
 });
 
 // ---------------------------------------------------------------------
@@ -219,12 +231,31 @@ test('badge with data: a Gemini row logged with its effort in the name matches t
   );
 });
 
-test('badge with data: a row whose effort was not recorded is used only when no row has the slot\'s effort, and says so', () => {
+test('badge with data: a thin row at the slot\'s effort gives way to the model\'s "all efforts" row', () => {
+  // Opus 5.5 building: high has 1 job, effort not recorded has 19, all efforts has 20.
   const badge = trackRecordFor(RESULTS, 'opus-5-5', 'high', 'writer');
   assert.equal(badge.state, 'data');
-  assert.equal(badge.jobs, 9);
-  assert.equal(badge.text, 'Passed first try 88% · typically 22 min · $2.35 per finished job · effort not recorded');
+  assert.equal(badge.jobs, 20);
+  assert.equal(badge.text, 'Passed first try 89% · typically 21 min · $2.30 per finished job · all efforts');
+  assert.match(badge.title, /Opus 5\.5 building, last 30 days \(all efforts\): 20 jobs/);
+  // An effort with no row of its own uses the same "all efforts" row.
+  assert.equal(trackRecordFor(RESULTS, 'opus-5-5', 'max', 'writer').jobs, 20);
+});
+
+test('badge with data: with no "all efforts" row, the row whose effort was not recorded is used, and says so', () => {
+  const badge = trackRecordFor(RESULTS, 'opus-5-5', 'high', 'researcher');
+  assert.equal(badge.state, 'data');
+  assert.equal(badge.jobs, 7);
+  assert.equal(badge.text, 'Passed first try 86% · typically 11 min · $1.50 per finished job · effort not recorded');
   assert.match(badge.title, /effort not recorded/);
+});
+
+test('badge choice: a rich row at the slot\'s own effort wins over "all efforts"', () => {
+  const results = { window: { days: 30 }, helperJobs: { groups: [{ jobType: 'build', rows: [
+    { model: 'gpt-6-luna', effort: 'all', jobs: 30, firstTryPct: 50, medianMinutes: 9, usdPerFinishedJob: 1, usdIsUpperBound: false, enoughData: true },
+    { model: 'gpt-6-luna', effort: 'high', jobs: 6, firstTryPct: 100, medianMinutes: 5, usdPerFinishedJob: 0.5, usdIsUpperBound: false, enoughData: true },
+  ] }] } };
+  assert.equal(trackRecordFor(results, 'gpt-6-luna', 'high', 'writer').text, 'Passed first try 100% · typically 5 min · $0.50 per finished job');
 });
 
 test('not enough data: under 5 jobs shows "Not enough data yet (n)"', () => {
@@ -327,7 +358,8 @@ async function freshPage({ fetchImpl, elements = {} } = {}) {
     setItem(k, v) { this._data.set(k, String(v)); },
     removeItem(k) { this._data.delete(k); },
   });
-  globalThis.setInterval = /** @type {any} */ (() => 0);
+  const intervals = [];
+  globalThis.setInterval = /** @type {any} */ ((fn) => { intervals.push(fn); return 0; });
   globalThis.clearInterval = /** @type {any} */ (() => {});
   const calls = [];
   globalThis.fetch = /** @type {any} */ (async (url, opts) => {
@@ -344,6 +376,7 @@ async function freshPage({ fetchImpl, elements = {} } = {}) {
     app,
     calls,
     registry,
+    pollStatus: () => intervals.find((fn) => fn.name === 'pollStatus')(),
     tray: await load('tray.js'),
     slot: await load('slot.js'),
     columns: await load('columns.js'),
@@ -423,6 +456,7 @@ test('a saved layout naming retired models loads without a crash, keeps every na
   const slotNode = page.slot.renderSlot(writer, 'writer', warnings, writerLaneId);
   const shown = textOf(slotNode);
   assert.match(shown, /Sonnet 5 \(retired\)/);
+  assert.match(slotNode.getAttribute('aria-label'), /writer slot, Sonnet 5 \(retired\)/);
   assert.match(shown, /GPT-5\.6 Terra \(retired\)/);
   assert.match(shown, /Sonnet 5 is retired, but lane L\d+ still names it/);
   const fallbackOptions = walk(slotNode).filter((n) => n.tagName === 'OPTION' && n.getAttribute('value') === 'haiku-4-5');
@@ -511,6 +545,34 @@ test('when /api/results is unavailable, the page shows no badge and no error', a
     const node = page.slot.renderSlot(writer, 'writer', [], 'L1');
     assert.equal(walk(node).filter((n) => n.getAttribute && n.getAttribute('class') === 'lp-slot__record').length, 0);
   }
+});
+
+test('a failed status poll clears track records already shown, so no stale badge stays on screen', async () => {
+  let statusUp = true;
+  const page = await freshPage({
+    fetchImpl: (url) => {
+      if (url === '/api/status') {
+        if (statusUp) return okJson(STATUS);
+        throw new Error('collector down');
+      }
+      if (url === '/api/results?days=30') return okJson(RESULTS);
+      throw new Error(`unexpected ${url}`);
+    },
+  });
+  assert.deepEqual(page.app.state.results, RESULTS);
+  statusUp = false;
+  // pollStatus is not exported; loading a saved layout does not poll, so
+  // drive the next poll through the module's own interval callback.
+  await page.pollStatus();
+  assert.equal(page.app.state.results, null);
+  const writer = page.app.makeSlot('writer');
+  writer.assigned = { modelId: 'gpt-6-luna', title: 'Build', effort: 'high', ownedPaths: '', fallback: null, agents: '' };
+  const node = page.slot.renderSlot(writer, 'writer', [], 'L1');
+  assert.equal(walk(node).filter((n) => n.getAttribute && n.getAttribute('class') === 'lp-slot__record').length, 0);
+  // The next good poll loads them again straight away.
+  statusUp = true;
+  await page.pollStatus();
+  assert.deepEqual(page.app.state.results, RESULTS);
 });
 
 test('a failed status poll never asks for results, so the recorded load-time effects stay the same', async () => {

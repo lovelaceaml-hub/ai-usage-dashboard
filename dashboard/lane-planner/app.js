@@ -143,6 +143,10 @@ async function pollStatus() {
     renderAll();
     await refreshTrackRecords();
   } else if (!MOCK_ENABLED) {
+    // Track-record badges (Results plan, Lane 3): a failed status poll
+    // also drops any track records already shown, so no stale badge
+    // outlives the collector, and the next good poll loads them afresh.
+    clearTrackRecords();
     // No fabricated pool data: cards keep showing "unknown" (see
     // poolBadgeInfo, which already treats a missing state.status as
     // unknown), and the failure is surfaced rather than hidden.
@@ -156,6 +160,14 @@ async function pollStatus() {
  * answer changed. Any failure (route missing, collector down, an
  * unexpected shape) leaves state.results null, which shows no badge at
  * all rather than a stale or invented number. */
+function clearTrackRecords() {
+  state.resultsCheckedAt = 0;
+  if (state.results) {
+    state.results = null;
+    renderAll();
+  }
+}
+
 async function refreshTrackRecords(now = Date.now()) {
   if (state.resultsCheckedAt && now - state.resultsCheckedAt < 5 * 60 * 1000) return;
   state.resultsCheckedAt = now;

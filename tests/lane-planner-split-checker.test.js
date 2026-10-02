@@ -24,7 +24,6 @@ const FIXTURES = path.join(ROOT, 'tests/fixtures/lane-planner-split');
 const BASELINE = path.join(FIXTURES, 'baseline-app.js');
 const EMPTY_ALLOW = path.join(ROOT, 'scripts/check-lane-planner-split.allow.json');
 const MANIFEST = path.join(ROOT, 'scripts/check-lane-planner-split.manifest.json');
-const LANE3_ALLOW = path.join(ROOT, 'tests/fixtures/lane-planner-results/split-allow-lane3.json');
 const LANE_PLANNER_DIR = path.join(ROOT, 'dashboard/lane-planner');
 
 // Unicode escapes on purpose (never the literal character in this file).
@@ -236,30 +235,9 @@ test('manifest: the real manifest covers every c92a186 statement exactly once an
     'teams-strip.js', 'teams.js', 'tray.js', 'util.js', 'view.js', 'warnings.js',
     'write-dialog.js',
   ]);
-  // Results plan 2026-10, Lane 3: that lane's deliberate changes to split
-  // modules are listed in its own fixture (it does not own
-  // scripts/check-lane-planner-split.allow.json) and merged here with the
-  // standing allowlist. Every entry still names its exact from/to text, so
-  // anything else still fails. At integration the entries move into the
-  // standing allowlist and this merge goes away.
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-split-allow-'));
-  let res;
-  try {
-    const standing = JSON.parse(fs.readFileSync(EMPTY_ALLOW, 'utf8'));
-    const lane = JSON.parse(fs.readFileSync(LANE3_ALLOW, 'utf8'));
-    const merged = path.join(tmp, 'allow.json');
-    fs.writeFileSync(merged, JSON.stringify({
-      substitutions: [...(standing.substitutions || []), ...(lane.substitutions || [])],
-      added: [...(standing.added || []), ...(lane.added || [])],
-      foreignAssignments: [...(standing.foreignAssignments || []), ...(lane.foreignAssignments || [])],
-    }));
-    res = runChecker(['c92a186', '--manifest', MANIFEST, '--allow', merged]);
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
-  }
+  const res = runChecker(['c92a186', '--manifest', MANIFEST]);
   assert.equal(res.status, 0, res.stdout + res.stderr);
   assert.match(res.stdout, /^OK: every baseline top-level statement is in its manifest module/m);
-  assert.doesNotMatch(res.stdout, /allowlisted substitution not used/, 'every lane 3 allowlist entry must still be in use');
   // No split module file outside the manifest, whatever the split has created so far.
   for (const file of splitModuleFiles(LANE_PLANNER_DIR)) {
     assert.ok(path.basename(file) in manifest.modules, `${path.basename(file)} is not in the manifest`);
