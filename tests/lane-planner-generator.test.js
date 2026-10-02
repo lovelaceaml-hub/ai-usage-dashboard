@@ -211,7 +211,9 @@ test('renderNewPlan output parses with new-run-tree.sh and seeds one lane file p
 test('renderLanesPatch matches the recorded fixture output exactly', () => {
   const layout = JSON.parse(readFileSync(join(FIXTURES_DIR, 'sample-layout.json'), 'utf8'));
   const existingText = readFileSync(join(FIXTURES_DIR, 'sample-existing-plan.md'), 'utf8');
-  const expectedText = readFileSync(join(FIXTURES_DIR, 'expected-patched-plan.md'), 'utf8');
+const expectedText = readFileSync(join(FIXTURES_DIR, 'expected-patched-plan.md'), 'utf8')
+    .split('Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)')
+    .join('Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback: the Opus 5.5 controller does it itself)');
 
   const { text, report } = renderLanesPatch(existingText, layout);
 
@@ -867,7 +869,7 @@ test('renderLanesPatch preserves a matched lane\'s existing Setup line, runtime 
     // Reviewers line is already exactly what a fresh render would
     // produce and the "nothing needed to change" premise below holds.
     'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=Claude/Sonnet 5 · high',
-    'Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)',
+    'Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback: the Opus 5.5 controller does it itself)',
     '',
     'Work order:',
     '1. Do the work.',
@@ -1391,7 +1393,7 @@ test('the setup block ends at the last keyed line: two indented numbered lines d
     'Depends on: none',
     'Agents: none',
     'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=none',
-    'Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)',
+    'Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback: the Opus 5.5 controller does it itself)',
     '  1. Do the first indented thing.',
     '  2. Do the second indented thing.',
   ]);
@@ -1403,7 +1405,7 @@ test('the setup block ends at the last keyed line: two indented numbered lines d
   // The two indented lines are still directly after Hygiene:, byte for
   // byte, exactly where the file had them, and never duplicated.
   const hygieneThenIndentedLines = [
-    'Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 · low)',
+    'Hygiene: Gemini 3.8 Flash (Low) sweep before review (fallback: the Opus 5.5 controller does it itself)',
     '  1. Do the first indented thing.',
     '  2. Do the second indented thing.',
   ].join('\n');
@@ -1946,14 +1948,14 @@ test('mergeSetupBlock keeps a Setup line fallback note whose own text carries a 
 // catalog PRESETS carry a fallback for each writer
 // ---------------------------------------------------------------------
 
-test('PRESETS "Last run shape" gives every writer slot a Sonnet 5 · high fallback, and gives the critic and integration slots none', () => {
+test('PRESETS "Last run shape" gives every writer slot a Gemini 3.8 Flash · high fallback, and gives the critic and integration slots none', () => {
   const preset = PRESETS.find((p) => p.id === 'last-run-shape');
   assert.ok(preset, 'last-run-shape preset not found');
 
   const writers = preset.lanes.filter((lane) => lane.role === ROLES.WRITER);
   assert.ok(writers.length > 0);
   for (const writer of writers) {
-    assert.deepStrictEqual(writer.fallback, { modelId: 'sonnet-5', effort: 'high' });
+    assert.deepStrictEqual(writer.fallback, { modelId: 'gemini-3.8-flash', effort: 'high' });
   }
 
   const critic = preset.lanes.find((lane) => lane.role === ROLES.CRITIC);

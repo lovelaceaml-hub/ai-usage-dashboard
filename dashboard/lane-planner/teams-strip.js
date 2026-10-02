@@ -11,7 +11,7 @@
  * comes from board.js and renderPreview from preview.js, both read inside a
  * function body and never while this module loads.
  */
-import { MODELS } from './catalog.js';
+import { modelDisplayLabel, pickerModels } from './catalog.js';
 import { TEAM_DEFAULTS, makeTeam } from './teams.js';
 import { el } from './util.js';
 import { currentFocusKey, restoreFocus } from './focus.js';
@@ -80,10 +80,10 @@ export function renderTeamsStrip(layout, warnings) {
       },
     }, [
       el('option', { value: '', selected: !currentReviewModel ? true : undefined, text: '(none)' }),
-      ...MODELS.map((m) => el('option', {
+      ...pickerModels(currentReviewModel).map((m) => el('option', {
         value: m.id,
         selected: currentReviewModel === m.id ? true : undefined,
-        text: m.label,
+        text: modelDisplayLabel(m),
       })),
     ]);
 
@@ -144,10 +144,10 @@ export function renderTeamsStrip(layout, warnings) {
       },
     }, [
       el('option', { value: '', selected: !currentJudgeModel ? true : undefined, text: '(none)' }),
-      ...MODELS.map((m) => el('option', {
+      ...pickerModels(currentJudgeModel).map((m) => el('option', {
         value: m.id,
         selected: currentJudgeModel === m.id ? true : undefined,
-        text: m.label,
+        text: modelDisplayLabel(m),
       })),
     ]);
 

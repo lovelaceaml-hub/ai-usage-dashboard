@@ -21,7 +21,9 @@
  */
 import { confirmDialog } from './dialogs.js';
 import { el } from './util.js';
-import { defaultEffortFor, defaultTeamId, modelById, nonCoordinatorModels, slotRegistry, state } from './state.js';
+import { defaultEffortFor, defaultTeamId, modelById, slotRegistry, state } from './state.js';
+import { modelDisplayLabel, pickerModels } from './catalog.js';
+import { trackRecordFor } from './rules.js';
 import { renderWarningBadges } from './warnings.js';
 import { clearSelection, selectSlot } from './selection.js';
 import { wireDropTarget } from './tray.js';
@@ -75,7 +77,7 @@ function renderReviewerBlock(parent, uid, current, labelText, warnings, slotIdFo
     'data-focus-key': `slot:${uid}`,
     tabindex: '0',
     role: 'group',
-    'aria-label': current ? `${labelText}: ${modelById(current.modelId)?.label || current.modelId}, press Enter to reassign` : `Empty ${labelText.toLowerCase()} drop zone, press Enter to select then choose a card`,
+    'aria-label': current ? `${labelText}: ${modelDisplayLabel(modelById(current.modelId)) || current.modelId}, press Enter to reassign` : `Empty ${labelText.toLowerCase()} drop zone, press Enter to select then choose a card`,
     // This slot nests inside a writer/integration slot that has its own
     // click handler; stop propagation so a tap here does not also re-select
     // the outer lane slot underneath it.
@@ -95,7 +97,8 @@ function renderReviewerBlock(parent, uid, current, labelText, warnings, slotIdFo
   wireDropTarget(inner, uid);
   if (current) {
     const model = modelById(current.modelId);
-    inner.appendChild(el('div', { class: 'lp-slot__model', text: model ? model.label : current.modelId }));
+    inner.appendChild(el('div', { class: 'lp-slot__model', text: model ? modelDisplayLabel(model) : current.modelId }));
+    renderTrackRecord(inner, current.modelId, current.effort, 'reviewer');
     const effortSelect = el('select', {
       'aria-label': `${labelText} effort`,
       'data-focus-key': `slot-effort:${uid}`,
@@ -160,6 +163,27 @@ export function writeStatusFor(data) {
   return { text: 'Written.', tone: 'ok' };
 }
 
+/** The track-record badge (Results plan, Lane 3) for the model card in a
+ * writer, critic, researcher, or reviewer slot: first try % (or problems
+ * found %), typical time, and dollars per finished job from the last 30
+ * days of GET /api/results, or "Not enough data yet (n)" under 5 jobs.
+ * Renders nothing while the results have not loaded or the API is down
+ * (state.results is null), for a role with no job type, and for a
+ * retired model (see trackRecordFor in rules.js). */
+function renderTrackRecord(parent, modelId, effort, role) {
+  const record = trackRecordFor(state.results, modelId, effort, role);
+  if (!record) return;
+  parent.appendChild(el('div', {
+    class: 'lp-slot__record',
+    'data-state': record.state,
+    'data-job-type': record.jobType,
+    title: record.title,
+  }, [
+    el('span', { class: 'lp-slot__record-label', text: 'Track record: ' }),
+    el('span', { class: 'lp-slot__record-text', text: record.text }),
+  ]));
+}
+
 function renderSlot(slot, role, warnings, laneId) {
   const isSelected = state.selectedSlotUid === slot.uid;
   const container = el('div', {
@@ -171,7 +195,7 @@ function renderSlot(slot, role, warnings, laneId) {
     tabindex: '0',
     role: 'group',
     'aria-label': slot.assigned
-      ? `${role} slot, ${modelById(slot.assigned.modelId)?.label || slot.assigned.modelId}, press Enter to select`
+      ? `${role} slot, ${modelDisplayLabel(modelById(slot.assigned.modelId)) || slot.assigned.modelId}, press Enter to select`
       : `Empty ${role} slot, press Enter to select then choose a card, or drop a card here`,
     onclick: (ev) => {
       // Defense in depth: the nested reviewer sub-slot stops its own click
@@ -209,7 +233,7 @@ function renderSlot(slot, role, warnings, laneId) {
 
   const model = modelById(slot.assigned.modelId);
   const head = el('div', { class: 'lp-slot__head' }, [
-    el('span', { class: 'lp-slot__model', text: model ? model.label : slot.assigned.modelId }),
+    el('span', { class: 'lp-slot__model', text: model ? modelDisplayLabel(model) : slot.assigned.modelId }),
     el('button', {
       type: 'button',
       class: 'lp-slot__remove',
@@ -220,6 +244,7 @@ function renderSlot(slot, role, warnings, laneId) {
     }),
   ]);
   container.appendChild(head);
+  renderTrackRecord(container, slot.assigned.modelId, slot.assigned.effort, role);
 
   // Populated by the Owned paths field below (writer role only) so the
   // Lane title field's own oninput handler, which deliberately patches
@@ -332,10 +357,10 @@ function renderSlot(slot, role, warnings, laneId) {
       },
     }, [
       el('option', { value: '', selected: !slot.assigned.fallback ? true : undefined, text: '(none)' }),
-      ...nonCoordinatorModels().map((m) => el('option', {
+      ...pickerModels(slot.assigned.fallback && slot.assigned.fallback.modelId).map((m) => el('option', {
         value: m.id,
         selected: slot.assigned.fallback && slot.assigned.fallback.modelId === m.id ? true : undefined,
-        text: m.label,
+        text: modelDisplayLabel(m),
       })),
     ]),
   ];

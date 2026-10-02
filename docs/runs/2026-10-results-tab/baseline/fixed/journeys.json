@@ -1,0 +1,206 @@
+{
+  "frozenNow": "2026-09-22T12:00:00Z",
+  "journeys": {
+    "1-keyboard": {
+      "menuOpen": {
+        "hidden": false,
+        "expanded": "true",
+        "items": 2
+      },
+      "menuFocused": {
+        "focus": "layouts-load:last-run-shape"
+      },
+      "menuClosed": {
+        "hidden": true,
+        "expanded": "false",
+        "focus": "layouts-toggle"
+      },
+      "cardSelected": {
+        "selected": [
+          "card:opus-5-5"
+        ],
+        "focus": "card:opus-5-5"
+      },
+      "cardCleared": {
+        "selected": 0,
+        "focus": "card:opus-5-5"
+      }
+    },
+    "2-dialog": {
+      "open": {
+        "open": true,
+        "status": "Add a lane title to the untitled Writer lane (Opus 5.5) before previewing.",
+        "previewDisabled": true,
+        "confirmDisabled": true,
+        "targets": 2
+      },
+      "gate": {
+        "status": "Add a lane title to the untitled Writer lane (Opus 5.5) before previewing.",
+        "previewShown": false,
+        "confirmDisabled": true
+      },
+      "closed": {
+        "open": false,
+        "focus": "body"
+      }
+    },
+    "3-drag": {
+      "card": "card:opus-5-5",
+      "slot": "slot-critic-1",
+      "slots": [
+        {
+          "uid": "slot-critic-1",
+          "empty": "false",
+          "model": "Opus 5.5",
+          "selects": [
+            "high",
+            "",
+            "all-lanes"
+          ]
+        },
+        {
+          "uid": "slot-writer-2",
+          "empty": "true",
+          "model": null,
+          "selects": []
+        },
+        {
+          "uid": "integration-reviewer",
+          "empty": "false",
+          "model": null,
+          "selects": [
+            "high"
+          ]
+        }
+      ],
+      "dragging": 0
+    },
+    "4-touch": {
+      "card": "card:opus-5-5",
+      "slot": "slot-critic-1",
+      "slotVisible": true,
+      "cardVisible": true,
+      "slots": [
+        {
+          "uid": "slot-critic-1",
+          "empty": "false",
+          "model": "Opus 5.5",
+          "selects": [
+            "high",
+            "",
+            "all-lanes"
+          ]
+        },
+        {
+          "uid": "slot-writer-2",
+          "empty": "true",
+          "model": null,
+          "selects": []
+        },
+        {
+          "uid": "integration-reviewer",
+          "empty": "false",
+          "model": null,
+          "selects": [
+            "high"
+          ]
+        }
+      ],
+      "ghosts": 0
+    },
+    "5-preset": {
+      "teams": 2,
+      "slots": [
+        {
+          "uid": "slot-critic-3",
+          "empty": "false",
+          "model": "Opus 5.5",
+          "selects": [
+            "high",
+            "",
+            "all-lanes"
+          ]
+        },
+        {
+          "uid": "slot-writer-4",
+          "empty": "true",
+          "model": null,
+          "selects": []
+        },
+        {
+          "uid": "slot-writer-5",
+          "empty": "true",
+          "model": null,
+          "selects": []
+        },
+        {
+          "uid": "slot-writer-6",
+          "empty": "true",
+          "model": null,
+          "selects": []
+        },
+        {
+          "uid": "slot-writer-7",
+          "empty": "true",
+          "model": null,
+          "selects": []
+        },
+        {
+          "uid": "slot-researcher-8",
+          "empty": "true",
+          "model": null,
+          "selects": []
+        },
+        {
+          "uid": "integration-reviewer",
+          "empty": "false",
+          "model": null,
+          "selects": [
+            "high"
+          ]
+        }
+      ],
+      "warningCount": 0,
+      "warnings": [],
+      "planId": "2026-09-22-lane-planner"
+    },
+    "6-write-preview": {
+      "planMarkdownSha256": "865b475dd0f8f1d83170a32499f486b3322148086dee7c60657d6d4f692c0598",
+      "planMarkdownLength": 2027,
+      "kickoffPromptSha256": "4a06140e2375c0afc222f4aac99676223c98e72cbf531d18a94d513967c609e7",
+      "kickoffPromptLength": 351,
+      "dialogStatus": "Preview ready. Review it, then confirm.",
+      "dialogPreviewSha256": "865b475dd0f8f1d83170a32499f486b3322148086dee7c60657d6d4f692c0598",
+      "confirmDisabled": false
+    },
+    "7-chart": {
+      "planned": {
+        "orchestrator": 1,
+        "teams": 2,
+        "lanes": 1,
+        "nodes": 4,
+        "edges": 3,
+        "planned": "true",
+        "live": "false"
+      },
+      "live": {
+        "orchestrator": 1,
+        "teams": 2,
+        "lanes": 1,
+        "nodes": 4,
+        "edges": 3,
+        "planned": "false",
+        "live": "true"
+      },
+      "back": {
+        "orchestrator": 1,
+        "teams": 2,
+        "lanes": 1,
+        "nodes": 4,
+        "edges": 3,
+        "planned": "true",
+        "live": "false"
+      }
+    }
+  }
+}

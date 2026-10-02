@@ -33,10 +33,24 @@ export const ROLES = Object.freeze({
 const ANTIGRAVITY_EFFORTS = Object.freeze(['low', 'medium', 'high']);
 const FULL_EFFORTS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']);
 
+// Every role a card can be dropped into. Opus 5.5 is the one Claude
+// model in use (Anthony's ruling, 2026-10-01: "only use opus 5.5"), so it
+// carries every role, coordinator and integration included.
+const ALL_ROLES = Object.freeze([
+  ROLES.WRITER,
+  ROLES.REVIEWER,
+  ROLES.CRITIC,
+  ROLES.RESEARCHER,
+  ROLES.COORDINATOR,
+  ROLES.INTEGRATION,
+]);
+
 /**
- * The model cards (ten, plus the three GPT-6 cards added 2026-09-23), derived from the routing table at
- * /Users/anthony/.claude/skills/steps/references/routing.md and the
- * Decisions locked list.
+ * The current model cards, matching the routing table at
+ * /Users/anthony/.claude/skills/steps/references/routing.md exactly
+ * (2026-10-02): Opus 5.5 (Claude), gpt-6-luna, gpt-6-sol and gpt-6-astra
+ * (Codex), and Gemini 3.8 Flash (Antigravity). Only these appear in the
+ * tray, the pickers, and the defaults.
  *
  * Field notes:
  * - `runtime` is which CLI actually executes the model: 'claude' (this
@@ -45,102 +59,43 @@ const FULL_EFFORTS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']);
  *   the value the generator maps to the setup line's "Lane: Claude |
  *   Codex | Antigravity" label.
  * - `provider` is which bucket in status.json's `providers` object
- *   gates this model: 'claude', 'codex', or 'antigravity'. It usually
- *   matches `runtime` one for one, except that every Codex model
- *   (Luna, Sol, Terra, Spark) shares the single `codex` provider entry
- *   even though they are gated by different window keys inside it.
+ *   gates this model: 'claude', 'codex', or 'antigravity'. Every Codex
+ *   model shares the single `codex` provider entry.
  * - `poolKeys` is always a two element tuple `[primaryWindowKey,
  *   secondaryWindowKey]`, read against `status.providers[provider]
- *   .windows[].key`. A model with only one real gating window (Luna,
- *   Sol, Terra all share Codex's single `primary` window) carries
- *   `null` as its secondary key; `rules.js#poolStateFor` treats a null
- *   key as "no such window" rather than as a real, always unknown
- *   window.
+ *   .windows[].key`. A model with only one real gating window (every
+ *   Codex model shares Codex's single `primary` window) carries `null`
+ *   as its secondary key; `rules.js#poolStateFor` treats a null key as
+ *   "no such window" rather than as a real, always unknown window.
  * - `allowedRoles` lists the lane roles this model may be dropped into.
- *   Gemini models are writer, critic, or researcher only, never
- *   reviewer, matching the "Gemini writes, Claude reviews" rule in the
- *   routing table. Fable is coordinator and integration only.
+ *   Gemini is writer, critic, or researcher only, never reviewer,
+ *   matching the "Gemini writes, Claude reviews" rule in the routing
+ *   table. Luna writes, Sol reviews (document and fact review, and diffs
+ *   Claude wrote), Astra critiques.
  * - `efforts` is the ordered list of effort tiers this model's picker
  *   offers.
- * - `coordinatorOnly` is true only for Fable 5.1: the rules and the UI
- *   both use it to keep Fable out of every work slot's drop target.
+ * - `coordinatorOnly` is kept for older callers; no current card is
+ *   coordinator only (Fable 5.1, the one that was, is retired).
+ * - `retired` is false on every current card and true on every card in
+ *   RETIRED_MODELS below.
+ * - `resultsModels` lists the exact model names the helper usage log
+ *   (and so GET /api/results) records for this card, used to match a
+ *   card to its track record. Exact names only: a card never borrows the
+ *   numbers of an older version of the same model.
  */
 export const MODELS = Object.freeze([
   Object.freeze({
-    id: 'fable-5-1',
-    label: 'Fable 5.1',
-    runtime: 'claude',
-    provider: 'claude',
-    poolKeys: Object.freeze(['seven_day_fable', 'five_hour']),
-    allowedRoles: Object.freeze([ROLES.COORDINATOR, ROLES.INTEGRATION]),
-    efforts: FULL_EFFORTS,
-    coordinatorOnly: true,
-  }),
-  Object.freeze({
-    id: 'opus-5',
-    label: 'Opus 5',
+    id: 'opus-5-5',
+    label: 'Opus 5.5',
     runtime: 'claude',
     provider: 'claude',
     poolKeys: Object.freeze(['seven_day', 'five_hour']),
-    allowedRoles: Object.freeze([ROLES.WRITER, ROLES.REVIEWER, ROLES.CRITIC, ROLES.RESEARCHER]),
+    allowedRoles: ALL_ROLES,
     efforts: FULL_EFFORTS,
     coordinatorOnly: false,
+    retired: false,
+    resultsModels: Object.freeze(['claude-opus-5-5', 'opus-5-5', 'claude-opus-5.5', 'opus-5.5']),
   }),
-  Object.freeze({
-    id: 'sonnet-5',
-    label: 'Sonnet 5',
-    runtime: 'claude',
-    provider: 'claude',
-    poolKeys: Object.freeze(['seven_day', 'five_hour']),
-    allowedRoles: Object.freeze([ROLES.WRITER, ROLES.REVIEWER, ROLES.CRITIC, ROLES.RESEARCHER]),
-    efforts: FULL_EFFORTS,
-    coordinatorOnly: false,
-  }),
-  Object.freeze({
-    id: 'haiku-4-5',
-    label: 'Haiku 4.5',
-    runtime: 'claude',
-    provider: 'claude',
-    poolKeys: Object.freeze(['seven_day', 'five_hour']),
-    allowedRoles: Object.freeze([ROLES.WRITER, ROLES.REVIEWER, ROLES.CRITIC, ROLES.RESEARCHER]),
-    efforts: FULL_EFFORTS,
-    coordinatorOnly: false,
-  }),
-  Object.freeze({
-    id: 'gpt-5.6-luna',
-    label: 'GPT-5.6 Luna',
-    runtime: 'codex-dispatch',
-    provider: 'codex',
-    poolKeys: Object.freeze(['primary', null]),
-    allowedRoles: Object.freeze([ROLES.WRITER]),
-    efforts: FULL_EFFORTS,
-    coordinatorOnly: false,
-  }),
-  Object.freeze({
-    id: 'gpt-5.6-sol',
-    label: 'GPT-5.6 Sol',
-    runtime: 'codex-dispatch',
-    provider: 'codex',
-    poolKeys: Object.freeze(['primary', null]),
-    allowedRoles: Object.freeze([ROLES.CRITIC]),
-    efforts: FULL_EFFORTS,
-    coordinatorOnly: false,
-  }),
-  Object.freeze({
-    id: 'gpt-5.6-terra',
-    label: 'GPT-5.6 Terra',
-    runtime: 'codex-dispatch',
-    provider: 'codex',
-    poolKeys: Object.freeze(['primary', null]),
-    allowedRoles: Object.freeze([ROLES.REVIEWER]),
-    efforts: FULL_EFFORTS,
-    coordinatorOnly: false,
-  }),
-  // GPT-6 family (Anthony, 2026-09-23): the executor, document/fact
-  // reviewer, and critic moved off the 5.6 models, which Codex now marks
-  // "Older". Same roles as the 5.6 entries above: Luna -> gpt-6-luna,
-  // Terra -> gpt-6-sol, Sol -> gpt-6-astra. The 5.6 entries stay so
-  // older plans and history still resolve.
   Object.freeze({
     id: 'gpt-6-luna',
     label: 'GPT-6 Luna',
@@ -150,6 +105,8 @@ export const MODELS = Object.freeze([
     allowedRoles: Object.freeze([ROLES.WRITER]),
     efforts: FULL_EFFORTS,
     coordinatorOnly: false,
+    retired: false,
+    resultsModels: Object.freeze(['gpt-6-luna']),
   }),
   Object.freeze({
     id: 'gpt-6-sol',
@@ -160,6 +117,8 @@ export const MODELS = Object.freeze([
     allowedRoles: Object.freeze([ROLES.REVIEWER]),
     efforts: FULL_EFFORTS,
     coordinatorOnly: false,
+    retired: false,
+    resultsModels: Object.freeze(['gpt-6-sol']),
   }),
   Object.freeze({
     id: 'gpt-6-astra',
@@ -170,16 +129,8 @@ export const MODELS = Object.freeze([
     allowedRoles: Object.freeze([ROLES.CRITIC]),
     efforts: FULL_EFFORTS,
     coordinatorOnly: false,
-  }),
-  Object.freeze({
-    id: 'gpt-5.3-codex-spark',
-    label: 'GPT-5.3 Codex Spark',
-    runtime: 'codex-dispatch',
-    provider: 'codex',
-    poolKeys: Object.freeze(['spark', 'spark_weekly']),
-    allowedRoles: Object.freeze([ROLES.WRITER]),
-    efforts: FULL_EFFORTS,
-    coordinatorOnly: false,
+    retired: false,
+    resultsModels: Object.freeze(['gpt-6-astra']),
   }),
   Object.freeze({
     id: 'gemini-3.8-flash',
@@ -190,6 +141,119 @@ export const MODELS = Object.freeze([
     allowedRoles: Object.freeze([ROLES.WRITER, ROLES.CRITIC, ROLES.RESEARCHER]),
     efforts: ANTIGRAVITY_EFFORTS,
     coordinatorOnly: false,
+    retired: false,
+    // The log writes Gemini with its effort folded into the name
+    // ("gemini-3.8-flash-high"); trackRecordFor in rules.js splits it.
+    resultsModels: Object.freeze(['gemini-3.8-flash']),
+  }),
+]);
+
+/**
+ * Retired model cards (Anthony's rulings of 2026-09-10, 2026-09-23 and
+ * 2026-10-01). They never appear in the tray, a picker, or a default,
+ * but they stay here, unchanged apart from `retired: true`, so that:
+ * - a saved layout or an imported plan that names one still loads, shows
+ *   the old name marked "retired" with a warning, and is never silently
+ *   swapped for a current model;
+ * - `findModel` still resolves every old id, which
+ *   /Users/anthony/.claude/scripts/pool-preflight.mjs relies on.
+ */
+export const RETIRED_MODELS = Object.freeze([
+  Object.freeze({
+    id: 'fable-5-1',
+    label: 'Fable 5.1',
+    runtime: 'claude',
+    provider: 'claude',
+    poolKeys: Object.freeze(['seven_day_fable', 'five_hour']),
+    allowedRoles: Object.freeze([ROLES.COORDINATOR, ROLES.INTEGRATION]),
+    efforts: FULL_EFFORTS,
+    coordinatorOnly: true,
+    retired: true,
+    resultsModels: Object.freeze([]),
+  }),
+  Object.freeze({
+    id: 'opus-5',
+    label: 'Opus 5',
+    runtime: 'claude',
+    provider: 'claude',
+    poolKeys: Object.freeze(['seven_day', 'five_hour']),
+    allowedRoles: Object.freeze([ROLES.WRITER, ROLES.REVIEWER, ROLES.CRITIC, ROLES.RESEARCHER]),
+    efforts: FULL_EFFORTS,
+    coordinatorOnly: false,
+    retired: true,
+    resultsModels: Object.freeze([]),
+  }),
+  Object.freeze({
+    id: 'sonnet-5',
+    label: 'Sonnet 5',
+    runtime: 'claude',
+    provider: 'claude',
+    poolKeys: Object.freeze(['seven_day', 'five_hour']),
+    allowedRoles: Object.freeze([ROLES.WRITER, ROLES.REVIEWER, ROLES.CRITIC, ROLES.RESEARCHER]),
+    efforts: FULL_EFFORTS,
+    coordinatorOnly: false,
+    retired: true,
+    resultsModels: Object.freeze([]),
+  }),
+  Object.freeze({
+    id: 'haiku-4-5',
+    label: 'Haiku 4.5',
+    runtime: 'claude',
+    provider: 'claude',
+    poolKeys: Object.freeze(['seven_day', 'five_hour']),
+    allowedRoles: Object.freeze([ROLES.WRITER, ROLES.REVIEWER, ROLES.CRITIC, ROLES.RESEARCHER]),
+    efforts: FULL_EFFORTS,
+    coordinatorOnly: false,
+    retired: true,
+    resultsModels: Object.freeze([]),
+  }),
+  Object.freeze({
+    id: 'gpt-5.6-luna',
+    label: 'GPT-5.6 Luna',
+    runtime: 'codex-dispatch',
+    provider: 'codex',
+    poolKeys: Object.freeze(['primary', null]),
+    allowedRoles: Object.freeze([ROLES.WRITER]),
+    efforts: FULL_EFFORTS,
+    coordinatorOnly: false,
+    retired: true,
+    resultsModels: Object.freeze([]),
+  }),
+  Object.freeze({
+    id: 'gpt-5.6-sol',
+    label: 'GPT-5.6 Sol',
+    runtime: 'codex-dispatch',
+    provider: 'codex',
+    poolKeys: Object.freeze(['primary', null]),
+    allowedRoles: Object.freeze([ROLES.CRITIC]),
+    efforts: FULL_EFFORTS,
+    coordinatorOnly: false,
+    retired: true,
+    resultsModels: Object.freeze([]),
+  }),
+  Object.freeze({
+    id: 'gpt-5.6-terra',
+    label: 'GPT-5.6 Terra',
+    runtime: 'codex-dispatch',
+    provider: 'codex',
+    poolKeys: Object.freeze(['primary', null]),
+    allowedRoles: Object.freeze([ROLES.REVIEWER]),
+    efforts: FULL_EFFORTS,
+    coordinatorOnly: false,
+    retired: true,
+    resultsModels: Object.freeze([]),
+  }),
+  Object.freeze({
+    id: 'gpt-5.3-codex-spark',
+    label: 'GPT-5.3 Codex Spark',
+    runtime: 'codex-dispatch',
+    provider: 'codex',
+    poolKeys: Object.freeze(['spark', 'spark_weekly']),
+    allowedRoles: Object.freeze([ROLES.WRITER]),
+    efforts: FULL_EFFORTS,
+    coordinatorOnly: false,
+    retired: true,
+    resultsModels: Object.freeze([]),
   }),
   Object.freeze({
     id: 'gemini-3.1-pro',
@@ -200,31 +264,77 @@ export const MODELS = Object.freeze([
     allowedRoles: Object.freeze([ROLES.WRITER, ROLES.CRITIC, ROLES.RESEARCHER]),
     efforts: ANTIGRAVITY_EFFORTS,
     coordinatorOnly: false,
+    retired: true,
+    resultsModels: Object.freeze([]),
   }),
 ]);
 
-/** Looks up a model card by id. Returns null when the id is unknown. */
+/**
+ * Every card, current first, then retired. Used wherever an id or a
+ * label written in a saved layout or a plan file has to be recognized
+ * (findModel, the plan parser), never for what is offered to pick.
+ */
+export const ALL_MODELS = Object.freeze([...MODELS, ...RETIRED_MODELS]);
+
+/**
+ * Looks up a model card by id, current or retired. Returns null when the
+ * id is unknown. A retired card carries `retired: true`; callers that
+ * offer choices use MODELS instead.
+ */
 export function findModel(modelId) {
-  return MODELS.find((model) => model.id === modelId) || null;
+  return ALL_MODELS.find((model) => model.id === modelId) || null;
+}
+
+/** True when `modelId` names a retired card. False for current and unknown ids. */
+export function isRetiredModel(modelId) {
+  const model = findModel(modelId);
+  return Boolean(model && model.retired);
+}
+
+/**
+ * The name a picker or a slot shows for a card: its label, with
+ * " (retired)" after it for a retired card.
+ */
+export function modelDisplayLabel(model) {
+  if (!model) return '';
+  return model.retired ? `${model.label} (retired)` : model.label;
+}
+
+/**
+ * The cards a picker offers: every current card (only those allowed in
+ * `role` when one is given), plus the card `currentId` names when that
+ * card is retired, so a loaded plan's retired choice stays visible and
+ * selected instead of the picker silently showing a different model.
+ */
+export function pickerModels(currentId, role) {
+  const current = role ? MODELS.filter((m) => m.allowedRoles.includes(role)) : [...MODELS];
+  const named = currentId ? findModel(currentId) : null;
+  if (named && named.retired && !current.includes(named)) current.push(named);
+  return current;
 }
 
 /**
  * Shared defaults. `reviewer` and `completionReviewer` are the default
  * model plus effort a fresh writer lane or the integration lane gets
- * before Anthony changes it, per Decisions locked item 5. `hygiene` is
- * the packed "model-id-effort" string form used only for the hygiene
- * field (every other model reference in the Layout JSON is a plain
- * `{ modelId, effort }` pair; hygiene alone is a single token because
- * it is never a droppable slot, only a fixed sweep line). `writerFallback`
- * is the declared spill target for a build lane, matching the routing
- * table's spill chain: when a writer's primary model's pool is full,
- * this is the model and effort it falls back to.
+ * before Anthony changes it, per Decisions locked item 5 and the
+ * 2026-10-01 ruling that every Claude-side review is Opus 5.5.
+ * `coordinator` is the default coordinator (and so integration lane)
+ * model. `hygiene` is the packed "model-id-effort" string form used only
+ * for the hygiene field (every other model reference in the Layout JSON
+ * is a plain `{ modelId, effort }` pair; hygiene alone is a single token
+ * because it is never a droppable slot, only a fixed sweep line).
+ * `writerFallback` is the declared spill target for a Codex or
+ * Antigravity build lane, matching the routing table's Implementation
+ * row: at 80 percent, Gemini 3.8 Flash (High). An Opus 5.5 lane gets no
+ * default fallback: it waits for the Claude reset instead (routing
+ * table, 2026-10-02; see defaultFallbackFor in assign.js).
  */
 export const DEFAULTS = Object.freeze({
-  reviewer: Object.freeze({ modelId: 'sonnet-5', effort: 'high' }),
-  completionReviewer: Object.freeze({ modelId: 'opus-5', effort: 'high' }),
+  reviewer: Object.freeze({ modelId: 'opus-5-5', effort: 'high' }),
+  completionReviewer: Object.freeze({ modelId: 'opus-5-5', effort: 'high' }),
+  coordinator: Object.freeze({ modelId: 'opus-5-5', effort: 'high' }),
   hygiene: 'gemini-3.8-flash-low',
-  writerFallback: Object.freeze({ modelId: 'sonnet-5', effort: 'high' }),
+  writerFallback: Object.freeze({ modelId: 'gemini-3.8-flash', effort: 'high' }),
 });
 
 /**
@@ -233,7 +343,7 @@ export const DEFAULTS = Object.freeze({
 export const TEAM_DEFAULTS = Object.freeze({
   maxRounds: 3,
   stopOn: 'the landing review returns PASS',
-  review: Object.freeze({ modelId: 'sonnet-5', effort: 'high' }),
+  review: Object.freeze({ modelId: 'opus-5-5', effort: 'high' }),
 });
 
 /**
@@ -298,12 +408,12 @@ export const PRESETS = Object.freeze([
     id: 'last-run-shape',
     label: 'Last run shape',
     description:
-      'Mirrors the 2026-09-04 run: one Opus 5 critic, four empty writer slots, one empty researcher slot, and the integration lane with the default Opus 5 completion review.',
+      'The 2026-09-04 run shape with today\'s models: one Opus 5.5 critic, four empty writer slots, one empty researcher slot, and the integration lane run by Opus 5.5 with the default Opus 5.5 completion review.',
     lanes: Object.freeze([
       Object.freeze({
         role: ROLES.CRITIC,
         title: 'Attack this plan',
-        modelId: 'opus-5',
+        modelId: 'opus-5-5',
         effort: 'high',
         readOnly: true,
         fallback: null,
@@ -340,7 +450,7 @@ export const PRESETS = Object.freeze([
       Object.freeze({
         role: ROLES.INTEGRATION,
         title: 'Integration',
-        modelId: DEFAULTS.completionReviewer === null ? null : 'fable-5-1',
+        modelId: DEFAULTS.coordinator.modelId,
         completionReviewer: Object.freeze({ ...DEFAULTS.completionReviewer }),
         hygiene: DEFAULTS.hygiene,
         fallback: null,

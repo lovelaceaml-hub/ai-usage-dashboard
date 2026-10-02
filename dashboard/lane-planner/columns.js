@@ -15,7 +15,8 @@
  * loads.
  */
 import { el } from './util.js';
-import { coordinatorModels, defaultIntegrationTeamId, makeSlot, modelById, state } from './state.js';
+import { defaultIntegrationTeamId, makeSlot, modelById, state } from './state.js';
+import { modelDisplayLabel, pickerModels } from './catalog.js';
 import { renderWarningBadges } from './warnings.js';
 import { laneIdForSlot, removeLastRemovableSlot, renderReadOnlyCompletionReviewerBlock, renderReviewerBlock, renderSlot } from './slot.js';
 import { renderPreview } from './preview.js';
@@ -79,11 +80,11 @@ function renderIntegrationColumn(layout, warnings) {
         'aria-label': 'Coordinator model',
         'data-focus-key': 'integration-coordinator',
         onchange: (ev) => { state.coordinatorModelId = ev.target.value; renderAll(); },
-      }, coordinatorModels().map((m) => el('option', { value: m.id, selected: m.id === state.coordinatorModelId ? true : undefined, text: m.label }))),
+      }, pickerModels(state.coordinatorModelId, 'coordinator').map((m) => el('option', { value: m.id, selected: m.id === state.coordinatorModelId ? true : undefined, text: modelDisplayLabel(m) }))),
     ]),
     el('div', { class: 'lp-slot__field' }, [
       el('label', { text: 'Model (fixed to coordinator)' }),
-      el('span', { class: 'lp-slot__model', text: coordModel ? coordModel.label : state.coordinatorModelId }),
+      el('span', { class: 'lp-slot__model', text: coordModel ? modelDisplayLabel(coordModel) : state.coordinatorModelId }),
     ]),
   ]);
   renderWarningBadges(box, warnings, integrationLane.id, 'integration');

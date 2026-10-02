@@ -17,6 +17,126 @@
       "from": "chartMode = mode === 'live' ? 'live' : 'planned';",
       "to": "setChartMode(mode === 'live' ? 'live' : 'planned');",
       "reason": "Setter substitution 2 (plan Interfaces, Shared state and setters): applyChartMode moved into board.js in Section 4 while chartMode stays in app.js with chartInstance and the chart mounting, and a module may not assign another module's let."
+    },
+    {
+      "name": "coordinatorModels",
+      "from": "return MODELS.filter((m) => m.coordinatorOnly);",
+      "to": "return MODELS.filter((m) => m.allowedRoles.includes('coordinator'));",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges), approved by Anthony 2026-10-02 (\"Save new reference, keep old\"): Fable 5.1, the only coordinator-only card, is retired; Opus 5.5 carries the coordinator role, so the coordinator picker lists every current card allowed to coordinate."
+    },
+    {
+      "name": "modelById",
+      "from": "return MODELS.find((m) => m.id === id) || null;",
+      "to": "return findModel(id);",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges), approved by Anthony 2026-10-02 (\"Save new reference, keep old\"): MODELS now holds only current cards; findModel also resolves retired ones, so a saved or imported plan that names a retired model shows its old name instead of a bare id."
+    },
+    {
+      "name": "defaultCoordinator",
+      "from": "{ id: 'fable-5-1', efforts: ['high'] }",
+      "to": "{ id: DEFAULTS.coordinator.modelId, efforts: ['high'] }",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges), approved by Anthony 2026-10-02 (\"Save new reference, keep old\"): the last-resort default coordinator was the retired Fable 5.1; it now reads the catalog default (Opus 5.5)."
+    },
+    {
+      "name": "state = { title: 'Lane Planner', planId: `${todayStamp()}-lane-planner`, planIdE",
+      "from": "review: { modelId: 'sonnet-5', effort: 'high' },",
+      "to": "review: { ...TEAM_DEFAULTS.review },",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges), approved by Anthony 2026-10-02 (\"Save new reference, keep old\"): the starting team review was the retired Sonnet 5; it now reads the catalog team default (Opus 5.5)."
+    },
+    {
+      "name": "renderReviewerBlock",
+      "from": "inner.appendChild(el('div', { class: 'lp-slot__model', text: model ? model.label : current.modelId }));",
+      "to": "inner.appendChild(el('div', { class: 'lp-slot__model', text: model ? modelDisplayLabel(model) : current.modelId }));\n    renderTrackRecord(inner, current.modelId, current.effort, 'reviewer');",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges), approved by Anthony 2026-10-02 (\"Save new reference, keep old\"): a retired reviewer model shows \"(retired)\" after its name, and a current one shows its track-record badge."
+    },
+    {
+      "name": "renderSlot",
+      "from": "el('span', { class: 'lp-slot__model', text: model ? model.label : slot.assigned.modelId }),",
+      "to": "el('span', { class: 'lp-slot__model', text: model ? modelDisplayLabel(model) : slot.assigned.modelId }),",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges), approved by Anthony 2026-10-02 (\"Save new reference, keep old\"): a retired model in a slot shows \"(retired)\" after its name."
+    },
+    {
+      "name": "renderSlot",
+      "from": "container.appendChild(head);\n",
+      "to": "container.appendChild(head);\n  renderTrackRecord(container, slot.assigned.modelId, slot.assigned.effort, role);\n",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges), approved by Anthony 2026-10-02 (\"Save new reference, keep old\"): each filled slot shows the track-record badge for its role."
+    },
+    {
+      "name": "renderSlot",
+      "from": "...nonCoordinatorModels().map((m) => el('option', {",
+      "to": "...pickerModels(slot.assigned.fallback && slot.assigned.fallback.modelId).map((m) => el('option', {",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges), approved by Anthony 2026-10-02 (\"Save new reference, keep old\"): the fallback picker offers current cards, plus the slot's own fallback when that is retired, so it is never silently shown as a different model."
+    },
+    {
+      "name": "renderSlot",
+      "from": "text: m.label,",
+      "to": "text: modelDisplayLabel(m),",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges), approved by Anthony 2026-10-02 (\"Save new reference, keep old\"): a retired fallback option reads \"(retired)\"."
+    },
+    {
+      "name": "renderIntegrationColumn",
+      "from": "coordinatorModels().map((m) => el('option', { value: m.id, selected: m.id === state.coordinatorModelId ? true : undefined, text: m.label }))",
+      "to": "pickerModels(state.coordinatorModelId, 'coordinator').map((m) => el('option', { value: m.id, selected: m.id === state.coordinatorModelId ? true : undefined, text: modelDisplayLabel(m) }))",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges), approved by Anthony 2026-10-02 (\"Save new reference, keep old\"): the coordinator picker keeps a loaded plan's retired coordinator visible and selected, marked \"(retired)\"."
+    },
+    {
+      "name": "renderIntegrationColumn",
+      "from": "text: coordModel ? coordModel.label : state.coordinatorModelId",
+      "to": "text: coordModel ? modelDisplayLabel(coordModel) : state.coordinatorModelId",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges), approved by Anthony 2026-10-02 (\"Save new reference, keep old\"): a retired coordinator reads \"(retired)\"."
+    },
+    {
+      "name": "renderTeamsStrip",
+      "from": "...MODELS.map((m) => el('option', {\n        value: m.id,\n        selected: currentReviewModel === m.id",
+      "to": "...pickerModels(currentReviewModel).map((m) => el('option', {\n        value: m.id,\n        selected: currentReviewModel === m.id",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges), approved by Anthony 2026-10-02 (\"Save new reference, keep old\"): the team review picker keeps a retired choice visible instead of silently showing another model."
+    },
+    {
+      "name": "renderTeamsStrip",
+      "from": "...MODELS.map((m) => el('option', {\n        value: m.id,\n        selected: currentJudgeModel === m.id",
+      "to": "...pickerModels(currentJudgeModel).map((m) => el('option', {\n        value: m.id,\n        selected: currentJudgeModel === m.id",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges), approved by Anthony 2026-10-02 (\"Save new reference, keep old\"): the loop judge picker keeps a retired choice visible instead of silently showing another model."
+    },
+    {
+      "name": "renderTeamsStrip",
+      "from": "text: m.label,",
+      "to": "text: modelDisplayLabel(m),",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges), approved by Anthony 2026-10-02 (\"Save new reference, keep old\"): retired team review and judge options read \"(retired)\"."
+    },
+    {
+      "name": "pollStatus",
+      "from": "clearApiError();\n    renderAll();\n",
+      "to": "clearApiError();\n    renderAll();\n    await refreshTrackRecords();\n",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges), approved by Anthony 2026-10-02 (\"Save new reference, keep old\"): after a successful status poll, load the track records from GET /api/results (at most every five minutes). A failed status poll never reaches it, so the recorded load-time effects are unchanged."
+    },
+    {
+      "name": "findModelByLabelOrId",
+      "from": "return MODELS.find((m) =>",
+      "to": "return ALL_MODELS.find((m) => m.id.toLowerCase() === norm || m.label.toLowerCase() === norm) || MODELS.find((m) =>",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges), approved by Anthony 2026-10-02 (\"Save new reference, keep old\"): the stand-in plan parser first matches a label or id exactly against every card, retired ones included, so \"Opus 5\" stays the retired Opus 5 instead of being silently read as Opus 5.5 by the prefix match."
+    },
+    {
+      "name": "renderSlot",
+      "from": "${modelById(slot.assigned.modelId)?.label || slot.assigned.modelId}, press Enter to select",
+      "to": "${modelDisplayLabel(modelById(slot.assigned.modelId)) || slot.assigned.modelId}, press Enter to select",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges), approved by Anthony 2026-10-02 (\"Save new reference, keep old\"): the slot's screen reader label says \"(retired)\" for a retired model too."
+    },
+    {
+      "name": "renderReviewerBlock",
+      "from": "${modelById(current.modelId)?.label || current.modelId}, press Enter to reassign",
+      "to": "${modelDisplayLabel(modelById(current.modelId)) || current.modelId}, press Enter to reassign",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges), approved by Anthony 2026-10-02 (\"Save new reference, keep old\"): the reviewer slot's screen reader label says \"(retired)\" for a retired model too."
+    },
+    {
+      "name": "defaultFallbackFor",
+      "from": "def.modelId === modelId) return null;",
+      "to": "def.modelId === modelId || findModel(modelId)?.provider === 'claude') return null;",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges), approved by Anthony 2026-10-02 (\"Save new reference, keep old\"): an Opus 5.5 writer gets no default Gemini fallback, since the routing table has an Opus 5.5 lane wait for the Claude reset instead of moving to Codex or Gemini."
+    },
+    {
+      "name": "pollStatus",
+      "from": "} else if (!MOCK_ENABLED) {\n",
+      "to": "} else if (!MOCK_ENABLED) {\n    // Track-record badges (Results plan, Lane 3): a failed status poll\n    // also drops any track records already shown, so no stale badge\n    // outlives the collector, and the next good poll loads them afresh.\n    clearTrackRecords();\n",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges), approved by Anthony 2026-10-02 (\"Save new reference, keep old\"): a failed status poll clears any track-record badges already shown."
     }
   ],
   "added": [
@@ -27,6 +147,18 @@
     {
       "name": "setChartMode",
       "reason": "The setter app.js gained in Section 4 so board.js's applyChartMode can set the chart mode that still lives in app.js."
+    },
+    {
+      "name": "renderTrackRecord",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges), approved by Anthony 2026-10-02 (\"Save new reference, keep old\"): renders one slot's track-record badge (slot.js)."
+    },
+    {
+      "name": "refreshTrackRecords",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges), approved by Anthony 2026-10-02 (\"Save new reference, keep old\"): loads GET /api/results?days=30 into state.results; any failure means no badge (app.js)."
+    },
+    {
+      "name": "clearTrackRecords",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges), approved by Anthony 2026-10-02 (\"Save new reference, keep old\"): drops state.results after a failed status poll and re-renders (app.js)."
     }
   ]
 }

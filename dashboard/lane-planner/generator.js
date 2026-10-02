@@ -14,7 +14,7 @@
 // the literal middle dot character (U+00B7), which is the one
 // non-ASCII punctuation mark the project's own convention allows.
 
-import { ROLES, findModel, DEFAULTS, MODELS, TEAM_DEFAULTS, makeTeam } from './catalog.js';
+import { ROLES, findModel, DEFAULTS, ALL_MODELS, TEAM_DEFAULTS, makeTeam } from './catalog.js';
 
 const DOT = '·';
 
@@ -485,7 +485,7 @@ export function controllerSegmentWithReviewer(oldControllerSegment, reviewer) {
   const withoutRuntime = rest.replace(/^(?:Claude|Codex|Antigravity)\//i, '');
   const runtimeCharCount = rest.length - withoutRuntime.length;
 
-  const sortedModels = [...MODELS].sort((a, b) => b.label.length - a.label.length);
+  const sortedModels = [...ALL_MODELS].sort((a, b) => b.label.length - a.label.length);
   let matchLength = 0;
   for (const m of sortedModels) {
     const targetLower = withoutRuntime.toLowerCase();
@@ -522,7 +522,7 @@ function hygieneLineFor(lane) {
   if (lane.role === ROLES.CRITIC && lane.readOnly) return 'none (read-only critic lane)';
   const hygiene = lane.hygiene || DEFAULTS.hygiene;
   if (hygiene === DEFAULTS.hygiene) {
-    return `Gemini 3.8 Flash (Low) sweep before review (fallback Haiku 4.5 ${DOT} low)`;
+    return 'Gemini 3.8 Flash (Low) sweep before review (fallback: the Opus 5.5 controller does it itself)';
   }
   return String(hygiene);
 }
@@ -2165,7 +2165,7 @@ export function renderWorkOrder(layout, lane, planPath, runTreePath, options) {
 
 /**
  * Maps a model display label or identifier string to its canonical
- * catalog modelId from MODELS. Handles exact label or id matches,
+ * catalog modelId from ALL_MODELS. Handles exact label or id matches,
  * case-insensitive matching, and stripping of parenthetical effort
  * notes (e.g. "Gemini 3.8 Flash (High)") or hyphenated effort suffixes
  * (e.g. "gemini-3.8-flash-high"). Returns null if unmapped.
@@ -2176,7 +2176,7 @@ function modelIdFromLabel(rawLabel) {
   if (!trimmed) return null;
 
   const lower = trimmed.toLowerCase();
-  for (const m of MODELS) {
+  for (const m of ALL_MODELS) {
     if (m.label.toLowerCase() === lower || m.id.toLowerCase() === lower) {
       return m.id;
     }
@@ -2186,7 +2186,7 @@ function modelIdFromLabel(rawLabel) {
   const parenStripped = trimmed.replace(/\s*\([^)]*\)\s*$/, '').trim();
   if (parenStripped && parenStripped !== trimmed) {
     const lowerParen = parenStripped.toLowerCase();
-    for (const m of MODELS) {
+    for (const m of ALL_MODELS) {
       if (m.label.toLowerCase() === lowerParen || m.id.toLowerCase() === lowerParen) {
         return m.id;
       }
@@ -2197,7 +2197,7 @@ function modelIdFromLabel(rawLabel) {
   const suffixStripped = trimmed.replace(/-(?:low|medium|high|xhigh|max)$/i, '').trim();
   if (suffixStripped && suffixStripped !== trimmed) {
     const lowerSuffix = suffixStripped.toLowerCase();
-    for (const m of MODELS) {
+    for (const m of ALL_MODELS) {
       if (m.id.toLowerCase() === lowerSuffix || m.label.toLowerCase() === lowerSuffix) {
         return m.id;
       }
@@ -2277,8 +2277,8 @@ export function extractReviewerModel(text) {
   // Strip runtime prefix like "Claude/", "Codex/", "Antigravity/"
   const withoutRuntime = cleaned.replace(/^(?:Claude|Codex|Antigravity)\//i, '').trim();
 
-  // Sort MODELS by label length descending so longer labels match first
-  const sortedModels = [...MODELS].sort((a, b) => b.label.length - a.label.length);
+  // Sort ALL_MODELS by label length descending so longer labels match first
+  const sortedModels = [...ALL_MODELS].sort((a, b) => b.label.length - a.label.length);
 
   for (const m of sortedModels) {
     const labelLower = m.label.toLowerCase();
@@ -2923,6 +2923,8 @@ export function layoutFromParsedPlan(
     return l;
   });
 
+  const integrationLane = lanes.find((lane) => lane && lane.role === ROLES.INTEGRATION && lane.modelId);
+  const integrationModelId = integrationLane ? integrationLane.modelId : null;
   const parsedTeams = parsed && Array.isArray(parsed.teams) && parsed.teams.length > 0 ? parsed.teams : null;
   const membership = rebuildTeamMembership(lanes, parsedTeams ? parsedTeams.map((team) => ({ ...team })) : defaultMigrationTeams(lanes));
 
@@ -2934,7 +2936,11 @@ export function layoutFromParsedPlan(
     mode: 'update',
     existingPlanPath: existingPlanPath || null,
     runner: (parsed && parsed.runner) || 'coordinator',
-    coordinator: { modelId: 'fable-5-1' },
+    // The coordinator runs the integration lane, so a plan whose
+    // integration lane names a model (a retired one included) keeps it;
+    // only a plan with none falls back to the default. Never a silent
+    // swap (Results plan 2026-10, Lane 3).
+    coordinator: { modelId: integrationModelId || DEFAULTS.coordinator.modelId },
     lanes: membership.lanes,
     overrides: [],
     teams: membership.teams,
