@@ -258,6 +258,7 @@ Provisional completion-review baselines, to be confirmed by the first implementa
   - Proof: full JSON (body and debug month totals) for 7, 30 and 90 days byte-identical before and after on a copy of `data/usage.db`, with the same ledger, prices and clock.
   - Live cold 90 days: 6.4 s before, 1.8 to 3.5 s after; 30 days 2.3 s to about 1 s. Each fresh computation now logs its time.
   - The rest of the gap to 1 s is the LaunchAgent's `ProcessType` `Background`: the same computation is about 0.2 s at normal priority. Changing it is Anthony's call.
+  - Anthony said "switch it": collector LaunchAgent `ProcessType` is now `Standard` (template and installed plist, reloaded with bootout and bootstrap). Live cold: 90 days 0.8 s, 30 days 0.12 s, 7 days 0.08 s.
   - Checks: suite 918 pass, `node --check` on changed files, `quick_check` ok.
 
 ## Decisions log

@@ -275,7 +275,7 @@ Honesty marks on this tab:
 - **under $0.01**: a real cost smaller than one cent.
 
 The numbers refresh at most every 10 minutes (saving new prices refreshes them at
-once). The first 90-day view after a refresh can take a few seconds to appear.
+once). The first 90-day view after a refresh can take about a second to appear.
 
 ## Understanding the honesty marks
 
