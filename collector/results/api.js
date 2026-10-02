@@ -23,7 +23,7 @@ const TAILSCALE_HOST = 'anthonys-macbook-pro.tailb0b3c2.ts.net';
 const DEFAULT_PORT = 8990;
 const MAX_BODY_BYTES = 16 * 1024;
 
-/** @type {Map<string, {at: number, status: number, body: any}>} */
+/** @type {Map<string, any>} */
 const cache = new Map();
 
 /** Clears the in-memory results cache (after a price change, and in tests). */
@@ -152,21 +152,43 @@ function readLedger(ledgerPath) {
   }
 }
 
+/** Most cache entries kept at once (results plus shared per-days work). */
+const CACHE_MAX_ENTRIES = 50;
+
 /**
- * Builds (or returns the cached) results for one query. Exposed for tests.
+ * Drops expired entries, then the oldest ones beyond CACHE_MAX_ENTRIES.
+ * @param {number} now
+ */
+function pruneCache(now) {
+  for (const [key, entry] of cache) if (now - entry.at >= CACHE_TTL_MS) cache.delete(key);
+  while (cache.size > CACHE_MAX_ENTRIES) cache.delete(/** @type {string} */ (cache.keys().next().value));
+}
+
+/** Current number of cache entries (tests). */
+export function resultsCacheSize() {
+  return cache.size;
+}
+
+/**
+ * Builds (or returns the cached) results for one query. The heavy,
+ * project-independent work (chats, weekly budgets, helper costs) is cached
+ * once per days value; the response is cached per days and project. An error
+ * response (an unknown project) is never cached. Exposed for tests.
  * @param {object} deps
  * @param {any} deps.config
  * @param {import('node:sqlite').DatabaseSync|null} deps.db
  * @param {number} days
  * @param {string} project
- * @param {number} [nowMs]
  * @returns {{status: number, body: any, cached: boolean}}
  */
-export function getResults({ config, db }, days, project, nowMs) {
-  const key = `${days}|${project}`;
+export function getResults({ config, db }, days, project) {
   const now = Date.now();
+  pruneCache(now);
+  const key = `result|${days}|${project}`;
   const hit = cache.get(key);
-  if (hit && now - hit.at < CACHE_TTL_MS) return { status: hit.status, body: hit.body, cached: true };
+  if (hit) return { status: hit.status, body: hit.body, cached: true };
+  const sharedKey = `shared|${days}`;
+  const sharedHit = cache.get(sharedKey);
   const opts = (config && config.results) || {};
   const result = computeResults({
     ledgerText: readLedger(opts.ledgerPath || LEDGER_PATH),
@@ -175,10 +197,19 @@ export function getResults({ config, db }, days, project, nowMs) {
     config,
     days,
     project,
-    nowMs,
+    // Reusing the shared work also reuses its clock, so one response never
+    // mixes two windows.
+    nowMs: sharedHit ? sharedHit.nowMs : now,
+    shared: (run) => {
+      if (sharedHit) return sharedHit.value;
+      const value = run();
+      cache.set(sharedKey, { at: now, nowMs: now, value });
+      return value;
+    },
   });
-  cache.set(key, { at: now, status: result.status, body: result.body });
-  return { ...result, cached: false };
+  if (result.status === 200) cache.set(key, { at: sharedHit ? sharedHit.at : now, status: result.status, body: result.body });
+  pruneCache(now);
+  return { status: result.status, body: result.body, cached: false };
 }
 
 /**

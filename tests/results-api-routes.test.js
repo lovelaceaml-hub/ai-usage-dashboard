@@ -6,7 +6,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import { join } from 'node:path';
 import { startServer } from '../collector/lib/http-server.js';
-import { clearResultsCache } from '../collector/results/api.js';
+import { clearResultsCache, resultsCacheSize } from '../collector/results/api.js';
 import { LEDGER_FIXTURE, MODEL_WEIGHTS, makeTempDb } from './fixtures/results/fixture.mjs';
 
 /**
@@ -201,4 +201,20 @@ test('PUT /api/results/prices: clears the cache at once and survives a collector
   } finally {
     t.cleanup();
   }
+});
+
+test('cache: shared work is reused across projects; an error is never cached', async () => {
+  await withServer(async ({ port }) => {
+    assert.equal(resultsCacheSize(), 0);
+    await request(port, { path: '/api/results?days=90' });
+    assert.equal(resultsCacheSize(), 2, 'one shared entry for days=90 plus the response');
+    const gamma = await request(port, { path: '/api/results?days=90&project=gamma' });
+    assert.equal(gamma.status, 200);
+    assert.equal(resultsCacheSize(), 3, 'the shared work for days=90 was reused');
+    const all = await request(port, { path: '/api/results?days=90' });
+    assert.deepEqual(gamma.body.chats, all.body.chats);
+    const bad = await request(port, { path: '/api/results?days=90&project=nope' });
+    assert.equal(bad.status, 400);
+    assert.equal(resultsCacheSize(), 3, 'the 400 was not cached');
+  });
 });

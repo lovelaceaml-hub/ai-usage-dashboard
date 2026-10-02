@@ -4,9 +4,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { computeResults } from '../collector/results/compute.js';
+import { computeResults, ledgerRowWeighted, weeklyBudget, monthElapsedFraction } from '../collector/results/compute.js';
 import { readLedgerText, mapRoleToJobType, mapOutcome, familyId, parseLedgerCsv } from '../collector/results/ledger.js';
 import {
+  insertEvent,
   ledgerText,
   makeTempDb,
   MODEL_WEIGHTS,
@@ -100,8 +101,11 @@ test('build row: jobs, families, first try, rework, median time, tokens, dollars
     // b2 3000 + 1000, b3 400, b4 200.
     assert.equal(r.weightedTokens, 5600);
     assert.equal(r.tokensRecordedJobs, 5);
-    // 5600 of the month's 100000 weighted at $100, over 4 passed jobs with tokens.
-    assert.equal(r.usdPerFinishedJob, 1.4);
+    // b1's thread is a database session whose own usage (also 1000) is used.
+    // The other 11800 of September's Codex helper usage is known only from the
+    // ledger, so the month's whole use is 100000 + 11800. 5600 of it at $100,
+    // over 4 passed jobs with tokens.
+    assert.equal(r.usdPerFinishedJob, 1.25);
     assert.equal(r.usdIsUpperBound, false);
     assert.equal(r.usdClamped, false);
     // Budget 20000 / 50% = 40000; (5600 / 5) / 40000 = 2.8%.
@@ -137,12 +141,64 @@ test('review rows show problems found instead of a success rate', () => {
     assert.equal(r.problemsFoundPct, 33, '1 fail of 3 verdicts; blocked has no verdict');
     assert.equal(r.firstTryPct, null);
     assert.equal(r.reworkPct, null);
-    // Claude input excludes cache reads: r1 (1000 + 200*4)*5 = 9000, r2 20000.
+    // Claude helpers use their own subagent usage from the database (C2):
+    // r2 is the only subagent of its session, so it gets the database's 20000,
+    // not the ledger's inflated 35200. r1 shares its session with an unlogged
+    // subagent, so it gets at most its ledger figure (9000) as an upper bound.
     assert.equal(r.weightedTokens, 29000);
-    // 29000 / 1000000 * $200 = $5.80 over 2 reviews with a verdict and tokens.
+    // 29000 of the month's 1000000 + 1400 (ledger-only r5) at $200, over 2 verdicts.
     assert.equal(r.usdPerFinishedJob, 2.9);
+    assert.equal(r.usdIsUpperBound, true, 'r1 split is not exact');
     assert.equal(r.weeklyPctPerJob, null, 'Claude seven_day is under 10 percent used');
   });
+});
+
+test('Claude helpers: database usage when matched, ledger figure flagged as upper bound when not', () => {
+  const noDb = run();
+  assert.equal(row(noDb.body, 'review', 'claude-opus-5-5', 'high').weightedTokens, 9000 + 35200, 'ledger figures without a database');
+  assert.equal(row(noDb.body, 'review', 'claude-opus-5-5', 'high').usdIsUpperBound, true);
+  withDb({}, (db) => {
+    const { body } = run({ db, project: 'Beta_App' });
+    assert.equal(row(body, 'review', 'claude-opus-5-5', 'high').weightedTokens, 29000);
+    const unmatched = row(run({ db }).body, 'review', 'claude-sonnet-5', 'high');
+    assert.equal(unmatched.weightedTokens, 1400, 'r5 has no parent session in the database');
+    assert.equal(unmatched.usdIsUpperBound, true);
+  });
+});
+
+test('Codex helper whose thread is a database session uses that session\'s usage', () => {
+  withDb({}, (db) => {
+    const text = ledgerText().replace(/(2026-09-10T10:10:00Z,b1,1,alpha-app,Build one,executor,gpt-6-luna,high,(?:[^,]*,){5}01a0aaaa-0000-7000-8000-000000000001,,600,)1000,400,100,1100/, '$1' + '9000,0,900,9900');
+    const { body } = computeResults({ ledgerText: text, prices: PRICES, db, config: CONFIG, days: 30, project: 'all', nowMs: NOW_MS });
+    // The ledger now claims 9000 + 900*4 = 12600 for b1; the database session holds 1000.
+    assert.equal(row(body, 'build', 'gpt-6-luna', 'high').weightedTokens, 5600);
+  });
+});
+
+test('Codex resumes on one thread report cumulative tokens: each row counts only what it adds', () => {
+  const { body } = run();
+  const r = row(body, 'build', 'gpt-6-astra', 'high');
+  // c1 1400, c1-r1 cumulative 4200 (adds 2800), c1-r2 attempt 2 cumulative 7000 (adds 2800).
+  assert.equal(r.jobs, 2);
+  assert.equal(r.families, 1);
+  assert.equal(r.weightedTokens, 7000);
+  assert.equal(r.firstTryPct, 100, 'the resume finished attempt 1 with a pass');
+  assert.equal(r.reworkPct, 100, 'attempt 2 is rework');
+  assert.equal(r.medianMinutes, 5, 'durations still add up within a job');
+});
+
+test('token shapes: Codex and Gemini cached input', () => {
+  const g = (o) => ledgerRowWeighted(o, 'antigravity', 1);
+  // agy: input already excludes cache reads, total = input + output.
+  assert.equal(g({ input_tokens: '3000', cached_input_tokens: '1000', output_tokens: '100', total_tokens: '3100' }), 3400);
+  // total = input + cached + output: input is already uncached.
+  assert.equal(g({ input_tokens: '1000', cached_input_tokens: '500', output_tokens: '100', total_tokens: '1600' }), 1400);
+  // no total to tell: cached is taken as part of input.
+  assert.equal(g({ input_tokens: '1000', cached_input_tokens: '500', output_tokens: '100', total_tokens: '' }), 900);
+  // Codex: total = input + output with input including cached.
+  assert.equal(ledgerRowWeighted({ input_tokens: '1000', cached_input_tokens: '400', output_tokens: '100', total_tokens: '1100' }, 'codex', 1), 1000);
+  assert.equal(ledgerRowWeighted({ input_tokens: '1000', cached_input_tokens: '5000', output_tokens: '100', total_tokens: '6100' }, 'claude', 1), 1400);
+  assert.equal(ledgerRowWeighted({ input_tokens: '', output_tokens: '', total_tokens: '5000' }, 'claude', 1), null);
 });
 
 test('Gemini: effort from the model id, a row without tokens, dollars over jobs with tokens, upper bound', () => {
@@ -152,12 +208,15 @@ test('Gemini: effort from the model id, a row without tokens, dollars over jobs 
   assert.ok(high && low, 'model id split into model and effort');
   assert.equal(high.jobs, 2);
   assert.equal(high.tokensRecordedJobs, 1, 'e2 has no tokens');
-  // (3000 - 1000 + 100*4) * 0.5 = 1200; the month's logged Gemini total is 1900.
-  assert.equal(high.weightedTokens, 1200);
-  assert.equal(high.usdPerFinishedJob, 12.63);
+  // agy input excludes cache reads: (3000 + 100*4) * 0.5 = 1700. The month's
+  // logged Gemini total is 1700 + 700 + 700 = 3100.
+  assert.equal(high.weightedTokens, 1700);
+  assert.equal(high.usdPerFinishedJob, 10.96);
   assert.equal(high.usdIsUpperBound, true);
   assert.equal(high.weeklyPctPerJob, null);
-  assert.equal(low.usdPerFinishedJob, 7.36, 'a failed job with tokens still divides Gemini dollars');
+  assert.equal(low.weightedTokens, 1400);
+  assert.equal(low.tokensRecordedJobs, 2);
+  assert.equal(low.usdPerFinishedJob, 4.51, 'a failed job with tokens still divides Gemini dollars');
   assert.equal(high.medianMinutes, 1.4);
 });
 
@@ -217,7 +276,8 @@ test('chats: logged helpers are not counted twice, unlogged subagents stay, Code
     assert.equal(opus.weightedTokens, 25200);
     assert.equal(opus.sessions, 1);
     assert.equal(opus.medianMinutes, 30);
-    assert.equal(opus.usd, 5.04);
+    // 25200 of (1000000 + 1400 ledger-only helper usage) at $200.
+    assert.equal(opus.usd, 5.03);
     assert.equal(opus.weeklyPct, null);
     // parent-2 keeps its own 500; its only subagent was a logged helper.
     const sonnet = rows.find((r) => r.provider === 'claude' && r.model === 'claude-sonnet-5');
@@ -226,7 +286,8 @@ test('chats: logged helpers are not counted twice, unlogged subagents stay, Code
     assert.equal(codex.length, 1, 'the codex exec helper session is excluded');
     assert.equal(codex[0].sessions, 1);
     assert.equal(codex[0].weightedTokens, 20000);
-    assert.equal(codex[0].usd, 20);
+    // 20000 of (100000 + 11800 ledger-only helper usage) at $100.
+    assert.equal(codex[0].usd, 17.89);
     // 50% of a week's budget spread over the 30-day window: a per-week average.
     assert.equal(codex[0].weeklyPct, 11.67);
     assert.match(body.chats.note, /Antigravity reports no per-chat usage/);
@@ -236,31 +297,66 @@ test('chats: logged helpers are not counted twice, unlogged subagents stay, Code
 test('one month: helper jobs plus chats add up to the provider total, never more', () => {
   // Claude's month total equals every Claude event in the fixture.
   withDb({ claudeMonth: 54700 }, (db) => {
-    const { body } = run({ db });
+    const { body, debug } = computeResults({ ledgerText: ledgerText(), prices: PRICES, db, config: CONFIG, days: 30, project: 'all', nowMs: NOW_MS, debug: true });
     let helperWeighted = 0;
     for (const g of body.helperJobs.groups) {
       for (const r of g.rows) if (r.effort !== 'all' && r.model.startsWith('claude-')) helperWeighted += r.weightedTokens;
     }
     const chatWeighted = body.chats.rows.filter((r) => r.provider === 'claude').reduce((s, r) => s + r.weightedTokens, 0);
-    assert.equal(helperWeighted, 29000);
+    // Database-matched helpers 29000 plus ledger-only r5 1400.
+    assert.equal(helperWeighted, 30400);
     assert.equal(chatWeighted, 25700);
-    assert.equal(helperWeighted + chatWeighted, 54700, 'no double counting');
-    const chatUsd = body.chats.rows.filter((r) => r.provider === 'claude').reduce((s, r) => s + r.usd, 0);
-    const reviewUsd = row(body, 'review', 'claude-opus-5-5', 'high').usdPerFinishedJob * 2;
-    assert.ok(Math.abs(chatUsd + reviewUsd - 200) < 0.02, `helper + chat dollars ${chatUsd + reviewUsd} equal the $200 plan`);
+    assert.equal(helperWeighted - 1400 + chatWeighted, 54700, 'no double counting against the database');
+    const sep = debug.months['claude|2026-09'];
+    assert.ok(sep.helpers + sep.chats <= 200 + 1e-9, `September Claude helpers + chats ${sep.helpers + sep.chats} stay within $200`);
+    assert.ok(sep.helpers + sep.chats > 199.9, 'and use the whole month');
   });
 });
 
+test('current month price is prorated by the share of the month gone', () => {
+  const nowMs = new Date(2026, 9, 2, 12, 0, 0).getTime(); // October 2, noon local
+  const fraction = monthElapsedFraction('2026-10', nowMs);
+  assert.ok(Math.abs(fraction - 1.5 / 31) < 1e-9);
+  assert.equal(monthElapsedFraction('2026-09', nowMs), 1);
+  const t = makeTempDb({ seed: false });
+  try {
+    t.db.prepare(`INSERT INTO daily_rollups (day, provider, model, project, weighted) VALUES ('2026-10-01', 'claude', 'm', 'p', 5000)`).run();
+    insertEvent(t.db, { id: 'oct-1', provider: 'claude', session: 'oct-chat', model: 'claude-opus-5-5', ts: new Date(2026, 9, 1, 15).toISOString(), input: 1000 });
+    const text = 'timestamp_utc,dispatch_id,attempt,project,role,model,effort,thread_id,input_tokens,output_tokens,total_tokens,outcome\n' +
+      `${new Date(2026, 9, 1, 16).toISOString()},q1,1,p,independent-reviewer,claude-sonnet-5,high,a4444444444444444,1000,100,1100,pass\n`;
+    const { debug } = computeResults({ ledgerText: text, prices: PRICES, db: t.db, config: CONFIG, days: 7, project: 'all', nowMs, debug: true });
+    const oct = debug.months['claude|2026-10'];
+    assert.ok(oct.helpers > 0 && oct.chats > 0);
+    assert.ok(oct.helpers + oct.chats <= 200 * fraction + 1e-9, `${oct.helpers + oct.chats} within the prorated $${200 * fraction}`);
+  } finally {
+    t.cleanup();
+  }
+});
+
+test('weekly budget: null when the latest reading is stale (its reset time has passed)', () => {
+  const t = makeTempDb({ seed: false });
+  try {
+    const snap = t.db.prepare(`INSERT INTO limit_snapshots (provider, window_key, utilization, resets_at, captured_at) VALUES ('codex', 'primary', 50, ?, ?)`);
+    insertEvent(t.db, { id: 'w1', provider: 'codex', session: 's', model: 'gpt-6-luna', ts: new Date(NOW_MS - 86400000).toISOString(), input: 1000 });
+    snap.run(new Date(NOW_MS + 86400000).toISOString(), '2026-09-30T00:00:00Z');
+    assert.equal(weeklyBudget(t.db, CONFIG, 'codex', NOW_MS), 2000);
+    snap.run(new Date(NOW_MS - 3600000).toISOString(), '2026-09-30T01:00:00Z');
+    assert.equal(weeklyBudget(t.db, CONFIG, 'codex', NOW_MS), null);
+  } finally {
+    t.cleanup();
+  }
+});
+
 test('helper share of a month is clamped at 100 percent and flagged', () => {
-  // The database says Codex used less than the ledger's helpers did.
-  withDb({ codexMonth: 1000 }, (db) => {
+  // The database month total (500 + 11800 ledger-only) is below the helpers' 12800.
+  withDb({ codexMonth: 500 }, (db) => {
     const { body } = run({ db });
     const r = row(body, 'build', 'gpt-6-luna', 'high');
     assert.equal(r.usdClamped, true);
-    // All logged Codex helper usage this month is 5800, so 5600 of it is at most 5600/5800 of $100.
-    assert.ok(r.usdPerFinishedJob * 4 <= 100 * (5600 / 5800) + 0.01);
+    // All logged Codex helper usage this month is 12800, so 5600 of it is at most 5600/12800 of $100.
+    assert.ok(r.usdPerFinishedJob * 4 <= 100 * (5600 / 12800) + 0.01);
     const sol = row(body, 'build', 'gpt-6-sol', 'high');
-    assert.ok(sol.usdPerFinishedJob <= 100 * (200 / 5800) + 0.01);
+    assert.ok(sol.usdPerFinishedJob <= 100 * (200 / 12800) + 0.01);
   });
 });
 
@@ -278,4 +374,14 @@ test('a missing ledger still answers with empty helper jobs', () => {
   assert.deepEqual(body.helperJobs.groups, []);
   assert.equal(body.helperJobs.ledgerAvailable, false);
   assert.deepEqual(body.chats.rows, []);
+});
+
+test('a job whose rows use two providers charges each row to its own provider', () => {
+  const text = 'timestamp_utc,dispatch_id,attempt,project,role,model,effort,thread_id,input_tokens,output_tokens,total_tokens,outcome\n' +
+    '2026-09-15T10:00:00Z,mix,1,p,executor,claude-sonnet-5,high,,1000,100,1100,fail\n' +
+    '2026-09-15T11:00:00Z,mix-resume,1,p,executor,gpt-6-luna,high,,2000,0,2000,pass\n';
+  const { debug } = computeResults({ ledgerText: text, prices: PRICES, db: null, config: CONFIG, days: 30, project: 'all', nowMs: NOW_MS, debug: true });
+  // With no database, each provider's ledger-only usage is the whole month: the full price each.
+  assert.ok(Math.abs(debug.months['claude|2026-09'].helpers - 200) < 1e-9);
+  assert.ok(Math.abs(debug.months['codex|2026-09'].helpers - 100) < 1e-9);
 });
