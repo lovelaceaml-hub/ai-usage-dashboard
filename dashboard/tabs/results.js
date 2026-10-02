@@ -23,7 +23,6 @@ import { fetchJson, formatModelName, escapeHtml, PROVIDER_LABELS } from '../lib.
 export const DAY_CHOICES = [7, 30, 90];
 export const RESULTS_URL = '/api/results';
 export const PRICES_URL = '/api/results/prices';
-const HIDDEN_PROJECT = 'Work project (hidden)';
 const MIN_JOBS = 5;
 const PRICE_MAX = 10000;
 const STALE_MS = 5 * 60 * 1000;
@@ -55,6 +54,10 @@ const view = {
   /** @type {{kind:'ok'|'error', text:string}|null} */
   priceMessage: null,
   saving: false,
+  // Bumped on every successful price save. A results fetch that started
+  // before the save carries the old number and is dropped when it lands,
+  // so pre-save dollar figures never overwrite the fresh ones.
+  generation: 0,
   paintSeq: 0,
   lastPaintSig: '',
   /** @type {any} */
@@ -69,6 +72,7 @@ export function resetResultsTabForTests() {
   view.priceDrafts = null;
   view.priceMessage = null;
   view.saving = false;
+  view.generation = 0;
   view.paintSeq = 0;
   view.lastPaintSig = '';
   view.panel = null;
@@ -199,7 +203,7 @@ function controlsHtml(data) {
     return `<button type="button" class="hist-pill${active ? ' hist-pill--active' : ''}" data-rs-days="${d}" aria-pressed="${active}">${d} days</button>`;
   }).join('');
   const names = Array.isArray(data?.projects) ? data.projects : [];
-  const visible = names.filter((p) => typeof p === 'string' && p && p !== HIDDEN_PROJECT);
+  const visible = names.filter((p) => typeof p === 'string' && p);
   if (view.project !== 'all' && !visible.includes(view.project)) visible.unshift(view.project);
   const options = [`<option value="all"${view.project === 'all' ? ' selected' : ''}>All projects</option>`]
     .concat(visible.map((p) => `<option value="${escapeHtml(p)}"${p === view.project ? ' selected' : ''}>${escapeHtml(p)}</option>`))
@@ -413,9 +417,12 @@ function currentEntry() {
 }
 
 async function load(key, days, project) {
+  const generation = view.generation;
   const previous = view.entries.get(key);
   view.entries.set(key, { status: 'loading', at: Date.now(), data: previous?.data || null });
   const result = await fetchJson(resultsUrl(days, project));
+  // Prices were saved while this fetch was in flight: its dollars are stale.
+  if (generation !== view.generation) return;
   const ok = result.ok && looksLikeResults(result.data);
   view.entries.set(key, ok
     ? { status: 'ready', at: Date.now(), data: result.data }
@@ -528,7 +535,10 @@ async function savePrices(root) {
     try { body = await res.json(); } catch { body = null; }
     if (res.ok) {
       saved = true;
+      view.generation += 1;
       message = { kind: 'ok', text: 'Saved. Dollar figures now use these prices.' };
+    } else if (res.status === 403) {
+      message = { kind: 'error', text: "Saving prices was blocked by the dashboard's safety check. Reload the page and try again." };
     } else if (res.status === 404 || res.status === 501) {
       message = { kind: 'error', text: 'Saving prices is not available yet.' };
     } else {

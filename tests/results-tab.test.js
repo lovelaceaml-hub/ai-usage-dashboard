@@ -132,9 +132,9 @@ test('renders the fixture: sections, groups in order, honesty marks and prices',
   assert.match(html, /data-rs-price="antigravity" value="19.99"/);
   assert.match(html, /Every month is priced at today's prices/);
 
-  // Project filter lists visible projects only.
+  // Project filter lists every project, none hidden.
   assert.match(html, /<option value="worship-duty">worship-duty<\/option>/);
-  assert.doesNotMatch(html, /<option[^>]*>Work project \(hidden\)<\/option>/);
+  assert.match(html, /<option value="study-rooms">study-rooms<\/option>/, 'every project the API returns is listed');
 
   // No em dash or en dash in anything the tab draws.
   assert.doesNotMatch(html, /[\u2013\u2014]|&mdash;|&ndash;/);
@@ -261,7 +261,7 @@ test('Save refuses an out-of-range price without calling the server', async () =
   assert.match(panel.innerHTML, /data-kind="error"[^>]*>Each price must be a number from 0 to 10,000 dollars\. Check the Codex price\./);
 });
 
-test('a refused Save says so plainly and keeps the typed value', async () => {
+test('a Save blocked by the write guard says so plainly and keeps the typed value', async () => {
   const panel = makePanel();
   await renderResults(panel);
   responder = (url, opts) => (opts.method === 'PUT'
@@ -270,7 +270,8 @@ test('a refused Save says so plainly and keeps the typed value', async () => {
   panel.root.fire('input', priceInput('antigravity', '25'));
   panel.root.fire('submit', {});
   await flush();
-  assert.match(panel.innerHTML, /The prices were not saved \(cross-site request blocked\)\. Nothing changed\./);
+  assert.match(panel.innerHTML, /Saving prices was blocked by the dashboard(?:'|&#39;)s safety check\. Reload the page and try again\./);
+  assert.doesNotMatch(panel.innerHTML, /cross-site request blocked/);
   assert.match(panel.innerHTML, /data-rs-price="antigravity" value="25"/);
 });
 
@@ -315,5 +316,80 @@ test('formatters and price checks', () => {
     { claude: 200, codex: 0, antigravity: 19.99 });
   for (const bad of ['', 'abc', '-1', '10000.01']) {
     assert.ok(readPriceInputs({ claude: bad, codex: '1', antigravity: '1' }).error, `refuses "${bad}"`);
+  }
+});
+
+test('a results fetch that started before a price save cannot bring back pre-save dollars', async () => {
+  const panel = makePanel();
+  await renderResults(panel);
+  let releaseOld;
+  let saved = false;
+  let firstSevenDay = true;
+  responder = (url, opts) => {
+    if (opts.method === 'PUT') { saved = true; return jsonResponse(200, { ok: true }); }
+    if (url.includes('days=7') && firstSevenDay) {
+      firstSevenDay = false;
+      return new Promise((resolve) => { releaseOld = () => resolve(jsonResponse(200, clone())); });
+    }
+    const body = clone();
+    if (saved) body.chats.rows[0].usd = 106.88;
+    return jsonResponse(200, body);
+  };
+  panel.root.fire('click', daysButton(7)); // the old load starts and hangs
+  await flush();
+  for (const [key, value] of [['claude', '150'], ['codex', '100'], ['antigravity', '19.99']]) {
+    panel.root.fire('input', priceInput(key, value));
+  }
+  panel.root.fire('submit', {});
+  await flush();
+  assert.match(panel.innerHTML, /\$106\.88/, 'the post-save fetch landed');
+  releaseOld();
+  await flush();
+  assert.match(panel.innerHTML, /\$106\.88/);
+  assert.doesNotMatch(panel.innerHTML, /\$142\.50/, 'the pre-save result was dropped');
+  // Re-rendering from the cache still shows the post-save figures.
+  await renderResults(panel);
+  assert.doesNotMatch(panel.innerHTML, /\$142\.50/);
+});
+
+// Contrast: every colour the Results honesty marks use must reach 4.5:1
+// against every surface they sit on (page, card, raised rows) in both themes.
+function tokenBlock(css, startMarker) {
+  const start = css.indexOf(startMarker);
+  const end = css.indexOf('}', start);
+  const out = {};
+  for (const m of css.slice(start, end).matchAll(/(--[\w-]+):\s*(#[0-9a-fA-F]{6})/g)) out[m[1]] = m[2];
+  return out;
+}
+function luminance(hex) {
+  const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+}
+function contrast(a, b) {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+test('Results honesty marks reach 4.5:1 contrast in light and dark', () => {
+  const tokens = readFileSync(path.join(__dirname, '../design/tokens.css'), 'utf8');
+  const style = readFileSync(path.join(__dirname, '../dashboard/style.css'), 'utf8');
+  const themes = { light: tokenBlock(tokens, ':root {'), dark: tokenBlock(tokens, '[data-theme="dark"] {') };
+  const results = style.slice(style.indexOf('/* ---- Results tab'));
+  const markRules = [...results.matchAll(/([^{}]*\.rs-(?:mark|sub|effort|group__count)[^{}]*)\{([^}]*)\}/g)];
+  const colors = new Set();
+  for (const [, , body] of markRules) {
+    const m = /(?:^|;|\s)color:\s*var\((--[\w-]+)\)/.exec(body);
+    if (m) colors.add(m[1]);
+  }
+  assert.ok(colors.size > 0, 'found the mark colours');
+  for (const [name, t] of Object.entries(themes)) {
+    for (const fg of colors) {
+      for (const bg of ['--bg', '--surface', '--surface-raised']) {
+        assert.ok(t[fg] && t[bg], `${name} has ${fg} and ${bg}`);
+        const ratio = contrast(t[fg], t[bg]);
+        assert.ok(ratio >= 4.5, `${name}: ${fg} on ${bg} is ${ratio.toFixed(2)}:1`);
+      }
+    }
   }
 });
