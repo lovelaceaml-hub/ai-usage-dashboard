@@ -209,6 +209,7 @@ function formatCoordinatorTitle(coordinator) {
   const model = coordinator.modelId || 'coordinator';
   const effort = coordinator.effort ? ` \u00B7 ${coordinator.effort}` : '';
   const cleanModel = model
+    .replace(/^opus-5-5$/, 'Opus 5.5')
     .replace(/^fable-5-1$/, 'Fable 5.1')
     .replace(/^sonnet-5$/, 'Sonnet 5')
     .replace(/^opus-5$/, 'Opus 5')
@@ -296,7 +297,7 @@ function edgeTitle(kind, from, to) {
 export function layoutChart(layout, options = {}) {
   const rawTeams = Array.isArray(layout && layout.teams) ? layout.teams : [];
   const rawLanes = Array.isArray(layout && layout.lanes) ? layout.lanes : [];
-  const coordinator = (layout && layout.coordinator) || { modelId: 'fable-5-1', effort: 'high' };
+  const coordinator = (layout && layout.coordinator) || { modelId: 'opus-5-5', effort: 'high' };
 
   const isStacked = Boolean(
     options.stacked || (options.width && options.width < 700)

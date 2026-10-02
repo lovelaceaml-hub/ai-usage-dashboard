@@ -540,7 +540,7 @@ test('assignToSlot applies DEFAULTS.writerFallback to a writer slot with no fall
   const { DEFAULTS } = await import('../dashboard/lane-planner/catalog.js');
   const app = await freshApp();
   assert.deepEqual(
-    app.defaultFallbackFor('writer', 'gemini-3.8-flash', null),
+    app.defaultFallbackFor('writer', 'gpt-6-luna', null),
     { modelId: DEFAULTS.writerFallback.modelId, effort: DEFAULTS.writerFallback.effort },
     'expected the shared writer fallback default when the slot carries none yet',
   );
@@ -554,7 +554,7 @@ test('assignToSlot applies DEFAULTS.writerFallback to a writer slot with no fall
     null,
     'expected no default fallback for a non-writer role',
   );
-  const existing = { modelId: 'opus-5', effort: 'low' };
+  const existing = { modelId: 'opus-5-5', effort: 'low' };
   assert.deepEqual(
     app.defaultFallbackFor('writer', 'gemini-3.8-flash', existing),
     existing,
@@ -566,7 +566,7 @@ test('assignToSlot applies DEFAULTS.writerFallback to a writer slot with no fall
   // default through rather than leaving fallback null.
   const slot = app.makeSlot('writer');
   app.state.slots.writer.push(slot);
-  app.assignToSlot(slot.uid, 'gemini-3.8-flash');
+  app.assignToSlot(slot.uid, 'gpt-6-luna');
   assert.deepEqual(
     app.state.slots.writer[app.state.slots.writer.length - 1].assigned.fallback,
     { modelId: DEFAULTS.writerFallback.modelId, effort: DEFAULTS.writerFallback.effort },
@@ -1899,7 +1899,7 @@ test('round 5 finding H-B: editing an imported lane\'s reviewer effort when the 
   const targetSlot = app.state.slots.writer.find((s) => s.assigned && s.assigned.title === 'Coordinator scripts');
   assert.ok(targetSlot, 'expected to find the imported "Coordinator scripts" writer slot');
   assert.ok(targetSlot.assigned.reviewer, 'expected the slot to still carry a reviewer control (the DEFAULTS substitution)');
-  assert.equal(targetSlot.assigned.reviewer.modelId, 'sonnet-5');
+  assert.equal(targetSlot.assigned.reviewer.modelId, 'opus-5-5');
   assert.equal(targetSlot.assigned.reviewer.effort, 'high');
   targetSlot.assigned.reviewer.effort = 'max';
 
@@ -2020,12 +2020,12 @@ test('round 7 finding H1: on a freshly generated-then-reimported plan, the integ
   assert.notEqual(reviewersIndex, -1, 'expected the Integration lane\'s own Reviewers line');
   assert.equal(
     lines[reviewersIndex],
-    'Reviewers: controller=Claude/Fable 5.1 reads the diff on landing; independent=Claude/Opus 5 · high',
+    'Reviewers: controller=Claude/Opus 5.5 reads the diff on landing; independent=Claude/Opus 5.5 · high',
     'expected the freshly generated Integration lane\'s Reviewers line to match what this test assumes',
   );
 
   const app = await loadTextIntoFreshApp(generatedText, 'generated-wave2-shape');
-  assert.equal(app.state.integration.completionReviewer.modelId, 'opus-5');
+  assert.equal(app.state.integration.completionReviewer.modelId, 'opus-5-5');
   assert.equal(app.state.integration.completionReviewer.effort, 'high');
   app.state.integration.completionReviewer.effort = 'max';
 
@@ -2041,12 +2041,12 @@ test('round 7 finding H1: on a freshly generated-then-reimported plan, the integ
 
   assert.equal(
     controllerSegment,
-    'controller=Claude/Fable 5.1 reads the diff on landing',
+    'controller=Claude/Opus 5.5 reads the diff on landing',
     `expected the coordinator's controller-half sentence to survive byte identical: ${JSON.stringify(controllerSegment)}`,
   );
   assert.equal(
     independentSegment,
-    'Claude/Opus 5 · max',
+    'Claude/Opus 5.5 · max',
     `expected the independent half - where the completion reviewer actually lives here - to carry the edit: ${JSON.stringify(independentSegment)}`,
   );
 });
@@ -2905,7 +2905,7 @@ test('makeTeam fallback matches catalog makeTeam for missing and null review val
   for (const partial of partials) {
     assert.deepEqual(app.makeTeamFallback(partial), makeTeam(partial));
   }
-  assert.deepEqual(app.makeTeamFallback(partials[0]).review, { modelId: 'sonnet-5', effort: 'high' });
+  assert.deepEqual(app.makeTeamFallback(partials[0]).review, { modelId: 'opus-5-5', effort: 'high' });
   assert.equal(app.makeTeamFallback(partials[1]).review, null);
 });
 

@@ -16,7 +16,7 @@ function assertNoEmOrEnDash(text, label) {
 test('TEAM_DEFAULTS matches Settled interfaces and is frozen', () => {
   assert.strictEqual(TEAM_DEFAULTS.maxRounds, 3);
   assert.strictEqual(TEAM_DEFAULTS.stopOn, 'the landing review returns PASS');
-  assert.deepStrictEqual(TEAM_DEFAULTS.review, { modelId: 'sonnet-5', effort: 'high' });
+  assert.deepStrictEqual(TEAM_DEFAULTS.review, { modelId: 'opus-5-5', effort: 'high' });
   assert.ok(Object.isFrozen(TEAM_DEFAULTS));
   assert.ok(Object.isFrozen(TEAM_DEFAULTS.review));
   assertNoEmOrEnDash(JSON.stringify(TEAM_DEFAULTS), 'TEAM_DEFAULTS');
@@ -30,7 +30,7 @@ test('makeTeam returns a fully defaulted team object and never mutates its argum
   assert.strictEqual(team.name, 'Recon');
   assert.strictEqual(team.mandate, '');
   assert.deepStrictEqual(team.members, []);
-  assert.deepStrictEqual(team.review, { modelId: 'sonnet-5', effort: 'high' });
+  assert.deepStrictEqual(team.review, { modelId: 'opus-5-5', effort: 'high' });
   assert.strictEqual(team.loop.maxRounds, 3);
   assert.strictEqual(team.loop.judge, null);
   assert.strictEqual(team.loop.stopOn, null);

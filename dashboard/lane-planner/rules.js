@@ -1,11 +1,12 @@
 // dashboard/lane-planner/rules.js
 //
 // Pure rule checks for the Lane Planner: pool state lookup against a
-// live status.json shaped object, and the layout wide warning sweep.
+// live status.json shaped object, the layout wide warning sweep, and the
+// track-record badge text built from GET /api/results.
 // No server, no DOM, no network. Runs under plain `node` and under a
 // browser ES module import equally.
 
-import { ROLES, findModel } from './catalog.js';
+import { ROLES, findModel, isRetiredModel } from './catalog.js';
 
 // 10 minute staleness guard per the steps skill's "Live usage advice".
 const STALENESS_GUARD_MS = 10 * 60 * 1000;
@@ -238,8 +239,28 @@ function labelFor(modelId) {
   return model ? model.label : modelId;
 }
 
-function isOpusOrFable(modelId) {
-  return modelId === 'opus-5' || modelId === 'fable-5-1';
+// The Claude model in use. Retired Claude cards (Opus 5, Fable 5.1) are
+// reported by model-retired instead, so they are not listed here.
+function isOpus(modelId) {
+  return modelId === 'opus-5-5';
+}
+
+/**
+ * Pushes `model-retired` when `modelId` names a retired card and returns
+ * true, so the caller can skip that slot's pool and role checks (a
+ * retired model's pool says nothing useful; the fix is to pick a current
+ * model). `where` is the plain-words description of the slot, e.g.
+ * "lane L1" or "lane L1's reviewer".
+ */
+function pushRetiredWarning(warnings, slotId, modelId, where, extra = {}) {
+  if (!modelId || !isRetiredModel(modelId)) return false;
+  warnings.push({
+    slotId,
+    ...extra,
+    code: 'model-retired',
+    message: `${labelFor(modelId)} is retired, but ${where} still names it. Pick a current model; nothing was changed for you.`,
+  });
+  return true;
 }
 
 function pushPoolWarnings(warnings, slotId, modelId, status) {
@@ -300,9 +321,10 @@ function pushRoleWarning(warnings, slotId, modelId, role) {
   }
 }
 
-// Narrowed on 2026-09-06 (Lane Planner Follow-ups, F6): Opus 5 in a critic
+// Narrowed on 2026-09-06 (Lane Planner Follow-ups, F6): Opus in a critic
 // slot is the ordinary attacker and no longer warns; writer and researcher
-// slots still do, and Fable anywhere is caught by fable-in-work-slot.
+// slots still do. Since 2026-10-02 this names Opus 5.5, the one Claude
+// model in use; retired cards are caught by model-retired instead.
 const FANOUT_ROLES = Object.freeze([ROLES.WRITER, ROLES.RESEARCHER]);
 
 /**
@@ -322,17 +344,21 @@ const FANOUT_ROLES = Object.freeze([ROLES.WRITER, ROLES.RESEARCHER]);
  *   `poolStateFor`'s return), in which case the message names the
  *   unreadable window and notes that the shown percent comes from the
  *   other one.
- * - `fanout-on-opus-or-fable`: Opus 5 or Fable 5.1 is assigned to a
- *   writer or researcher lane (a critic slot is exempt since 2026-09-06). This does not apply to a
- *   reviewer or completion reviewer slot, where Opus 5 is the ordinary
- *   default.
+ * - `fanout-on-opus-or-fable`: Opus 5.5 is assigned to a writer or
+ *   researcher lane (a critic slot is exempt since 2026-09-06). This does
+ *   not apply to a reviewer or completion reviewer slot, where Opus 5.5
+ *   is the ordinary default. The code keeps its old name so overrides
+ *   already recorded in plan files still match.
  * - `writer-grades-self`: a lane's own model matches its reviewer's or
- *   its completion reviewer's model.
- * - `fable-in-work-slot`: Fable 5.1 is assigned to any slot other than
- *   `layout.coordinator` or a lane whose role is `integration` or
- *   `coordinator`. This does apply to reviewer and completion reviewer
- *   slots, since Fable reviewing anything is a coordinator acting
- *   outside its lane.
+ *   its completion reviewer's model. Not raised for the integration lane
+ *   on Opus 5.5 with an Opus 5.5 completion reviewer, the standard setup
+ *   since the 2026-10-01 Opus-only ruling (the reviewer is a fresh agent).
+ * - `model-retired`: a lane's own model, its reviewer, its completion
+ *   reviewer, its fallback, or a team's review or judge model names a
+ *   retired card (catalog.js RETIRED_MODELS), typically from a saved
+ *   layout or an imported plan. The model is kept as written, never
+ *   swapped; that slot's pool and role checks are skipped. This replaces
+ *   the old `fable-in-work-slot` check, since Fable 5.1 is retired.
  * - `missing-critic`: no lane in the layout has role `critic`.
  * - `role-not-allowed`: a lane's own model, its reviewer's model, or
  *   its completion reviewer's model is not on that model card's
@@ -365,55 +391,49 @@ export function checkLayout(layout, status) {
     if (!lane) continue;
     const laneId = lane.id ?? null;
 
-    pushPoolWarnings(warnings, laneId, lane.modelId, status);
-    pushRoleWarning(warnings, laneId, lane.modelId, lane.role);
+    if (!pushRetiredWarning(warnings, laneId, lane.modelId, `lane ${laneId}`)) {
+      pushPoolWarnings(warnings, laneId, lane.modelId, status);
+      pushRoleWarning(warnings, laneId, lane.modelId, lane.role);
+    }
 
-    if (lane.modelId && FANOUT_ROLES.includes(lane.role) && isOpusOrFable(lane.modelId)) {
+    if (lane.modelId && FANOUT_ROLES.includes(lane.role) && isOpus(lane.modelId)) {
       warnings.push({
         slotId: laneId,
         code: 'fanout-on-opus-or-fable',
-        message: `${labelFor(lane.modelId)} is assigned to a ${lane.role} slot. Opus 5 and Fable should not carry fan-out work.`,
+        message: `${labelFor(lane.modelId)} is assigned to a ${lane.role} slot. It spends Claude's scarce weekly pool; the routing table puts writers and researchers on GPT-6 Luna or Gemini 3.8 Flash.`,
       });
     }
 
-    if (lane.modelId === 'fable-5-1' && lane.role !== ROLES.COORDINATOR && lane.role !== ROLES.INTEGRATION) {
-      warnings.push({
-        slotId: laneId,
-        code: 'fable-in-work-slot',
-        message: `Fable 5.1 is assigned to a ${lane.role} slot. Fable is coordinator only.`,
-      });
+    if (lane.fallback && lane.fallback.modelId) {
+      pushRetiredWarning(warnings, laneId, lane.fallback.modelId, `lane ${laneId}'s fallback`);
     }
 
     if (lane.reviewer && lane.reviewer.modelId) {
       const reviewerSlotId = `${laneId}:reviewer`;
-      pushPoolWarnings(warnings, reviewerSlotId, lane.reviewer.modelId, status);
-      pushRoleWarning(warnings, reviewerSlotId, lane.reviewer.modelId, ROLES.REVIEWER);
-      if (lane.reviewer.modelId === 'fable-5-1') {
-        warnings.push({
-          slotId: reviewerSlotId,
-          code: 'fable-in-work-slot',
-          message: `Fable 5.1 is assigned to lane ${laneId}'s reviewer slot. Fable is coordinator only.`,
-        });
+      if (!pushRetiredWarning(warnings, reviewerSlotId, lane.reviewer.modelId, `lane ${laneId}'s reviewer`)) {
+        pushPoolWarnings(warnings, reviewerSlotId, lane.reviewer.modelId, status);
+        pushRoleWarning(warnings, reviewerSlotId, lane.reviewer.modelId, ROLES.REVIEWER);
       }
     }
 
     if (lane.completionReviewer && lane.completionReviewer.modelId) {
       const completionSlotId = `${laneId}:completionReviewer`;
-      pushPoolWarnings(warnings, completionSlotId, lane.completionReviewer.modelId, status);
-      pushRoleWarning(warnings, completionSlotId, lane.completionReviewer.modelId, ROLES.REVIEWER);
-      if (lane.completionReviewer.modelId === 'fable-5-1') {
-        warnings.push({
-          slotId: completionSlotId,
-          code: 'fable-in-work-slot',
-          message: `Fable 5.1 is assigned to lane ${laneId}'s completion reviewer slot. Fable is coordinator only.`,
-        });
+      if (!pushRetiredWarning(warnings, completionSlotId, lane.completionReviewer.modelId, `lane ${laneId}'s completion reviewer`)) {
+        pushPoolWarnings(warnings, completionSlotId, lane.completionReviewer.modelId, status);
+        pushRoleWarning(warnings, completionSlotId, lane.completionReviewer.modelId, ROLES.REVIEWER);
       }
     }
 
     const graders = [];
     if (lane.reviewer && lane.reviewer.modelId) graders.push(lane.reviewer.modelId);
     if (lane.completionReviewer && lane.completionReviewer.modelId) graders.push(lane.completionReviewer.modelId);
-    if (lane.modelId && graders.includes(lane.modelId)) {
+    // Since the 2026-10-01 ruling Opus 5.5 is the only model that can
+    // coordinate, and every Claude-side review is Opus 5.5, run as a
+    // fresh read-only agent that did not write the diff. The integration
+    // lane (the coordinator merging other lanes' work) reviewed by Opus
+    // 5.5 is therefore the standard setup, not a model grading itself.
+    const integrationOnOpus = lane.role === ROLES.INTEGRATION && isOpus(lane.modelId);
+    if (lane.modelId && graders.includes(lane.modelId) && !integrationOnOpus) {
       warnings.push({
         slotId: laneId,
         code: 'writer-grades-self',
@@ -442,6 +462,14 @@ export function checkLayout(layout, status) {
         code: 'team-empty',
         message: `Team "${teamName}" has no members. Every team should contain at least one lane.`,
       });
+    }
+
+    // model-retired: a team's review or loop judge names a retired card
+    if (team.review && team.review.modelId) {
+      pushRetiredWarning(warnings, null, team.review.modelId, `team "${teamName}"'s review`, { teamId });
+    }
+    if (team.loop && team.loop.judge && team.loop.judge.modelId) {
+      pushRetiredWarning(warnings, null, team.loop.judge.modelId, `team "${teamName}"'s loop judge`, { teamId });
     }
 
     // 2. team-reviews-own-model: a team whose review model equals a member's model
@@ -540,4 +568,142 @@ export function checkLayout(layout, status) {
   }
 
   return warnings;
+}
+
+// ---------------------------------------------------------------------
+// Track-record badges (GET /api/results)
+// ---------------------------------------------------------------------
+
+/**
+ * Which `/api/results` job type a slot's role is measured against:
+ * a writer builds, a reviewer and a critic review, a researcher
+ * explores. The coordinator and the integration lane have no badge.
+ */
+export const JOB_TYPE_FOR_ROLE = Object.freeze({
+  [ROLES.WRITER]: 'build',
+  [ROLES.REVIEWER]: 'review',
+  [ROLES.CRITIC]: 'review',
+  [ROLES.RESEARCHER]: 'explore',
+});
+
+const JOB_TYPE_WORDS = Object.freeze({
+  build: 'building',
+  review: 'reviewing',
+  explore: 'exploring',
+});
+
+/** The minimum job count before a rate is shown (plan definition). */
+export const TRACK_RECORD_MIN_JOBS = 5;
+
+const EFFORT_SUFFIX_RE = /^(.*)-(low|medium|high|xhigh|max)$/;
+
+/**
+ * Reduces one `/api/results` row to `{ name, effort }` for matching: the
+ * model name lowercased, with an effort folded into the name (the usage
+ * log writes Gemini as "gemini-3.8-flash-high") split back out when the
+ * row's own `effort` field is empty.
+ */
+function rowIdentity(row, model) {
+  const raw = String(row && row.model != null ? row.model : '').trim().toLowerCase();
+  let effort = row && typeof row.effort === 'string' && row.effort ? row.effort.toLowerCase() : null;
+  if (model.resultsModels.includes(raw)) return { name: raw, effort };
+  const m = EFFORT_SUFFIX_RE.exec(raw);
+  if (m && model.resultsModels.includes(m[1])) return { name: m[1], effort: effort || m[2] };
+  return { name: raw, effort };
+}
+
+function formatPercent(n) {
+  return `${Math.round(n)}%`;
+}
+
+function formatMinutes(n) {
+  const rounded = n < 10 ? Math.round(n * 10) / 10 : Math.round(n);
+  return `${rounded} min`;
+}
+
+function formatDollars(n, isUpperBound) {
+  if (n > 0 && n < 0.01) return isUpperBound ? 'at most $0.01' : 'under $0.01';
+  return `${isUpperBound ? 'at most ' : ''}$${n.toFixed(2)}`;
+}
+
+/**
+ * The track-record badge for one model card sitting in one slot, built
+ * from a GET /api/results response (the settled shape in
+ * docs/PLAN-2026-10-RESULTS-TAB.md). Pure: no DOM, no network.
+ *
+ * Returns null (show no badge) when:
+ * - `results` is missing or not the settled shape (the API is down or
+ *   has not answered yet);
+ * - the slot's role has no job type (coordinator, integration);
+ * - the model is unknown or retired (the model-retired warning covers
+ *   a retired one, and a current card never borrows an older version's
+ *   numbers).
+ *
+ * Otherwise returns `{ state, jobType, jobs, text, title }`:
+ * - `state: 'thin'` when the matching row has fewer than 5 jobs, or no
+ *   row matches: text "Not enough data yet (n)".
+ * - `state: 'data'`: first try % (build and explore) or problems found %
+ *   (review), typical time, and dollars per finished job, "at most" when
+ *   the dollar figure is an upper bound.
+ *
+ * Row matching: the row whose model is one of the card's exact
+ * `resultsModels` names and whose effort equals the slot's effort; when
+ * no row has that effort, a row for the same model whose effort was not
+ * recorded is used and the text says so. Never a different effort.
+ */
+export function trackRecordFor(results, modelId, effort, role) {
+  const groups = results && results.helperJobs && Array.isArray(results.helperJobs.groups)
+    ? results.helperJobs.groups
+    : null;
+  if (!groups) return null;
+  const jobType = JOB_TYPE_FOR_ROLE[role];
+  if (!jobType) return null;
+  const model = findModel(modelId);
+  if (!model || model.retired) return null;
+
+  const days = results.window && Number.isFinite(results.window.days) ? results.window.days : 30;
+  const words = JOB_TYPE_WORDS[jobType];
+  const group = groups.find((g) => g && g.jobType === jobType);
+  const rows = group && Array.isArray(group.rows) ? group.rows : [];
+  const wanted = effort ? String(effort).toLowerCase() : null;
+
+  const mine = rows
+    .map((row) => ({ row, id: rowIdentity(row, model) }))
+    .filter(({ id }) => model.resultsModels.includes(id.name));
+  const byJobs = (a, b) => (Number(b.row.jobs) || 0) - (Number(a.row.jobs) || 0);
+  let pick = mine.filter(({ id }) => wanted && id.effort === wanted).sort(byJobs)[0] || null;
+  let effortUnrecorded = false;
+  if (!pick) {
+    pick = mine.filter(({ id }) => id.effort === null).sort(byJobs)[0] || null;
+    effortUnrecorded = Boolean(pick);
+  }
+
+  const effortWords = effortUnrecorded ? 'effort not recorded' : (wanted || 'any effort');
+  const jobs = pick ? Number(pick.row.jobs) || 0 : 0;
+  const title = `${model.label} ${words}, last ${days} days (${effortWords}): ${jobs} ${jobs === 1 ? 'job' : 'jobs'}`;
+
+  if (!pick || jobs < TRACK_RECORD_MIN_JOBS || pick.row.enoughData === false) {
+    return { state: 'thin', jobType, jobs, text: `Not enough data yet (${jobs})`, title };
+  }
+
+  const row = pick.row;
+  const parts = [];
+  if (jobType === 'review') {
+    parts.push(typeof row.problemsFoundPct === 'number'
+      ? `found problems ${formatPercent(row.problemsFoundPct)}`
+      : 'problems found not recorded');
+  } else {
+    parts.push(typeof row.firstTryPct === 'number'
+      ? `passed first try ${formatPercent(row.firstTryPct)}`
+      : 'first try not recorded');
+  }
+  parts.push(typeof row.medianMinutes === 'number' ? `typically ${formatMinutes(row.medianMinutes)}` : 'time not recorded');
+  if (typeof row.usdPerFinishedJob === 'number') {
+    parts.push(`${formatDollars(row.usdPerFinishedJob, row.usdIsUpperBound === true)} per finished job`);
+  } else {
+    parts.push('cost not recorded');
+  }
+  if (effortUnrecorded) parts.push('effort not recorded');
+  const text = parts.join(' · ');
+  return { state: 'data', jobType, jobs, text: text.charAt(0).toUpperCase() + text.slice(1), title };
 }

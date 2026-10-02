@@ -141,12 +141,29 @@ async function pollStatus() {
     state.status = res.json;
     clearApiError();
     renderAll();
+    await refreshTrackRecords();
   } else if (!MOCK_ENABLED) {
     // No fabricated pool data: cards keep showing "unknown" (see
     // poolBadgeInfo, which already treats a missing state.status as
     // unknown), and the failure is surfaced rather than hidden.
     showApiError('Could not load pool status from /api/status. Pool badges show "unknown" until this succeeds.');
   }
+}
+
+/** Track-record badges (Results plan, Lane 3): loads GET
+ * /api/results?days=30 into state.results at most once every five
+ * minutes, only after a successful status poll, and re-renders when the
+ * answer changed. Any failure (route missing, collector down, an
+ * unexpected shape) leaves state.results null, which shows no badge at
+ * all rather than a stale or invented number. */
+async function refreshTrackRecords(now = Date.now()) {
+  if (state.resultsCheckedAt && now - state.resultsCheckedAt < 5 * 60 * 1000) return;
+  state.resultsCheckedAt = now;
+  const res = await apiFetch('/api/results?days=30');
+  const next = res.ok && res.json && res.json.helperJobs && Array.isArray(res.json.helperJobs.groups) ? res.json : null;
+  const changed = JSON.stringify(next) !== JSON.stringify(state.results || null);
+  state.results = next;
+  if (changed) renderAll();
 }
 
 // ---------------------------------------------------------------------

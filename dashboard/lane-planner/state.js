@@ -6,7 +6,7 @@
  * assigned only in this module; other modules read them through the live
  * import binding.
  */
-import { MODELS, DEFAULTS } from './catalog.js';
+import { MODELS, DEFAULTS, TEAM_DEFAULTS, findModel } from './catalog.js';
 import { makeTeam } from './teams.js';
 import { todayStamp } from './util.js';
 
@@ -35,13 +35,13 @@ function makeSlot(role) {
 }
 
 function coordinatorModels() {
-  return MODELS.filter((m) => m.coordinatorOnly);
+  return MODELS.filter((m) => m.allowedRoles.includes('coordinator'));
 }
 function nonCoordinatorModels() {
   return MODELS.filter((m) => !m.coordinatorOnly);
 }
 function modelById(id) {
-  return MODELS.find((m) => m.id === id) || null;
+  return findModel(id);
 }
 function defaultEffortFor(model) {
   if (!model) return 'high';
@@ -62,7 +62,7 @@ function runtimeLabelForModelId(modelId) {
   return 'Claude';
 }
 
-const defaultCoordinator = coordinatorModels()[0] || { id: 'fable-5-1', efforts: ['high'] };
+const defaultCoordinator = coordinatorModels()[0] || { id: DEFAULTS.coordinator.modelId, efforts: ['high'] };
 
 state = {
   title: 'Lane Planner',
@@ -85,7 +85,7 @@ state = {
       name: 'All lanes',
       mandate: '',
       members: ['L0', 'L1'],
-      review: { modelId: 'sonnet-5', effort: 'high' },
+      review: { ...TEAM_DEFAULTS.review },
       loop: { maxRounds: 3, judge: null, stopOn: null },
       handsTo: ['integration'],
       dependsOn: [],

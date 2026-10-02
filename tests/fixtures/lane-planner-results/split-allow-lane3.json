@@ -1,0 +1,111 @@
+{
+  "note": "Lane 3 of docs/PLAN-2026-10-RESULTS-TAB.md: the deliberate behavior changes this lane made to Lane Planner split modules, in the same format as scripts/check-lane-planner-split.allow.json. Lane 3 does not own that file, so tests/lane-planner-split-checker.test.js merges these entries with it. At integration, move these entries into scripts/check-lane-planner-split.allow.json and delete this file.",
+  "substitutions": [
+    {
+      "name": "coordinatorModels",
+      "from": "return MODELS.filter((m) => m.coordinatorOnly);",
+      "to": "return MODELS.filter((m) => m.allowedRoles.includes('coordinator'));",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges): Fable 5.1, the only coordinator-only card, is retired; Opus 5.5 carries the coordinator role, so the coordinator picker lists every current card allowed to coordinate."
+    },
+    {
+      "name": "modelById",
+      "from": "return MODELS.find((m) => m.id === id) || null;",
+      "to": "return findModel(id);",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges): MODELS now holds only current cards; findModel also resolves retired ones, so a saved or imported plan that names a retired model shows its old name instead of a bare id."
+    },
+    {
+      "name": "defaultCoordinator",
+      "from": "{ id: 'fable-5-1', efforts: ['high'] }",
+      "to": "{ id: DEFAULTS.coordinator.modelId, efforts: ['high'] }",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges): the last-resort default coordinator was the retired Fable 5.1; it now reads the catalog default (Opus 5.5)."
+    },
+    {
+      "name": "state = { title: 'Lane Planner', planId: `${todayStamp()}-lane-planner`, planIdE",
+      "from": "review: { modelId: 'sonnet-5', effort: 'high' },",
+      "to": "review: { ...TEAM_DEFAULTS.review },",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges): the starting team review was the retired Sonnet 5; it now reads the catalog team default (Opus 5.5)."
+    },
+    {
+      "name": "renderReviewerBlock",
+      "from": "inner.appendChild(el('div', { class: 'lp-slot__model', text: model ? model.label : current.modelId }));",
+      "to": "inner.appendChild(el('div', { class: 'lp-slot__model', text: model ? modelDisplayLabel(model) : current.modelId }));\n    renderTrackRecord(inner, current.modelId, current.effort, 'reviewer');",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges): a retired reviewer model shows \"(retired)\" after its name, and a current one shows its track-record badge."
+    },
+    {
+      "name": "renderSlot",
+      "from": "el('span', { class: 'lp-slot__model', text: model ? model.label : slot.assigned.modelId }),",
+      "to": "el('span', { class: 'lp-slot__model', text: model ? modelDisplayLabel(model) : slot.assigned.modelId }),",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges): a retired model in a slot shows \"(retired)\" after its name."
+    },
+    {
+      "name": "renderSlot",
+      "from": "container.appendChild(head);\n",
+      "to": "container.appendChild(head);\n  renderTrackRecord(container, slot.assigned.modelId, slot.assigned.effort, role);\n",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges): each filled slot shows the track-record badge for its role."
+    },
+    {
+      "name": "renderSlot",
+      "from": "...nonCoordinatorModels().map((m) => el('option', {",
+      "to": "...pickerModels(slot.assigned.fallback && slot.assigned.fallback.modelId).map((m) => el('option', {",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges): the fallback picker offers current cards, plus the slot's own fallback when that is retired, so it is never silently shown as a different model."
+    },
+    {
+      "name": "renderSlot",
+      "from": "text: m.label,",
+      "to": "text: modelDisplayLabel(m),",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges): a retired fallback option reads \"(retired)\"."
+    },
+    {
+      "name": "renderIntegrationColumn",
+      "from": "coordinatorModels().map((m) => el('option', { value: m.id, selected: m.id === state.coordinatorModelId ? true : undefined, text: m.label }))",
+      "to": "pickerModels(state.coordinatorModelId, 'coordinator').map((m) => el('option', { value: m.id, selected: m.id === state.coordinatorModelId ? true : undefined, text: modelDisplayLabel(m) }))",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges): the coordinator picker keeps a loaded plan's retired coordinator visible and selected, marked \"(retired)\"."
+    },
+    {
+      "name": "renderIntegrationColumn",
+      "from": "text: coordModel ? coordModel.label : state.coordinatorModelId",
+      "to": "text: coordModel ? modelDisplayLabel(coordModel) : state.coordinatorModelId",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges): a retired coordinator reads \"(retired)\"."
+    },
+    {
+      "name": "renderTeamsStrip",
+      "from": "...MODELS.map((m) => el('option', {\n        value: m.id,\n        selected: currentReviewModel === m.id",
+      "to": "...pickerModels(currentReviewModel).map((m) => el('option', {\n        value: m.id,\n        selected: currentReviewModel === m.id",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges): the team review picker keeps a retired choice visible instead of silently showing another model."
+    },
+    {
+      "name": "renderTeamsStrip",
+      "from": "...MODELS.map((m) => el('option', {\n        value: m.id,\n        selected: currentJudgeModel === m.id",
+      "to": "...pickerModels(currentJudgeModel).map((m) => el('option', {\n        value: m.id,\n        selected: currentJudgeModel === m.id",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges): the loop judge picker keeps a retired choice visible instead of silently showing another model."
+    },
+    {
+      "name": "renderTeamsStrip",
+      "from": "text: m.label,",
+      "to": "text: modelDisplayLabel(m),",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges): retired team review and judge options read \"(retired)\"."
+    },
+    {
+      "name": "pollStatus",
+      "from": "clearApiError();\n    renderAll();\n",
+      "to": "clearApiError();\n    renderAll();\n    await refreshTrackRecords();\n",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges): after a successful status poll, load the track records from GET /api/results (at most every five minutes). A failed status poll never reaches it, so the recorded load-time effects are unchanged."
+    },
+    {
+      "name": "findModelByLabelOrId",
+      "from": "return MODELS.find((m) =>",
+      "to": "return ALL_MODELS.find((m) => m.id.toLowerCase() === norm || m.label.toLowerCase() === norm) || MODELS.find((m) =>",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges): the stand-in plan parser first matches a label or id exactly against every card, retired ones included, so \"Opus 5\" stays the retired Opus 5 instead of being silently read as Opus 5.5 by the prefix match."
+    }
+  ],
+  "added": [
+    {
+      "name": "renderTrackRecord",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges): renders one slot's track-record badge (slot.js)."
+    },
+    {
+      "name": "refreshTrackRecords",
+      "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges): loads GET /api/results?days=30 into state.results; any failure means no badge (app.js)."
+    }
+  ]
+}

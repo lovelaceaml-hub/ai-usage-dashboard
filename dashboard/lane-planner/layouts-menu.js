@@ -10,7 +10,7 @@
  * and must not read an app.js or board.js binding while it loads, only
  * inside a function.
  */
-import { MODELS, DEFAULTS, PRESETS } from './catalog.js';
+import { ALL_MODELS, MODELS, DEFAULTS, PRESETS } from './catalog.js';
 import * as generatorMod from './generator.js';
 import { promptDialog, confirmDialog } from './dialogs.js';
 import { makeTeam, migrateLayout, parsePlanTeams } from './teams.js';
@@ -137,7 +137,7 @@ function applySavedLayout(layout) {
 function findModelByLabelOrId(raw) {
   const norm = String(raw || '').toLowerCase().trim();
   if (!norm) return null;
-  return MODELS.find((m) =>
+  return ALL_MODELS.find((m) => m.id.toLowerCase() === norm || m.label.toLowerCase() === norm) || MODELS.find((m) =>
     m.id.toLowerCase() === norm ||
     m.label.toLowerCase() === norm ||
     m.label.toLowerCase().startsWith(norm) ||

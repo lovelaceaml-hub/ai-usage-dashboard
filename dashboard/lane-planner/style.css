@@ -722,6 +722,23 @@ a { color: var(--accent); }
   color: var(--ink-muted);
 }
 
+.lp-slot__record {
+  display: block;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  color: var(--ink);
+  background: var(--teal-soft);
+  border-radius: var(--radius-sm);
+  padding: 4px 8px;
+  margin: var(--space-1) 0;
+  overflow-wrap: anywhere;
+}
+.lp-slot__record[data-state="thin"] {
+  background: var(--surface-2);
+  color: var(--ink-muted);
+}
+.lp-slot__record-label { font-weight: 600; }
+
 .lp-live-region {
   position: absolute;
   width: 1px;
