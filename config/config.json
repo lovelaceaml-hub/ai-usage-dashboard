@@ -40,29 +40,34 @@
     "antigravity": { "enabled": true, "staleAfterMin": 30 }
   },
   "modelWeights": {
-    "comment": "Estimates of how heavily each model counts against subscription limits, relative to a baseline of 1.0. Tunable without code changes.",
+    "comment": "Estimates of how heavily each model counts against subscription limits, relative to a baseline of 1.0. Keys match model ids by case-insensitive substring, first match wins. Current models: claude-opus-5-5, gpt-6-luna, gpt-6-sol, gpt-6-astra, gemini-3.8-flash. The family keys after them (fable, sonnet, haiku, mini, pro) are retired models kept only so past usage keeps its weight. Tunable without code changes.",
     "claude": {
-      "fable": 5.0,
+      "claude-opus-5-5": 5.0,
       "opus": 5.0,
+      "fable": 5.0,
       "sonnet": 1.0,
       "haiku": 0.25,
       "default": 1.0
     },
     "codex": {
-      "default": 1.0,
-      "mini": 0.25
+      "gpt-6-astra": 1.0,
+      "gpt-6-sol": 1.0,
+      "gpt-6-luna": 1.0,
+      "mini": 0.25,
+      "default": 1.0
     },
     "gemini": {
+      "gemini-3.8-flash": 0.5,
       "flash": 0.5,
       "pro": 1.0,
       "default": 1.0
     }
   },
   "modelLadders": {
-    "comment": "Advisor tier -> representative model per provider (T1 cheapest adequate, T2 middle, T3 top).",
-    "claude": { "T1": "haiku", "T2": "sonnet", "T3": "opus" },
-    "codex": { "T1": "mini", "T2": "standard", "T3": "sol" },
-    "gemini": { "T1": "flash", "T2": "pro", "T3": "pro" }
+    "comment": "Advisor tier -> model per provider (T1 light, T2 moderate, T3 heavy). Claude is Opus 5.5 at every tier (2026-10-01 ruling: the Advisor suggests lower effort or another tool, never a smaller Claude model). Codex follows the routing table: gpt-6-luna implements, gpt-6-sol reviews, gpt-6-astra is the top model.",
+    "claude": { "T1": "claude-opus-5-5", "T2": "claude-opus-5-5", "T3": "claude-opus-5-5" },
+    "codex": { "T1": "gpt-6-luna", "T2": "gpt-6-sol", "T3": "gpt-6-astra" },
+    "gemini": { "T1": "gemini-3.8-flash", "T2": "gemini-3.8-flash", "T3": "gemini-3.8-flash" }
   },
   "providerPeakWindows": {
     "comment": "Intentionally empty. Anthropic removed peak-hour quota reductions on 2026-05-06, so a token at 6 AM currently counts the same as one at midnight and there is nothing to shade. If a provider ever reintroduces time-of-day throttling, fill in e.g. {\"claude\":[{\"days\":[1,2,3,4,5],\"startHour\":5,\"endHour\":11,\"note\":\"weekday peak\"}]} (days: 0=Sun..6=Sat; hours: local 0-23) and the peak-hours heatmap will shade those windows with zero code changes."

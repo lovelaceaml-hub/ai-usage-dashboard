@@ -397,7 +397,9 @@ function buildSessions(db, days, limit) {
         reasons,
         weighted_used: weightedUsed,
         savings_weighted: savingsWeighted,
-        right_sized: savingsWeighted === 0,
+        // No advice: the recommendation is the model that ran, or Opus 5.5 for a
+        // Claude session (effort and tool advice name something else).
+        right_sized: r.recommended_model === r.actual_model || r.recommended_model === 'claude-opus-5-5',
       };
     }
 
