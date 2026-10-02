@@ -31,7 +31,7 @@ Coordinator: Claude Opus 5.5 · high (this chat)
 | claude-config | /Users/anthony/.claude | main | 1adcf45 |
 | claude-skills | /Users/anthony/.claude/skills | main | e08639e |
 | projects-index | /Users/anthony/Projects | main | b6a73ea (only scripts/weekly_report.py in scope) |
-| L3 | Lane Planner models and track-record badges | landed | opus-5.5 | /Users/anthony/.claude/worktrees/2026-10-results-tab/L3 | opus-5.5 on landing | none |
+| L3 | Lane Planner models and track-record badges | merged | opus-5.5 | /Users/anthony/.claude/worktrees/2026-10-results-tab/L3 | opus-5.5 on landing | none |
 | claude-config | /Users/anthony/.claude | main | 1adcf45 |
 | claude-skills | /Users/anthony/.claude/skills | main | e08639e |
 | projects-index | /Users/anthony/Projects | main | b6a73ea (only scripts/weekly_report.py in scope) |
@@ -39,7 +39,7 @@ Coordinator: Claude Opus 5.5 · high (this chat)
 | claude-config | /Users/anthony/.claude | main | 1adcf45 |
 | claude-skills | /Users/anthony/.claude/skills | main | e08639e |
 | projects-index | /Users/anthony/Projects | main | b6a73ea (only scripts/weekly_report.py in scope) |
-| L5 | Complete logging going forward | landed | opus-5.5 | /Users/anthony/.claude/worktrees/2026-10-results-tab/L5-config + /Users/anthony/.claude/worktrees/2026-10-results-tab/L5-skills | opus-5.5 on landing | none |
+| L5 | Complete logging going forward | reviewed | opus-5.5 | /Users/anthony/.claude/worktrees/2026-10-results-tab/L5-config + /Users/anthony/.claude/worktrees/2026-10-results-tab/L5-skills | opus-5.5 on landing | none |
 | claude-config | /Users/anthony/.claude | main | 1adcf45 |
 | claude-skills | /Users/anthony/.claude/skills | main | e08639e |
 | projects-index | /Users/anthony/Projects | main | b6a73ea (only scripts/weekly_report.py in scope) |
@@ -64,7 +64,7 @@ Coordinator: Claude Opus 5.5 · high (this chat)
 <!-- lane: L0 state: landed model: opus-5.5 worktree: none review: none updated: 2026-10-02T13:33Z -->
 <!-- lane: L1 state: landed model: opus-5.5 worktree: /Users/anthony/.claude/worktrees/2026-10-results-tab/L1 review: opus-5.5 on landing updated: 2026-10-02T13:47Z -->
 <!-- lane: L2 state: merged model: opus-5.5 worktree: /Users/anthony/.claude/worktrees/2026-10-results-tab/L2 review: opus-5.5 on landing updated: 2026-10-02T13:55Z -->
-<!-- lane: L3 state: landed model: opus-5.5 worktree: /Users/anthony/.claude/worktrees/2026-10-results-tab/L3 review: opus-5.5 on landing updated: 2026-10-02T13:51Z -->
+<!-- lane: L3 state: merged model: opus-5.5 worktree: /Users/anthony/.claude/worktrees/2026-10-results-tab/L3 review: opus-5.5 on landing updated: 2026-10-02T14:07Z -->
 <!-- lane: L4 state: merged model: opus-5.5 worktree: /Users/anthony/.claude/worktrees/2026-10-results-tab/L4 review: opus-5.5 on landing updated: 2026-10-02T13:55Z -->
-<!-- lane: L5 state: landed model: opus-5.5 worktree: /Users/anthony/.claude/worktrees/2026-10-results-tab/L5-config + /Users/anthony/.claude/worktrees/2026-10-results-tab/L5-skills review: opus-5.5 on landing updated: 2026-10-02T13:47Z -->
+<!-- lane: L5 state: reviewed model: opus-5.5 worktree: /Users/anthony/.claude/worktrees/2026-10-results-tab/L5-config + /Users/anthony/.claude/worktrees/2026-10-results-tab/L5-skills review: opus-5.5 on landing updated: 2026-10-02T13:56Z -->
 <!-- lane: L6 state: planned model: opus-5.5 worktree: shared review: opus-5.5 controller + independent updated: 2026-10-02T13:26Z -->
