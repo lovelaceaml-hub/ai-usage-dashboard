@@ -30,7 +30,8 @@ export const DEFAULT_DAYS = 30;
 /**
  * Results are recomputed at most once every 10 minutes per distinct query
  * (saving prices clears the cache at once). A cold 90-day computation can
- * hold the collector's single thread for several seconds on live data, and
+ * hold the collector's single thread for a few seconds on live data (the
+ * collector runs at macOS background priority), and
  * the Lane Planner asks for the 30-day results every 5 minutes, so a short
  * cache would pay that cost on nearly every badge refresh.
  */

@@ -251,8 +251,14 @@ Provisional completion-review baselines, to be confirmed by the first implementa
   - Also: sub-cent costs now read "under $0.01", and the manual's upper-bound wording is corrected.
   - After the fix: suite 917 pass. Live cold timings were 7 days 1.5 s, 30 days 2.2 s and 90 days 6.9 s; cached 0.01 s.
   - No credentials or PHI in any diff (reviewer scan).
-  - Open: a faster 90-day query (likely a covering index on usage_events) is a follow-up.
+  - Open: a faster 90-day query (likely a covering index on usage_events) is a follow-up. Done 2026-10-02, see the next entry.
   - The live `~/.codex/config.toml` still trusts two deleted folders, so the live audit warns. This is Anthony's settings file.
+- 2026-10-02, follow-up: faster cold requests (Opus 5.5, one chat).
+  - New covering index `idx_events_results` on usage_events (provider, session_id, model, is_subagent, substr(ts, 1, 13), ts, input, output, cache_creation), added through `schema.sql`; `computeChats` reads it with `INDEXED BY`, so the 90-day query streams the index with no table lookups and no sort (about 0.1 s instead of about 1.3 s on a copy).
+  - Proof: full JSON (body and debug month totals) for 7, 30 and 90 days byte-identical before and after on a copy of `data/usage.db`, with the same ledger, prices and clock.
+  - Live cold 90 days: 6.4 s before, 1.8 to 3.5 s after; 30 days 2.3 s to about 1 s. Each fresh computation now logs its time.
+  - The rest of the gap to 1 s is the LaunchAgent's `ProcessType` `Background`: the same computation is about 0.2 s at normal priority. Changing it is Anthony's call.
+  - Checks: suite 918 pass, `node --check` on changed files, `quick_check` ok.
 
 ## Decisions log
 
