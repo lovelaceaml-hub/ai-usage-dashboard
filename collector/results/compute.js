@@ -889,10 +889,13 @@ function computeChats({ db, config, fromMs, nowMs, allRows, monthDenominator, bu
   const threadIds = new Set(allRows.map((r) => r.threadId).filter(Boolean));
   // Grouped by UTC hour so the SQL stays cheap; the local month is worked out
   // here (whole-hour time zones map each UTC hour to one local month).
+  // idx_events_results holds these columns in this GROUP BY order, so SQLite
+  // streams it without a table lookup or sort (about 0.1 s for 90 days
+  // instead of several seconds); the planner does not choose it unaided.
   const events = db.prepare(
     `SELECT provider, session_id, model, is_subagent, substr(ts, 1, 13) AS h,
             SUM(input) AS i, SUM(output) AS o, SUM(cache_creation) AS c
-       FROM usage_events
+       FROM usage_events INDEXED BY idx_events_results
       WHERE provider IN ('claude', 'codex') AND ts >= ? AND ts <= ?
       GROUP BY provider, session_id, model, is_subagent, h`
   ).all(new Date(fromMs).toISOString(), new Date(nowMs).toISOString());

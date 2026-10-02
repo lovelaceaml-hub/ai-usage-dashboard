@@ -23,6 +23,12 @@ CREATE INDEX IF NOT EXISTS idx_events_ts ON usage_events (ts);
 CREATE INDEX IF NOT EXISTS idx_events_provider_ts ON usage_events (provider, ts);
 CREATE INDEX IF NOT EXISTS idx_events_session ON usage_events (session_id);
 CREATE INDEX IF NOT EXISTS idx_events_provider_model ON usage_events (provider, model);
+-- Results tab chats (collector/results/compute.js computeChats): rows in the
+-- exact GROUP BY order (provider, session, model, subagent flag, UTC hour) and
+-- carrying every column the query reads, so a 90-day request streams this
+-- index instead of sorting about 400k table rows. Queried with INDEXED BY.
+CREATE INDEX IF NOT EXISTS idx_events_results ON usage_events
+  (provider, session_id, model, is_subagent, substr(ts, 1, 13), ts, input, output, cache_creation);
 
 -- One row per completed provider turn/message. Token usage stays in
 -- usage_events because Codex streams it in multiple deltas; this table keeps

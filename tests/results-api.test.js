@@ -407,3 +407,19 @@ test('ledger: "not-recorded" effort counts as not recorded and "not-recorded" mo
   assert.deepEqual(efforts.sort((a, b) => String(a).localeCompare(String(b))), ['all', null]);
   assert.equal(group(body, 'build').rows.some((r) => r.model === 'not-recorded'), false);
 });
+
+test('chats query streams idx_events_results: covering, no sort', () => {
+  withDb({ seed: false }, (db) => {
+    const plan = db.prepare(
+      `EXPLAIN QUERY PLAN
+       SELECT provider, session_id, model, is_subagent, substr(ts, 1, 13) AS h,
+              SUM(input) AS i, SUM(output) AS o, SUM(cache_creation) AS c
+         FROM usage_events INDEXED BY idx_events_results
+        WHERE provider IN ('claude', 'codex') AND ts >= ? AND ts <= ?
+        GROUP BY provider, session_id, model, is_subagent, h`
+    ).all('2026-01-01T00:00:00.000Z', '2026-12-31T00:00:00.000Z').map((r) => String(r.detail));
+    assert.ok(plan.some((d) => d.includes('COVERING INDEX idx_events_results')), plan.join(' | '));
+    assert.ok(!plan.some((d) => d.includes('TEMP B-TREE')), plan.join(' | '));
+    assert.match(fs.readFileSync(new URL('../collector/results/compute.js', import.meta.url), 'utf8'), /FROM usage_events INDEXED BY idx_events_results/);
+  });
+});
