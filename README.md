@@ -13,7 +13,7 @@
   - [Data Sources](docs/DATA-SOURCES.md) — where every dashboard number comes from
   - [Status Contract](docs/STATUS-CONTRACT.md) — the exact shape of status.json, for the Swift app and dashboard to stay in sync
   - [UI Quality Report](docs/UI-QUALITY-REPORT.md) — latest desktop, phone, accessibility, and performance verification
-  - Active plan: [Results tab](docs/PLAN-2026-10-RESULTS-TAB.md), approved 2026-10-01, not started: a Results tab (success, time and cost per model and effort), Lane Planner track-record badges and current models, Advisor under the Opus-only ruling, and complete helper logging.
+  - Latest plan: [Results tab](docs/PLAN-2026-10-RESULTS-TAB.md), complete and live 2026-10-02 ([run tree](docs/runs/2026-10-results-tab/INDEX.md)): a Results tab (success, time and cost per model and effort), Lane Planner track-record badges and current models, Advisor under the Opus 5.5 only ruling, and complete helper logging. No active plan.
   - Earlier plans, all complete: the [usage accuracy and whole-app review](docs/PLAN-2026-08-USAGE-ACCURACY-REVIEW.md) (2026-08-21, with Antigravity follow-ups on 2026-09-03), the [Lane Planner app.js split](docs/PLAN-2026-09-LANE-PLANNER-SPLIT.md) (2026-09-22) and the [board.js split](docs/PLAN-2026-09-BOARD-JS-SPLIT.md) (2026-09-22)
   - [Lane Planner plan](file:///Users/anthony/Projects/docs/PLAN-lane-planner.md): the plan behind the Lane Planner page below
   - [Lane Planner follow-up plan](file:///Users/anthony/Projects/docs/PLAN-lane-planner-followups.md) and [wave 2 plan](file:///Users/anthony/Projects/docs/PLAN-lane-planner-wave2.md): the two waves that added work orders, plan import, the lane countdown, the fallback swap, and the run view
@@ -21,6 +21,7 @@
   - [Pool Reset Rule plan](file:///Users/anthony/Projects/docs/PLAN-pool-reset-rule.md): tells a lapsed pool window apart from an unreadable one, so a genuinely empty bucket stops reading unknown. Ships before wave 3, since both own rules.js. Shipped 2026-09-07: a lapsed window on a fresh provider entry now reads 0 percent (reset) instead of unknown. Lane L4's commit the same day (collector/providers/claude.js) adds a 15-minute retry to the collector's Claude login lookup, with neutral mid-refresh wording that gives way to the normal sign-in alert after an hour, or sooner once the refresh helper confirms the login is gone.
   - [Original plan](docs/PLAN.md) — historical original build plan, now superseded
   - [All documents →](docs/)
+- **Results tab:** http://127.0.0.1:8990/#results (Mac) · https://anthonys-macbook-pro.tailb0b3c2.ts.net:8990/#results (Phone). See the [User Manual](docs/USER-MANUAL.md#results).
 - **Lane Planner:** http://127.0.0.1:8990/lane-planner (Mac) · https://anthonys-macbook-pro.tailb0b3c2.ts.net:8990/lane-planner (Phone via Tailscale). See the [User Manual](docs/USER-MANUAL.md#lane-planner).
 
 A Mac menu bar widget + local dashboard that shows Anthony everything about his AI

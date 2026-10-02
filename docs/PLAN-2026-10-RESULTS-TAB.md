@@ -85,7 +85,7 @@ Agents: none
 Reviewers: none (this lane is the reviewer)
 Hygiene: none
 
-Brief: argue against this plan file. All material objections, severity-ranked, with evidence for each; approval is not an allowed output. Focus: the cost and weekly-limit formulas, double counting between sections, privacy of work projects on a phone-reachable page, the agy JSON switch in Lane 5, Lane Planner saved plans that name retired models, and anything too ambiguous for Luna. Findings go to Lane 6, which records each as accepted (plan or code changes) or rejected (with a reason) in the Decisions log. A finding that needs a new choice from Anthony goes to him.
+Brief: argue against this plan file. All material objections, severity-ranked, with evidence for each; approval is not an allowed output. Focus: the cost and weekly-limit formulas, double counting between sections, privacy of work projects on a phone-reachable page, the agy JSON switch in Lane 5, Lane Planner saved plans that name retired models, and anything too ambiguous for a fresh executor. Findings go to Lane 6, which records each as accepted (plan or code changes) or rejected (with a reason) in the Decisions log. A finding that needs a new choice from Anthony goes to him.
 
 ### Lane 1: Results data and API
 Setup: frontier · high (fallback: balanced · high) · Lane: Codex · Review: controller
@@ -225,6 +225,26 @@ Provisional completion-review baselines, to be confirmed by the first implementa
 - 2026-10-02, Claude Opus 5.5 coordinator: Parallel run launched. Confirmed baselines immediately before the first edit: dashboard 3b88c7b (only plan commits since a477b85), `/Users/anthony/.claude` 1adcf45, `/Users/anthony/.claude/skills` e08639e (another session committed after 151eb2f; clean), Projects index b6a73ea. Untracked `.agents/` and `.claude/settings.json` remain out of scope. Worktrees under `/Users/anthony/.claude/worktrees/2026-10-results-tab/`, branches `lane/2026-10-results-tab/<lane>`. Pool preflight: Codex primary 88% (resets 2026-10-04 06:18 UTC), Claude seven_day 3%, Gemini 0%.
 - 2026-10-02, lane change by Anthony's explicit override: every lane (Lane 0 critic and Lanes 1 to 5 writers) runs on Claude Opus 5.5 · high instead of Codex. His words: "why is it relying on codex? ive stated multiple times to use opus 5.5". Reviews stay Opus 5.5 · high, each a fresh read-only agent that did not write the diff.
 - 2026-10-02, Lane 0 critique landed (Opus 5.5): 17 findings, rulings in `docs/runs/2026-10-results-tab/decisions/2026-10-02-lane0-rulings.md`, relayed to the running lanes. Anthony's answer on C5 (privacy): "dont hide anything". Work projects are shown by name on every tab, overriding this plan's "Privacy" definition and Lane 1 acceptance 3.
+- 2026-10-02, landing reviews (each a fresh Opus 5.5, read-only) and corrections:
+  - L2 (3 findings, fixed, confirmed by the coordinator).
+  - L4 (2 findings, fixed).
+  - L5 (3 findings plus the transcript double count, fixed).
+  - L3 (3 medium, fixed with Anthony's baseline approval).
+  - L1 (4 material findings, fixed, then a confirmation review; its one remaining finding was fixed by the coordinator in 732c487).
+- 2026-10-02, merges.
+  - Dashboard: L2 and L4 at f798aa6 and ebc9cff (main before was 8097e76), L3 at 64d57d6 (main before was 951953b), L1 at 5629e34 (main before was b58cbb1).
+  - `/Users/anthony/.claude`: L5 at 0cbc625 (before 3abb6c0), including the audit trust-list fix 367db0c.
+  - `/Users/anthony/.claude/skills`: L5 at 04f37a2 (before 3c41162), then the agy guide update 803b824.
+  - Projects index: weekly report link 2bf24e5 and index line f4c904c.
+  - Rollback per repo: `git revert -m 1 <merge commit>`.
+- 2026-10-02, release (straight replace): collector restarted with `launchctl kickstart -k gui/$UID/com.anthony.ai-usage-collector`. Checks:
+  - Full suite 916 pass, 0 fail. `lane-launch.mjs --check` 137 OK, `pool-preflight.mjs --check` 57 OK, `test-ledger-from-transcript.sh` 14 pass, `test-audit.sh` passed.
+  - Split checker OK; journeys 7 of 7 and 10 of 10 against the new baseline. Database `quick_check` ok.
+  - Live: `/api/results` returns 200. The row "Exploring / Haiku 4.5 / all efforts" was hand-checked against the ledger: 74 jobs, 73 first try, median 2.0 min, matching. Two more rows were hand-checked by the Lane 1 reviewer.
+  - The Results tab renders on desktop and at 375 px with no console errors and no sideways scroll.
+  - Advisor: rules version `opus-only-2026-10-02`, 0 smaller-Claude recommendations.
+  - Lane Planner tray: Opus 5.5, GPT-6 Luna, Sol and Astra, and Gemini 3.8 Flash only.
+- 2026-10-02, ledger rows added for all 12 Opus 5.5 agents in this run (section `2026-10-results-tab/<lane>`).
 
 ## Decisions log
 
@@ -240,8 +260,24 @@ Interview of 2026-10-01 (planning chat, Claude Opus 5.5). Gate phrase: "I'm read
 | 6 | Advisor | Effort advice plus right-tool advice; never a smaller Claude model |
 | 7 | Missing data | Fix logging going forward; past gaps shown as "not recorded", never estimated |
 
-Defaults stated at the gate and accepted: work projects hidden as in the weekly report; 5-job minimum before a rate shows; straight replace release; Codex builds and Opus 5.5 reviews per the routing table; start after the Codex refill; one weekly-report line linking to the tab.
+Defaults stated at the gate and accepted: work projects hidden as in the weekly report; 5-job minimum before a rate shows; straight replace release; Codex builds and Opus 5.5 reviews per the routing table (superseded 2026-10-02: Opus 5.5 built every lane, see the Build log); start after the Codex refill (superseded: started 2026-10-02 on Opus 5.5); one weekly-report line linking to the tab.
 
 Pushback recorded, Anthony proceeded: badges will be thin for current models for a few weeks and never borrow older versions' numbers; Gemini dollar figures are an upper bound because Antigravity reports no per-chat usage; weekly-limit share per job is an estimate labeled "about".
 
-Plan-attack resolutions: appended here by Lane 6.
+Plan-attack resolutions (Lane 6, 2026-10-02). Full table: `docs/runs/2026-10-results-tab/decisions/2026-10-02-lane0-rulings.md`.
+
+- C1 to C4 and C6 to C17: accepted and done as ruled there. C17's stale wording is fixed in this file.
+- C5 (privacy): rejected by Anthony, "dont hide anything". No project is hidden on any tab. This overrides the "Privacy" definition above and Lane 1 acceptance 3.
+- Found by the landing reviews and fixed before release:
+  - The current month's price is prorated by the share of the month gone.
+  - Claude helper usage is taken from the dashboard's own subagent records, because the log over-counted about 1.75x. The log writer is fixed going forward.
+  - Codex resumes count only what each run adds.
+  - agy rows' cache reads are handled.
+  - Rows shifted one column are malformed.
+  - Chats' weekly share is a per-week average.
+  - The badge falls back to the "all efforts" record when one effort has under 5 jobs.
+  - Opus 5.5 writing with a fresh Opus 5.5 reviewer is not flagged.
+  - The Advisor keeps Claude building work on Opus 5.5 and never moves writing people read off Claude.
+  - pool-preflight refuses retired models.
+- Lane Planner reference screenshots: a new dated set at `docs/runs/2026-10-results-tab/baseline/fixed/`, approved by Anthony ("Save new reference, keep old"). The September set is kept as history.
+- Antigravity read permission: Anthony said "it can read all". Claude Code's safety check refused the coordinator's edit to `~/.gemini/antigravity-cli/settings.json`, so it is left for Anthony.

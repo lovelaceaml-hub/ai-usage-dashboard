@@ -142,7 +142,7 @@ bottom right rather than getting stranded off-screen.
 ## The dashboard, tab by tab
 
 Clicking "Open Dashboard" opens a page in your browser at `http://127.0.0.1:8990` (this
-address only works on this Mac — it's not a public website). Across the top are six
+address only works on this Mac — it's not a public website). Across the top are seven
 tabs:
 
 ### Overview
@@ -219,13 +219,58 @@ charge more for using them at certain hours).
 
 ### Advisor
 
-This tab looks back at your recent Claude and Codex sessions and tells you, in plain
-language, whether a cheaper/lighter model would likely have done the same job just as
-well — for example, flagging a session where a lightweight task ran on an expensive
-model. It shows a headline for the current week, a short list of the best opportunities
-to save usage, a table of recent sessions with a verdict on each, and (once available) a
-report from last week. This only looks at your own local session history — nothing is
-sent anywhere.
+This tab looks back at your recent Claude and Codex sessions and says, in plain
+language, whether a session could have used **lower effort or a better-suited tool**.
+Since 2026-10-02 it follows your "Opus 5.5 only" rule: it never suggests a smaller
+Claude model. For a Claude session it can suggest only two things: running Opus 5.5 at a
+lower effort when the work was light, or handing simple mechanical or searching work to
+the tool the routing table names for it (Gemini 3.8 Flash). Building work run from
+Claude stays on Opus 5.5, and it never suggests moving writing people will read
+(transcripts, recaps, church writing) off Claude. Codex advice uses the GPT-6 models
+(Luna, Sol, Astra). The History tab uses the same verdicts ("Lower Effort",
+"Better-Suited Tool"). Everything is worked out from your own local session history;
+nothing is sent anywhere.
+
+### Results
+
+Results answers "how well does each model actually do its jobs, and what does it cost
+me?" Pick 7, 30 or 90 days at the top, and optionally one project.
+
+**Helper jobs** are the helper runs recorded in the usage log
+(`/Users/anthony/Projects/docs/orchestrator-ledger.csv`), grouped by kind of job
+(Building, Reviewing, Exploring, Writing docs, Other), then by model and effort:
+
+- **Jobs:** how many runs. A retried job counts once per attempt.
+- **First try:** the share of jobs that passed on their first attempt. For
+  **Reviewing** this column is **Problems found** instead, because a reviewer that
+  rejects work is doing its job, not failing.
+- **Typical time:** the middle run time (half the runs were quicker, half slower).
+- **Cost per finished job:** your monthly plan price shared out by how much of that
+  month's usage each job took, then divided by finished jobs.
+- **Weekly limit per job:** about how much of one week's limit a job uses.
+- The row marked **all efforts** adds up every effort level for that model.
+
+**Everyday chats** are your normal Claude and Codex sessions, per model: how many
+sessions, typical length, cost, and about how much of a week's limit they use on
+average. Helper runs are taken out of this section so nothing is counted twice. The
+project filter only applies to helper jobs. Antigravity does not report per-chat
+usage, so it has no chat row.
+
+**Your plan prices** (Claude $200, ChatGPT Pro $100, Google AI Pro $19.99 by default)
+can be edited on the tab; press Save and the dollar figures update. Every month is
+priced at today's prices. The current month's price is counted only for the share of
+the month that has passed, so a few days of use never absorb the whole month.
+
+Honesty marks on this tab:
+
+- **about**: an estimate (the weekly limit share is always an estimate).
+- **not recorded**: the log has no number for this. Older runs often lack effort or
+  tokens, and the weekly share is not shown while your weekly limit is under 10% used,
+  because the estimate is too shaky then.
+- **not enough data yet (n)**: fewer than 5 jobs, so no rate is shown. Numbers are never
+  borrowed from an older version of a model.
+- **at most**: an upper bound. Gemini costs are always upper bounds, and so are a few
+  Claude helper runs that could not be matched to the dashboard's own records.
 
 ## Understanding the honesty marks
 
@@ -372,9 +417,18 @@ at a record tree that does not exist and create a second, empty one alongside th
    one reviewer slot, and the integration lane always carries one completion reviewer slot.
 3. **Fill each slot with a model.** Drag a model card onto a slot, or, if dragging is
    awkward (this works well on the phone too), tap the slot and then tap a card. Every
-   writer slot gets a reviewer slot alongside it (Sonnet 5 · high by default), and the
+   writer slot gets a reviewer slot alongside it (Opus 5.5 · high by default), and the
    integration lane, which is always present and always runs last, gets a completion
-   reviewer (Opus 5 · high by default).
+   reviewer (Opus 5.5 · high by default).
+
+   Since 2026-10-02 the tray holds only today's models, matching the routing table:
+   Opus 5.5 (Claude), GPT-6 Luna, GPT-6 Sol and GPT-6 Astra (Codex), and Gemini 3.8 Flash
+   (Antigravity). Each card also shows a small **track record** for the kind of job its
+   slot does (writers: building; reviewers and critics: reviewing; researchers:
+   exploring), taken from the Results tab's last 30 days: first try (or problems found),
+   typical time and cost per finished job. With fewer than 5 jobs at the slot's effort it
+   uses the model's "all efforts" record; with fewer than 5 jobs overall it says "Not
+   enough data yet (n)". If the Results numbers cannot be read, no badge is shown.
 4. **Pick an effort for each filled slot.** Choose from low, medium, high, xhigh, or max.
    Antigravity models only offer low, medium, or high.
 5. **Read any warnings.** A red badge on a slot means the page noticed something worth a
@@ -448,9 +502,10 @@ Update lanes mode, an empty Fallback or Agents field never erases a fallback or 
 you already wrote by hand into the existing plan file, it only fills one in when you type
 something into it. The built in "Last run shape" preset itself leaves every writer slot it
 creates empty, with no model and so no fallback yet. The fallback only appears once you drop
-a model onto one of those slots: the page then fills in Sonnet 5 · high automatically, the
-same shared default it uses for any writer slot on the board, preset or not, except when the
-model you just assigned is Sonnet 5 itself, which gets no fallback at all.
+a model onto one of those slots: for a Codex or Gemini writer the page then fills in
+Gemini 3.8 Flash (High) automatically, the routing table's fallback. An Opus 5.5 writer gets
+no fallback, because an Opus 5.5 lane waits for its limit to reset rather than moving to
+another model.
 
 **Lane countdown:** each model card in the tray carries a live countdown next to its pool
 percentage. Most of the time this text comes straight from the server and reads something
@@ -473,14 +528,14 @@ treated as "probably fine."
 - **Pool unknown**: the page could not read a fresh number for that model's pool (the
   reading is missing, expired, or too old to trust). Unknown is never treated as "probably
   fine."
-- **Opus 5 or Fable in a writer or researcher slot**: these two models are meant for
-  review, coordination, and attack work, not for grinding out the implementation itself,
-  so putting one in a work slot is flagged. A critic slot is exempt: Opus 5 there is the
-  ordinary attacker, not a misplaced model, so it does not warn.
+- **Retired model**: a saved or imported plan names a model that is no longer in use
+  (for example Sonnet 5, Haiku 4.5, Opus 5 or Fable 5.1). The slot keeps the old name,
+  marked "(retired)", and nothing is changed for you; pick a current model when you are
+  ready.
 - **Same model writing and reviewing one lane**: a lane's writer should not also be that
-  lane's own reviewer. Nobody should grade their own work.
-- **Fable outside the coordinator slot**: Fable is meant to coordinate a plan, not to sit
-  in an ordinary work slot.
+  lane's own reviewer. Nobody should grade their own work. Opus 5.5 writing and Opus 5.5
+  reviewing is allowed, because the reviewer is always a fresh Opus 5.5 that did not write
+  the work.
 
 If you keep a flagged choice anyway, the page writes down that you did: it saves the
 warning's own message, with a timestamp, into the plan's Decisions section and into that

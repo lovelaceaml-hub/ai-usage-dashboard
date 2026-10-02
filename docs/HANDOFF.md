@@ -1,4 +1,18 @@
-# Handoff: read this first (updated 2026-09-09, Lane Planner Teams and Chart complete)
+# Handoff: read this first (updated 2026-10-02, Results tab live)
+
+> **Newest first (2026-10-02, Results tab plan complete and live):** the dashboard has a seventh tab, **Results** (`dashboard/tabs/results.js`, data from `GET /api/results` in `collector/results/`). It shows success, time and cost per model and effort for helper runs in the shared ledger, plus everyday chats, with editable plan prices (`PUT /api/results/prices`, stored in `data/subscription-prices.json`). Every rule behind the numbers is in [DATA-SOURCES.md](DATA-SOURCES.md) under "Helper-run usage log and the Results tab". No project is hidden (Anthony, 2026-10-02).
+>
+> - **Lane Planner:** carries only today's models (Opus 5.5, GPT-6 Luna, Sol and Astra, Gemini 3.8 Flash) with track-record badges. Retired ids stay findable with `retired: true` for saved plans and for `~/.claude/scripts/pool-preflight.mjs`.
+> - **New reference set:** its journeys bar now compares against `docs/runs/2026-10-results-tab/baseline/fixed/` (approved; see `docs/runs/2026-10-results-tab/decisions/lane-planner-new-baseline.md`).
+> - **Advisor:** never recommends a non-Opus Claude model. It reclassified all stored advice once on startup (meta key `advisor_rules_version`).
+> - **Suite:** 916 tests.
+> - **Run record:** `docs/runs/2026-10-results-tab/INDEX.md`.
+>
+> Known limits:
+> - Claude helpers that share a parent session with unlogged subagents, and the old workflow helpers, are upper-bound costs.
+> - Per-agent Claude usage would need the collector to tag events with the agent id.
+> - A cold 90-day request takes about 1.4 s.
+> - Most older ledger rows have no effort recorded. Badges fall back to the "all efforts" record.
 
 > **Newest first (2026-09-09, Wave 3 complete: Teams and the team chart):** the Teams model, the chart module and the page wiring shipped together and passed their completion review at 22c9e27. A plan's lanes can be grouped into teams; the chart view draws the orchestrator, each team and its lane cards, and a lane is moved by clicking or tapping a card, or focusing it and pressing Enter, and choosing a destination from the menu. There is no drag path: SVG elements cannot carry a browser drag, so the attribute that suggested one was removed rather than left to fail silently. The generator reads and writes a `## Teams` section, and every write outside that section is byte for byte unchanged and byte stable on a second write. Derived team ids are capped at 40 characters so a long team name survives a write and read cycle unchanged. `parsePlanLanes` returns the teams it parses, so `layoutFromParsedPlan` over it keeps real teams instead of synthesizing an all-lanes team. The chart re-measures its container through a debounced ResizeObserver, with a window resize fallback, and `destroy()` tears down the observer, the listener and the timer. Suite: 776 tests passing (`npm test`); verify-all 5 of 5 against baseline b7f4685. Nine rounds of completion review were run; the last returned PASS with no findings. Two deliberate non-defects recorded there: any full re-render, including the once a minute status poll, closes an open move menu and returns focus to its lane card, and the move menu renders at the chart card's top left rather than beside the lane card, which is placement taste and a candidate for a later wave. See the run record at /Users/anthony/Projects/docs/runs/2026-09-07-lane-planner-wave3/INDEX.md.
 

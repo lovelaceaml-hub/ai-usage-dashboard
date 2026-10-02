@@ -372,6 +372,38 @@ usable again.
 - Covered by `tests/notify.test.js` (arm-on-maxed, clear-and-fire-on-reset,
   binding-window selection, kill-switch behavior).
 
+## Helper-run usage log and the Results tab (added 2026-10-02)
+
+The Results tab (`GET /api/results`, code in `collector/results/`) reads the shared usage
+log `/Users/anthony/Projects/docs/orchestrator-ledger.csv` (read only), one row per helper
+run, written by `~/.claude/skills/codex-dispatch/scripts/ledger-append.sh`,
+`ledger-from-transcript.py` and `~/.claude/scripts/lane-launch.mjs --collect`.
+
+- **Rows:** the last row per `dispatch_id` and `attempt` wins. Setup, running, stub and
+  malformed rows are skipped and counted. Retries share a family (the `-rN` suffix is
+  stripped); a resume of the same attempt is not rework.
+- **Job type** comes from `role` (legacy `luna`, `sol`, `terra` and `reviewer` are
+  mapped as the weekly report maps them). Outcomes `pass`, `success`, `landed` and `ok`
+  are passes.
+- **Usage:** weighted the same way the dashboard weights chats
+  ((uncached input + output x 4) x model weight from `config/config.json`). Claude helper
+  usage is taken from the dashboard's own subagent records when the helper can be
+  matched (the log over-counted Claude helper tokens about 1.75x before 2026-10-02);
+  unmatched Claude helpers and all Gemini rows are upper bounds. Codex resumes on one
+  thread count only what each run adds. agy rows report input without cache reads.
+- **Dollars:** each provider's monthly price (editable, stored in
+  `data/subscription-prices.json`) is shared over that month's total weighted usage,
+  local calendar months, today's prices for every month, and the current month prorated
+  by the share of the month gone.
+- **Weekly limit share:** weighted usage over an estimated weekly budget built from that
+  provider's own weekly window (Claude `seven_day`, Codex `primary`). Shown only when that
+  window is at least 10% used and not yet past its reset.
+- **Chats:** dashboard sessions, minus logged Claude helper subagent usage and Codex
+  sessions that are themselves logged helper runs, so nothing is counted twice.
+- **Projects:** every project is shown by name (Anthony, 2026-10-02); spellings of the
+  same project are grouped. Section, dispatch id and notes text are never sent to the
+  page.
+
 ## Gemini (stretch, not yet enabled)
 
 - `POST https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota` with Bearer from
