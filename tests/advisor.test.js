@@ -15,12 +15,12 @@ import { classifyNewSessions } from '../collector/advisor/classify.js';
 const MOCK_CONFIG = {
   modelWeights: {
     claude: { 'claude-opus-5-5': 5.0, opus: 5.0, fable: 5.0, sonnet: 1.0, haiku: 0.25, default: 1.0 },
-    codex: { 'gpt-6-astra': 1.0, 'gpt-6-sol': 1.0, 'gpt-6-luna': 1.0, mini: 0.25, default: 1.0 },
+    codex: { 'gpt-6-astra': 1.0, 'gpt-6.1-sol': 1.0, 'gpt-6-sol': 1.0, 'gpt-6-luna': 1.0, mini: 0.25, default: 1.0 },
     gemini: { 'gemini-3.8-flash': 0.5, flash: 0.5, pro: 1.0, default: 1.0 },
   },
   modelLadders: {
     claude: { T1: 'claude-opus-5-5', T2: 'claude-opus-5-5', T3: 'claude-opus-5-5' },
-    codex: { T1: 'gpt-6-luna', T2: 'gpt-6-sol', T3: 'gpt-6-astra' },
+    codex: { T1: 'gpt-6-luna', T2: 'gpt-6.1-sol', T3: 'gpt-6-astra' },
     gemini: { T1: 'gemini-3.8-flash', T2: 'gemini-3.8-flash', T3: 'gemini-3.8-flash' },
   },
 };

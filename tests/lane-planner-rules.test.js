@@ -124,7 +124,7 @@ test('checkLayout fires pool-full when a slot\'s model pool reads 100 percent', 
   const layout = {
     lanes: [
       { id: 'L0', role: 'critic', modelId: 'gpt-6-astra', readOnly: true },
-      { id: 'L1', role: 'writer', modelId: 'opus-5-5', reviewer: { modelId: 'gpt-6-sol' } },
+      { id: 'L1', role: 'writer', modelId: 'opus-5-5', reviewer: { modelId: 'gpt-6.1-sol' } },
     ],
   };
   const warnings = checkLayout(layout, status);
@@ -135,7 +135,7 @@ test('checkLayout fires pool-unknown when a slot\'s model pool cannot be read', 
   const layout = {
     lanes: [
       { id: 'L0', role: 'critic', modelId: 'gpt-6-astra', readOnly: true },
-      { id: 'L1', role: 'writer', modelId: 'opus-5-5', reviewer: { modelId: 'gpt-6-sol' } },
+      { id: 'L1', role: 'writer', modelId: 'opus-5-5', reviewer: { modelId: 'gpt-6.1-sol' } },
     ],
   };
   const warnings = checkLayout(layout, { providers: {} });
@@ -148,7 +148,7 @@ test('checkLayout fires pool-unknown, never a percent, when a slot\'s model pool
   const layout = {
     lanes: [
       { id: 'L0', role: 'critic', modelId: 'gpt-6-astra', readOnly: true },
-      { id: 'L1', role: 'writer', modelId: 'opus-5-5', reviewer: { modelId: 'gpt-6-sol' } },
+      { id: 'L1', role: 'writer', modelId: 'opus-5-5', reviewer: { modelId: 'gpt-6.1-sol' } },
     ],
   };
   const warnings = checkLayout(layout, status);
@@ -169,7 +169,7 @@ test('checkLayout\'s pool-full message prefers resetsFriendly and resetsCountdow
   const layout = {
     lanes: [
       { id: 'L0', role: 'critic', modelId: 'gpt-6-astra', readOnly: true },
-      { id: 'L1', role: 'writer', modelId: 'opus-5-5', reviewer: { modelId: 'gpt-6-sol' } },
+      { id: 'L1', role: 'writer', modelId: 'opus-5-5', reviewer: { modelId: 'gpt-6.1-sol' } },
     ],
   };
   const warnings = checkLayout(layout, status);
@@ -184,7 +184,7 @@ test('checkLayout\'s pool-full message falls back to the raw resetsAt when reset
   const layout = {
     lanes: [
       { id: 'L0', role: 'critic', modelId: 'gpt-6-astra', readOnly: true },
-      { id: 'L1', role: 'writer', modelId: 'opus-5-5', reviewer: { modelId: 'gpt-6-sol' } },
+      { id: 'L1', role: 'writer', modelId: 'opus-5-5', reviewer: { modelId: 'gpt-6.1-sol' } },
     ],
   };
   const warnings = checkLayout(layout, status);
@@ -220,7 +220,7 @@ test('checkLayout does not fire writer-grades-self when the reviewer model diffe
   const layout = {
     lanes: [
       { id: 'L0', role: 'critic', modelId: 'gpt-6-astra', readOnly: true },
-      { id: 'L1', role: 'writer', modelId: 'opus-5-5', reviewer: { modelId: 'gpt-6-sol' } },
+      { id: 'L1', role: 'writer', modelId: 'opus-5-5', reviewer: { modelId: 'gpt-6.1-sol' } },
     ],
   };
   const warnings = checkLayout(layout, {});
@@ -270,7 +270,7 @@ test('checkLayout fires model-retired for a retired reviewer, completion reviewe
 
 test('checkLayout fires missing-critic when the layout has no critic lane', () => {
   const layout = {
-    lanes: [{ id: 'L1', role: 'writer', modelId: 'opus-5-5', reviewer: { modelId: 'gpt-6-sol' } }],
+    lanes: [{ id: 'L1', role: 'writer', modelId: 'opus-5-5', reviewer: { modelId: 'gpt-6.1-sol' } }],
   };
   const warnings = checkLayout(layout, {});
   assert.ok(warnings.some((warning) => warning.code === 'missing-critic' && warning.slotId === null));
@@ -280,7 +280,7 @@ test('checkLayout does not fire missing-critic when a critic lane is present', (
   const layout = {
     lanes: [
       { id: 'L0', role: 'critic', modelId: 'gpt-6-astra', readOnly: true },
-      { id: 'L1', role: 'writer', modelId: 'opus-5-5', reviewer: { modelId: 'gpt-6-sol' } },
+      { id: 'L1', role: 'writer', modelId: 'opus-5-5', reviewer: { modelId: 'gpt-6.1-sol' } },
     ],
   };
   const warnings = checkLayout(layout, {});
@@ -309,7 +309,7 @@ test('checkLayout fires role-not-allowed when GPT-6 Sol sits in a writer slot', 
   const layout = {
     lanes: [
       { id: 'L0', role: 'critic', modelId: 'gpt-6-astra', readOnly: true },
-      { id: 'L1', role: 'writer', modelId: 'gpt-6-sol' },
+      { id: 'L1', role: 'writer', modelId: 'gpt-6.1-sol' },
     ],
   };
   const warnings = checkLayout(layout, {});
@@ -627,7 +627,7 @@ test('checkLayout raises no pool-unknown and no pool-full warning for a lapsed w
   const layout = {
     lanes: [
       { id: 'L0', role: 'critic', modelId: 'gpt-6-astra', readOnly: true },
-      { id: 'L1', role: 'writer', modelId: 'gpt-6-luna', reviewer: { modelId: 'gpt-6-sol' } },
+      { id: 'L1', role: 'writer', modelId: 'gpt-6-luna', reviewer: { modelId: 'gpt-6.1-sol' } },
     ],
   };
   const warnings = checkLayout(layout, status);
@@ -640,7 +640,7 @@ test('checkLayout fires partial pool-unknown for missing companion window while 
   const layout = {
     lanes: [
       { id: 'L0', role: 'critic', modelId: 'gpt-6-astra', readOnly: true },
-      { id: 'L1', role: 'writer', modelId: 'gemini-3.8-flash', reviewer: { modelId: 'gpt-6-sol' } },
+      { id: 'L1', role: 'writer', modelId: 'gemini-3.8-flash', reviewer: { modelId: 'gpt-6.1-sol' } },
     ],
   };
   const warnings = checkLayout(layout, STATUS_2026_09_07);
@@ -736,7 +736,7 @@ test('poolStateFor reads reset for sonnet-5 when the provider is fresh and every
   const layout = {
     lanes: [
       { id: 'L0', role: 'critic', modelId: 'gpt-6-astra', readOnly: true },
-      { id: 'L1', role: 'writer', modelId: 'opus-5-5', reviewer: { modelId: 'gpt-6-sol' } },
+      { id: 'L1', role: 'writer', modelId: 'opus-5-5', reviewer: { modelId: 'gpt-6.1-sol' } },
     ],
   };
   const warnings = checkLayout(layout, status);
@@ -763,7 +763,7 @@ test('poolStateFor reads unknown, never reset, for sonnet-5 when the expired win
   const layout = {
     lanes: [
       { id: 'L0', role: 'critic', modelId: 'gpt-6-astra', readOnly: true },
-      { id: 'L1', role: 'writer', modelId: 'opus-5-5', reviewer: { modelId: 'gpt-6-sol' } },
+      { id: 'L1', role: 'writer', modelId: 'opus-5-5', reviewer: { modelId: 'gpt-6.1-sol' } },
     ],
   };
   const warnings = checkLayout(layout, status);

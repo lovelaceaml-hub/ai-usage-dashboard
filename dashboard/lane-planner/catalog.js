@@ -48,7 +48,7 @@ const ALL_ROLES = Object.freeze([
 /**
  * The current model cards, matching the routing table at
  * /Users/anthony/.claude/skills/steps/references/routing.md exactly
- * (2026-10-02): Opus 5.5 (Claude), gpt-6-luna, gpt-6-sol and gpt-6-astra
+ * (2026-10-06): Opus 5.5 (Claude), gpt-6-luna, gpt-6.1-sol and gpt-6-astra
  * (Codex), and Gemini 3.8 Flash (Antigravity). Only these appear in the
  * tray, the pickers, and the defaults.
  *
@@ -109,8 +109,8 @@ export const MODELS = Object.freeze([
     resultsModels: Object.freeze(['gpt-6-luna']),
   }),
   Object.freeze({
-    id: 'gpt-6-sol',
-    label: 'GPT-6 Sol',
+    id: 'gpt-6.1-sol',
+    label: 'GPT-6.1 Sol',
     runtime: 'codex-dispatch',
     provider: 'codex',
     poolKeys: Object.freeze(['primary', null]),
@@ -118,7 +118,7 @@ export const MODELS = Object.freeze([
     efforts: FULL_EFFORTS,
     coordinatorOnly: false,
     retired: false,
-    resultsModels: Object.freeze(['gpt-6-sol']),
+    resultsModels: Object.freeze(['gpt-6.1-sol']),
   }),
   Object.freeze({
     id: 'gpt-6-astra',
@@ -149,8 +149,8 @@ export const MODELS = Object.freeze([
 ]);
 
 /**
- * Retired model cards (Anthony's rulings of 2026-09-10, 2026-09-23 and
- * 2026-10-01). They never appear in the tray, a picker, or a default,
+ * Retired model cards (Anthony's rulings of 2026-09-10, 2026-09-23,
+ * 2026-10-01 and 2026-10-06, when gpt-6-sol gave way to gpt-6.1-sol). They never appear in the tray, a picker, or a default,
  * but they stay here, unchanged apart from `retired: true`, so that:
  * - a saved layout or an imported plan that names one still loads, shows
  *   the old name marked "retired" with a warning, and is never silently
@@ -214,6 +214,18 @@ export const RETIRED_MODELS = Object.freeze([
     provider: 'codex',
     poolKeys: Object.freeze(['primary', null]),
     allowedRoles: Object.freeze([ROLES.WRITER]),
+    efforts: FULL_EFFORTS,
+    coordinatorOnly: false,
+    retired: true,
+    resultsModels: Object.freeze([]),
+  }),
+  Object.freeze({
+    id: 'gpt-6-sol',
+    label: 'GPT-6 Sol',
+    runtime: 'codex-dispatch',
+    provider: 'codex',
+    poolKeys: Object.freeze(['primary', null]),
+    allowedRoles: Object.freeze([ROLES.REVIEWER]),
     efforts: FULL_EFFORTS,
     coordinatorOnly: false,
     retired: true,

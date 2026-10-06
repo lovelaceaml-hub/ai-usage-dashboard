@@ -33,10 +33,10 @@ const ROOT = path.resolve(__dirname, '..');
 const LP_DIR = path.join(ROOT, 'dashboard/lane-planner');
 const RESULTS = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/lane-planner-results/results-30d.json'), 'utf8'));
 
-const CURRENT_IDS = ['opus-5-5', 'gpt-6-luna', 'gpt-6-sol', 'gpt-6-astra', 'gemini-3.8-flash'];
+const CURRENT_IDS = ['opus-5-5', 'gpt-6-luna', 'gpt-6.1-sol', 'gpt-6-astra', 'gemini-3.8-flash'];
 const RETIRED_IDS = [
   'fable-5-1', 'opus-5', 'sonnet-5', 'haiku-4-5',
-  'gpt-5.6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.3-codex-spark', 'gemini-3.1-pro',
+  'gpt-5.6-luna', 'gpt-6-sol', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.3-codex-spark', 'gemini-3.1-pro',
 ];
 
 // ---------------------------------------------------------------------
@@ -45,7 +45,7 @@ const RETIRED_IDS = [
 
 test('the catalog offers exactly the routing table\'s current models', () => {
   assert.deepEqual(MODELS.map((m) => m.id), CURRENT_IDS);
-  assert.deepEqual(MODELS.map((m) => m.label), ['Opus 5.5', 'GPT-6 Luna', 'GPT-6 Sol', 'GPT-6 Astra', 'Gemini 3.8 Flash']);
+  assert.deepEqual(MODELS.map((m) => m.label), ['Opus 5.5', 'GPT-6 Luna', 'GPT-6.1 Sol', 'GPT-6 Astra', 'Gemini 3.8 Flash']);
   assert.deepEqual(MODELS.map((m) => m.provider), ['claude', 'codex', 'codex', 'codex', 'antigravity']);
   for (const m of MODELS) assert.equal(m.retired, false, `${m.id} must not be retired`);
   // Opus 5.5 is the one Claude model: it can fill every role, coordinator included.
@@ -262,7 +262,7 @@ test('not enough data: under 5 jobs shows "Not enough data yet (n)"', () => {
   const thinBuild = trackRecordFor(RESULTS, 'gpt-6-luna', 'xhigh', 'writer');
   assert.deepEqual({ state: thinBuild.state, jobs: thinBuild.jobs, text: thinBuild.text },
     { state: 'thin', jobs: 3, text: 'Not enough data yet (3)' });
-  const thinReview = trackRecordFor(RESULTS, 'gpt-6-sol', 'high', 'reviewer');
+  const thinReview = trackRecordFor(RESULTS, 'gpt-6.1-sol', 'high', 'reviewer');
   assert.equal(thinReview.text, 'Not enough data yet (4)');
 });
 
@@ -392,7 +392,7 @@ test('the tray lists only the current models, never a retired one', async () => 
   page.tray.renderTray();
   const tray = page.registry.get('model-tray');
   const labels = tray.children.map((card) => textOf(card.children[0]).trim());
-  assert.deepEqual(labels, ['Opus 5.5', 'GPT-6 Luna', 'GPT-6 Sol', 'GPT-6 Astra', 'Gemini 3.8 Flash']);
+  assert.deepEqual(labels, ['Opus 5.5', 'GPT-6 Luna', 'GPT-6.1 Sol', 'GPT-6 Astra', 'Gemini 3.8 Flash']);
   assert.ok(!/retired|Sonnet|Haiku|Fable|GPT-5|3\.1 Pro/.test(textOf(tray)));
 });
 

@@ -49,7 +49,7 @@
             "medianMinutes": 8.4, "weightedTokens": 2000000, "tokensRecordedJobs": 15,
             "usdPerFinishedJob": 1.12, "usdIsUpperBound": false,
             "weeklyPctPerJob": 0.8, "enoughData": true },
-          { "model": "gpt-6-sol", "effort": "high", "jobs": 4, "families": 4,
+          { "model": "gpt-6.1-sol", "effort": "high", "jobs": 4, "families": 4,
             "firstTryPct": null, "reworkPct": null, "problemsFoundPct": 25,
             "medianMinutes": 5.0, "weightedTokens": 300000, "tokensRecordedJobs": 4,
             "usdPerFinishedJob": 0.3, "usdIsUpperBound": false,
