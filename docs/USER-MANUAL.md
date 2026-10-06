@@ -427,7 +427,7 @@ at a record tree that does not exist and create a second, empty one alongside th
    reviewer (Opus 5.5 · high by default).
 
    Since 2026-10-02 the tray holds only today's models, matching the routing table:
-   Opus 5.5 (Claude), GPT-6 Luna, GPT-6 Sol and GPT-6 Astra (Codex), and Gemini 3.8 Flash
+   Opus 5.5 (Claude), GPT-6 Luna, GPT-6.1 Sol and GPT-6 Astra (Codex), and Gemini 3.8 Flash
    (Antigravity). Each card also shows a small **track record** for the kind of job its
    slot does (writers: building; reviewers and critics: reviewing; researchers:
    exploring), taken from the Results tab's last 30 days: first try (or problems found),
