@@ -37,24 +37,22 @@ function ev(overrides) {
 }
 
 test('hourly_rollups: applyEvents buckets by LOCAL hour and day (not UTC)', (t) => {
+  // Pin the time zone for this test so it proves LOCAL bucketing on any machine,
+  // including a UTC-only cloud container (2026-11-03 review). Node applies a
+  // change to process.env.TZ immediately; each test file runs in its own process.
+  const savedTz = process.env.TZ;
+  process.env.TZ = 'America/Los_Angeles';
   const tmpDir = mkdtempSync(join(os.tmpdir(), 'hourly-test-'));
   try {
     const db = openDb(join(tmpDir, 'test.db'));
 
-    // A timestamp whose UTC hour differs from the Mac's local hour. We compute
-    // the EXPECTED local bucket the same way the code does (Date local getters),
-    // so this assertion is timezone-independent while still proving the bucket is
-    // LOCAL: if the code had used UTC, hour/day would not match these getters.
-    const ts = '2026-03-08T13:30:00Z'; // near US spring-forward DST boundary
-    const d = new Date(ts);
-    const expectedHour = d.getHours();
-    const y = d.getFullYear();
-    const mo = String(d.getMonth() + 1).padStart(2, '0');
-    const da = String(d.getDate()).padStart(2, '0');
-    const expectedDay = `${y}-${mo}-${da}`;
-
-    assert.notStrictEqual(expectedHour, d.getUTCHours(),
-      'precondition: local hour differs from UTC hour on this machine');
+    // 13:30 UTC on the US spring-forward day is 06:30 PDT (UTC-7) in Los Angeles.
+    // A UTC bucket would be hour 13, so hour 6 proves the bucket is LOCAL.
+    const ts = '2026-03-08T13:30:00Z';
+    const expectedHour = 6;
+    const expectedDay = '2026-03-08';
+    assert.strictEqual(new Date(ts).getHours(), expectedHour,
+      'precondition: the pinned time zone is in effect');
 
     const e = ev({ requestId: 'r1', ts, model: 'claude-sonnet', input: 10, output: 20 });
     upsertEvents(db, [e]);
@@ -70,6 +68,8 @@ test('hourly_rollups: applyEvents buckets by LOCAL hour and day (not UTC)', (t) 
     db.close();
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
+    if (savedTz === undefined) delete process.env.TZ;
+    else process.env.TZ = savedTz;
   }
 });
 

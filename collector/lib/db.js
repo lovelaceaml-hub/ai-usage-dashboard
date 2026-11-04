@@ -76,7 +76,11 @@ export function openDb(dbPath) {
         }
         for (const ext of ['-wal', '-shm']) {
           if (existsSync(dbPath + ext)) {
-            try { renameSync(dbPath + ext, corruptPath + ext); } catch (_) {}
+            try {
+              renameSync(dbPath + ext, corruptPath + ext);
+            } catch (sidecarErr) {
+              console.error(`[warn] Could not move ${dbPath}${ext} aside: ${sidecarErr.message}`);
+            }
           }
         }
       } catch (moveErr) {

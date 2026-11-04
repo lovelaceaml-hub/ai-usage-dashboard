@@ -69,7 +69,7 @@ test('weeklyModels: codex lists every standard model independently, with unknown
 
     assert.deepStrictEqual(
       wm.map((m) => m.model),
-      ['GPT-5.6 Sol', 'GPT-5.6 Terra', 'GPT-5.6 Luna', 'GPT-5.5', 'GPT-5.4 Mini', 'GPT-5.3 Codex Spark', 'Internal auto review', 'Unknown model']
+      ['GPT-6 Luna', 'GPT-6.1 Sol', 'GPT-6 Astra', 'GPT-5.6 Sol', 'GPT-5.6 Terra', 'GPT-5.6 Luna', 'GPT-5.5', 'GPT-5.4 Mini', 'GPT-5.3 Codex Spark', 'Internal auto review', 'Unknown model']
     );
     assert.strictEqual(wm.find((m) => m.model === 'GPT-5.6 Sol').tokens, 3000);
     assert.strictEqual(wm.find((m) => m.model === 'GPT-5.6 Terra').tokens, 200);
@@ -87,7 +87,7 @@ test('weeklyModels: codex lists every standard model independently, with unknown
   }
 });
 
-test('weeklyModels: codex keeps all seven catalog rows when only one model has usage', () => {
+test('weeklyModels: codex keeps every catalog row when only one model has usage', () => {
   const tmpDir = mkdtempSync(join(os.tmpdir(), 'weekly-models-test-'));
   try {
     const db = openDb(join(tmpDir, 'test.db'));
@@ -100,8 +100,9 @@ test('weeklyModels: codex keeps all seven catalog rows when only one model has u
     const wm = status.providers.codex.weeklyModels;
 
     assert.ok(!wm.some((m) => m.model === 'Other'));
-    assert.strictEqual(wm.length, 7);
+    assert.strictEqual(wm.length, 10);
     assert.deepStrictEqual(wm.map((m) => m.model), [
+      'GPT-6 Luna', 'GPT-6.1 Sol', 'GPT-6 Astra',
       'GPT-5.6 Sol', 'GPT-5.6 Terra', 'GPT-5.6 Luna', 'GPT-5.5',
       'GPT-5.4 Mini', 'GPT-5.3 Codex Spark', 'Internal auto review'
     ]);

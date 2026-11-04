@@ -84,7 +84,7 @@ how the desktop app shares data, not something wrong with this tool or your acco
 your Claude login every 4 hours (and immediately if it notices the login has expired),
 so this should clear up on its own within a few minutes without you doing anything. If
 you want to confirm it's working, there's a log at `data/claude-refresh.log` inside the
-project folder — a new Claude session can check it for you.
+project folder (and `data/launchd-claude-refresh.log` if the script failed to start) — a new Claude session can check it for you.
 
 **2026-07-30 — this helper was silently doing nothing, and now it works.** Two faults
 stacked up and froze Claude's numbers at 2:11 PM for most of a day:

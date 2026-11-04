@@ -4,3 +4,4 @@ menubar/.build/
 build/
 .DS_Store
 *.log
+hosted/status.json

@@ -2,6 +2,9 @@
 
 Reviewed: 2026-08-21
 
+> Historical: this check predates the Lane Planner and Results tab work (September to
+> October 2026). It has not been re-run since.
+
 ## Scope and result
 
 The installed dashboard was exercised against its live collector at desktop (1440 × 900)

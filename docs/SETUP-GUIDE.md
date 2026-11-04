@@ -28,6 +28,10 @@ fine). If you see nothing, or a lower version, install Node.js from
 [nodejs.org](https://nodejs.org) (pick the current/latest version, not "LTS" if LTS is
 older than 24) and run the check again.
 
+The code itself needs at least Node 22.13 (the first 22.x release where the built-in
+`node:sqlite` works without an extra flag; see `engines` in `package.json`). Version 24
+is what this Mac runs and what the rest of this guide assumes.
+
 ### Xcode Command Line Tools
 
 The menu bar app (the little icon in the top-right of the screen) is written in Apple's
@@ -222,8 +226,9 @@ it's purely to keep the login alive. **You don't need to do anything for this to
 it runs on its own. If you ever want to turn it off, set
 `providers.claude.autoRefresh.enabled` to `false` in `config/config.json`.
 
-Its log file is `data/claude-refresh.log`, and it can be restarted/tested the same way as
-the collector:
+Its log file is `data/claude-refresh.log`. Anything the script prints outside that log,
+such as a crash before it starts logging, lands in `data/launchd-claude-refresh.log`
+(set by the LaunchAgent). It can be restarted/tested the same way as the collector:
 
 ```
 launchctl kickstart -k gui/$UID/com.anthony.ai-usage-claude-refresh

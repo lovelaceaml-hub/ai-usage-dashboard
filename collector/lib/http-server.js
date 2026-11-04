@@ -13,7 +13,7 @@ import { historyDaily, historySnapshots, historyHourly, performanceSummary } fro
 import { backfillHourlyRollups } from './rollups.js';
 import { getAdvisorSummary } from '../advisor/weekly-report.js';
 import { handleLanePlannerRequest } from './lane-planner-api.js';
-import { handleResultsRequest } from '../results/api.js';
+import { handleResultsRequest, allowedHosts, checkReadGuard, checkMutationGuard } from '../results/api.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DASHBOARD_DIR = path.resolve(__dirname, '..', '..', 'dashboard');
@@ -487,6 +487,19 @@ function handleRequest(req, res, { config, db, performanceDb, getStatus, hooks }
   const pathname = url.pathname;
 
   if (pathname.startsWith('/api/')) {
+    // Same Host allowlist and cross-site check as the Results and Lane Planner
+    // routes (2026-11-03 review): without it a page that rebinds its own domain
+    // to 127.0.0.1 could read /api/sessions, which carries first prompts. Extra
+    // hosts (for example the phone widget's) go in config.lanePlanner.allowedHosts.
+    // The Results routes run their own guard below, so they are skipped here.
+    if (pathname !== '/api/results' && pathname !== '/api/results/prices') {
+      const hosts = allowedHosts(config, req);
+      const reason = req.method === 'GET' || req.method === 'HEAD'
+        ? checkReadGuard(req, hosts)
+        : checkMutationGuard(req, hosts);
+      if (reason) return sendJson(res, 403, { error: reason });
+    }
+
     if (pathname === '/api/status' && req.method === 'GET') {
       return sendJson(res, 200, getStatus());
     }

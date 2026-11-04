@@ -131,6 +131,7 @@ test('db.turn metrics upsert is idempotent and performance summary keeps catalog
 
     const codex = performanceSummary(db, { provider: 'codex', days: 30 }).providers.codex;
     assert.deepStrictEqual(codex.models.map((m) => m.label), [
+      'GPT-6 Luna', 'GPT-6.1 Sol', 'GPT-6 Astra',
       'GPT-5.6 Sol', 'GPT-5.6 Terra', 'GPT-5.6 Luna', 'GPT-5.5',
       'GPT-5.4 Mini', 'GPT-5.3 Codex Spark', 'Internal auto review',
     ]);

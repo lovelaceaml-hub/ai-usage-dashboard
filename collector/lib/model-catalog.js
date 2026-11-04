@@ -5,7 +5,12 @@
  * are named and ordered in status.json and the API.
  */
 
+// Current models first (the Lane Planner's cards, dashboard/lane-planner/catalog.js,
+// 2026-10-06), then the older ids kept so past usage keeps its own named row.
 export const CODEX_MODEL_CATALOG = Object.freeze([
+  Object.freeze({ id: 'gpt-6-luna', label: 'GPT-6 Luna' }),
+  Object.freeze({ id: 'gpt-6.1-sol', label: 'GPT-6.1 Sol' }),
+  Object.freeze({ id: 'gpt-6-astra', label: 'GPT-6 Astra' }),
   Object.freeze({ id: 'gpt-5.6-sol', label: 'GPT-5.6 Sol' }),
   Object.freeze({ id: 'gpt-5.6-terra', label: 'GPT-5.6 Terra' }),
   Object.freeze({ id: 'gpt-5.6-luna', label: 'GPT-5.6 Luna' }),

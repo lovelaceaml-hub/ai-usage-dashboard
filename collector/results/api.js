@@ -58,7 +58,7 @@ export function resolveDataDir(config) {
  * @param {import('node:http').IncomingMessage} req
  * @returns {Set<string>}
  */
-function allowedHosts(config, req) {
+export function allowedHosts(config, req) {
   const ports = new Set([(config && config.port) || DEFAULT_PORT]);
   const local = req.socket && req.socket.localPort;
   if (local) ports.add(local);
@@ -76,7 +76,7 @@ function allowedHosts(config, req) {
  * @param {Set<string>} hosts
  * @returns {string|null}
  */
-function checkReadGuard(req, hosts) {
+export function checkReadGuard(req, hosts) {
   const host = req.headers.host;
   if (!host || !hosts.has(String(host).toLowerCase())) return 'host not allowed';
   if (req.headers['sec-fetch-site'] === 'cross-site') return 'cross-site request blocked';
@@ -88,7 +88,7 @@ function checkReadGuard(req, hosts) {
  * @param {Set<string>} hosts
  * @returns {string|null}
  */
-function checkMutationGuard(req, hosts) {
+export function checkMutationGuard(req, hosts) {
   const mediaType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
   if (mediaType !== 'application/json') return 'content-type must be application/json';
   if (req.headers['x-lane-planner'] !== '1') return 'missing X-Lane-Planner header';

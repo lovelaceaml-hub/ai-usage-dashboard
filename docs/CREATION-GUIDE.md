@@ -297,8 +297,9 @@ for the current weekly period:
   than a plain rolling week. If no weekly window with a `resetsAt` exists (for example
   Claude's statusline-fallback source, which can report windows with a null `resetsAt`),
   it falls back to a rolling 7-days-ago from now.
-  - For **Codex**, the seven catalog rows (`GPT-5.6 Sol`, `GPT-5.6 Terra`, `GPT-5.6
-    Luna`, `GPT-5.5`, `GPT-5.4 Mini`, `GPT-5.3 Codex Spark`, and `Internal auto review`)
+  - For **Codex**, the ten catalog rows (`GPT-6 Luna`, `GPT-6.1 Sol`, `GPT-6 Astra`,
+    `GPT-5.6 Sol`, `GPT-5.6 Terra`, `GPT-5.6 Luna`, `GPT-5.5`, `GPT-5.4 Mini`,
+    `GPT-5.3 Codex Spark`, and `Internal auto review`)
     are always included, independently, with 0 tokens when unused this week. Unknown
     raw ids remain separate rows; nothing is folded into `"Other"`.
   - For **Claude**, whatever models actually have rows are listed, biggest-first.
@@ -354,8 +355,7 @@ history, not code — losing it would only cost history, not functionality.
 
 ### `tests/`
 
-Test files under `tests/*.test.js` (601 tests total as of the latest verified run, up from
-184 after adding independent catalog, performance, backfill, API, and menu-bar coverage)
+Test files under `tests/*.test.js` (918 tests at the last full verified run on 2026-10-06; see HANDOFF.md)
 cover the providers, the database layer, the
 status-writer's honesty logic, the statusline hook, the advisor, and the dashboard's
 static-file serving. Run them with:

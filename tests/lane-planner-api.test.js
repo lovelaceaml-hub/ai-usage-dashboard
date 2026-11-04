@@ -27,6 +27,20 @@ function sha256(text) {
 // Without both, the request never reaches the route handler at all.
 const MUT_HEADERS = { 'Content-Type': 'application/json', 'X-Lane-Planner': '1' };
 
+// Two tests use the real Mac setup: the default fence roots under ~/Projects and
+// the installed record tree script. Where those paths are absent (a cloud
+// container or CI), they skip with this reason instead of failing; on the Mac
+// they run exactly as before. Paths match DEFAULT_FENCE and
+// DEFAULT_RUN_TREE_SCRIPT in collector/lib/lane-planner-api.js.
+const MAC_PROJECTS_DIR = '/Users/anthony/Projects';
+const MAC_RUN_TREE_SCRIPT = '/Users/anthony/.claude/scripts/new-run-tree.sh';
+const SKIP_NO_MAC_PROJECTS = fs.existsSync(MAC_PROJECTS_DIR)
+  ? false
+  : `Mac-only: needs the default fence roots under ${MAC_PROJECTS_DIR}`;
+const SKIP_NO_RUN_TREE_SCRIPT = fs.existsSync(MAC_RUN_TREE_SCRIPT)
+  ? false
+  : `Mac-only: needs the installed record tree script at ${MAC_RUN_TREE_SCRIPT}`;
+
 /**
  * Starts the real collector HTTP server (the same startServer the
  * production app uses) with a temp SQLite db, so these tests exercise the
@@ -285,7 +299,7 @@ test('fence: a deny entry matches regardless of the requested path\'s case (APFS
   }
 });
 
-test('config: a fence with only "deny" set still uses the default roots and still denies OptimuMedicine (merge, not replace)', async () => {
+test('config: a fence with only "deny" set still uses the default roots and still denies OptimuMedicine (merge, not replace)', { skip: SKIP_NO_MAC_PROJECTS }, async () => {
   // No roots override at all: a naive `d.fence || DEFAULT_FENCE` would drop
   // the default roots entirely the moment any fence field is supplied,
   // leaving /targets with nothing to enumerate.
@@ -884,7 +898,7 @@ test('spawn: a non-function spawn override falls back to the real spawn instead 
 // Lane file front-matter reseeding, using the real record-tree script
 // ---------------------------------------------------------------------------
 
-test('write: seeds front matter only for lane files the real script just created, and never touches a pre-existing one', async () => {
+test('write: seeds front matter only for lane files the real script just created, and never touches a pre-existing one', { skip: SKIP_NO_RUN_TREE_SCRIPT }, async () => {
   const fenceRoot = tmpFenceRoot();
   const planText = [
     '# Lane Seed Test',
@@ -1001,6 +1015,7 @@ test('write: a first write creates the order with the marker as its first line, 
     assert.ok(write.json.written.includes(l0OrderPath), 'orders/L0.md is listed in written');
     assert.ok(write.json.written.includes(l1OrderPath), 'orders/L1.md is listed in written');
     assert.deepStrictEqual(write.json.ordersSkipped, [], 'nothing was skipped on a first write');
+    assert.deepStrictEqual(write.json.writeFailures, [], 'nothing failed on a first write');
     assert.strictEqual(fs.readdirSync(ordersDir).length, 2);
 
     // Every order lives inside the fenced run tree, not merely somewhere on disk.
@@ -1305,6 +1320,53 @@ test('write: orders are skipped entirely, with a scriptWarnings line, when the r
       'a scriptWarnings line explains the orders were skipped'
     );
     assert.deepStrictEqual(write.json.ordersSkipped, []);
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+test('write: a best-effort write that fails (overrides note blocked by a file at decisions/) still answers 200 and is listed in writeFailures', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const planId = 'blocked-overrides-plan';
+  // A regular file where the run tree's decisions/ directory should go, so
+  // creating the overrides note inside it fails. This works even as root,
+  // where a read-only chmod would not block the write.
+  const runTreeDir = join(fenceRoot, 'runs', planId);
+  fs.mkdirSync(runTreeDir, { recursive: true });
+  const blocker = join(runTreeDir, 'decisions');
+  fs.writeFileSync(blocker, 'not a directory\n');
+  const loadGenerator = async () => makeFakeGenerator({ planText: '# Blocked Overrides Plan\n\nbody\n' });
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] }, loadGenerator, spawn: makeFakeSpawn() });
+  try {
+    const layout = {
+      schemaVersion: 1,
+      mode: 'new',
+      title: 'Blocked Overrides Plan',
+      planId,
+      targetDocsDir: fenceRoot,
+      lanes: [{ id: 'L0', role: 'writer', title: 'Solo lane' }],
+      overrides: [{ slotId: 'L0', code: 'secret-override-code', message: 'kept on purpose', keptAt: 'now' }],
+    };
+    const write = await call('POST', '/api/lane-planner/write', {
+      headers: MUT_HEADERS,
+      body: JSON.stringify({ layout, confirm: true }),
+    });
+    assert.strictEqual(write.status, 200, JSON.stringify(write.json));
+    assert.ok(fs.existsSync(write.json.planPath), 'the plan file itself still landed');
+    assert.deepStrictEqual(write.json.written, [write.json.planPath], 'the failed overrides note is not listed in written');
+    assert.deepStrictEqual(write.json.ordersSkipped, []);
+
+    assert.ok(Array.isArray(write.json.writeFailures), 'writeFailures is an array');
+    assert.strictEqual(write.json.writeFailures.length, 1, JSON.stringify(write.json.writeFailures));
+    const [failure] = write.json.writeFailures;
+    assert.deepStrictEqual(Object.keys(failure).sort(), ['error', 'path']);
+    assert.ok(failure.path.startsWith(blocker + '/'), `failure path is inside decisions/: ${failure.path}`);
+    assert.ok(failure.path.endsWith('-planner-overrides.md'), failure.path);
+    assert.match(failure.error, /^E[A-Z]+$/, 'error is the fs error code only');
+    assert.ok(!JSON.stringify(write.json).includes('secret-override-code'), 'no overrides note content leaks into the response');
+
+    assert.strictEqual(fs.readFileSync(blocker, 'utf8'), 'not a directory\n', 'the file in the way is left untouched');
   } finally {
     await cleanup();
     rmSync(fenceRoot, { recursive: true, force: true });

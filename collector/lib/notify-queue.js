@@ -18,9 +18,10 @@
  * ever appends; the app marks what it has posted on its own side.
  */
 
-import { readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { writeFileAtomicSync } from './fs-atomic.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
@@ -80,9 +81,8 @@ export function enqueueNotification(message, log, config) {
       queue.pending = queue.pending.slice(-MAX_ENTRIES);
     }
 
-    const tmp = `${file}.tmp`;
-    writeFileSync(tmp, JSON.stringify(queue, null, 2));
-    renameSync(tmp, file);
+    // Throws on failure (temp file already removed); logged below.
+    writeFileAtomicSync(file, JSON.stringify(queue, null, 2));
     return true;
   } catch (err) {
     try {

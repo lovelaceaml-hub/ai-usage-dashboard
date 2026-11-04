@@ -31,8 +31,9 @@ subscription usage in one place:
   weekly per-model windows, with exact reset times, plus per-model (Fable/Opus/Sonnet/Haiku)
   and per-project token detail from Claude Code's local records.
 - **Codex (ChatGPT Plus)** — limit percentage, window, and reset time read straight from
-  Codex's local session files, with independent rows for GPT-5.6 Sol, GPT-5.6 Terra,
-  GPT-5.6 Luna, GPT-5.5, GPT-5.4 Mini, GPT-5.3 Codex Spark, and Internal auto review.
+  Codex's local session files, with independent rows for the current GPT-6 Luna,
+  GPT-6.1 Sol and GPT-6 Astra, then the older GPT-5.6 Sol, GPT-5.6 Terra, GPT-5.6 Luna,
+  GPT-5.5, GPT-5.4 Mini, GPT-5.3 Codex Spark, and Internal auto review.
   The dashboard also shows locally measured effort, first-token time, turn duration, and
   output speed when the source provides enough data.
 - **Antigravity (Google AI Pro)** — live quota bars for all four of its limits: a 5-hour
@@ -74,7 +75,8 @@ subscription usage in one place:
 - `dashboard/` — the web dashboard the menu bar opens.
 - `dashboard/lane-planner/` - the Lane Planner page. Two plans broke its `app.js` up on
   2026-09-22, both pure code motion with no change to how the page looks or behaves. The
-  work now lives in twenty modules plus a 394-line entry file. Below the board:
+  work then lived in twenty modules plus a 394-line entry file (on 2026-11-03 the folder
+  holds 25 modules beside a 423-line `app.js`). Below the board:
   `teams.js` (team defaults, helpers and plan-team parsing), `util.js` (small helpers),
   `focus.js` (focus preservation, the API error banner, copy), `api.js` (the in-page mock
   and the fetch helpers), `state.js` (the board state and model helpers), `layout.js`

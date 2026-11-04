@@ -86,7 +86,12 @@ function rotateLogIfNeeded() {
     }
   } catch (err) {
     if (err && /** @type {any} */ (err).code !== 'ENOENT') {
-      // best effort — logging must never crash the daemon
+      // Best effort: logging must never crash the daemon, but say why rotation failed.
+      try {
+        process.stderr.write(`${new Date().toISOString()} [warn] log rotation failed: ${/** @type {any} */ (err).code || /** @type {any} */ (err).message}\n`);
+      } catch {
+        // ignore
+      }
     }
   }
 }
