@@ -74,7 +74,8 @@ subscription usage in one place:
 - `dashboard/` — the web dashboard the menu bar opens.
 - `dashboard/lane-planner/` - the Lane Planner page. Two plans broke its `app.js` up on
   2026-09-22, both pure code motion with no change to how the page looks or behaves. The
-  work now lives in twenty modules plus a 394-line entry file. Below the board:
+  work then lived in twenty modules plus a 394-line entry file (on 2026-11-03 the folder
+  holds 25 modules beside a 423-line `app.js`). Below the board:
   `teams.js` (team defaults, helpers and plan-team parsing), `util.js` (small helpers),
   `focus.js` (focus preservation, the API error banner, copy), `api.js` (the in-page mock
   and the fetch helpers), `state.js` (the board state and model helpers), `layout.js`

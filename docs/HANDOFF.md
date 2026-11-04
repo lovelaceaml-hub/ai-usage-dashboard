@@ -1,5 +1,7 @@
 # Handoff: read this first (updated 2026-10-06, Sol 6.1 is the current Sol)
 
+> **Newest first (2026-11-03, whole-repo review):** see [reviews/2026-11-03-review.md](reviews/2026-11-03-review.md). Top open item: the collector's read routes (`/api/sessions` and the rest) have no Host check, unlike the Lane Planner and Results routes; the fix is written up there but not applied, because it could block the iPhone widget. The review PR escaped the History session table, set `engines.node` to `>=22.13.0`, corrected several docs, and added cloud-ready pieces that nothing on the Mac uses yet: a quota-only snapshot (`collector/lib/public-snapshot.js`, `scripts/export-public-snapshot.mjs`) and a manual-only GitHub Actions check (`.github/workflows/checks.yml`, no schedule).
+
 > **Newest first (2026-10-06, Sol 6.1):** Anthony asked to switch everything from `gpt-6-sol` to `gpt-6.1-sol` after the dashboard showed GPT-6 Sol ahead. The tracking was correct: Codex's own default was already `gpt-6.1-sol`, but Claude's skills (`codex-dispatch`, `steps`, `lane-handoff`, `finish-and-verify`) and `~/.claude/scripts/pool-preflight.mjs` still named `gpt-6-sol`, so every Claude dispatched review ran on it (39 runs on 2026-10-06 from one OM Revenue Cycle Management chat). Now the Lane Planner's current reviewer card is `gpt-6.1-sol` (label GPT-6.1 Sol), `gpt-6-sol` is a retired card so old plans still load with a warning, and `config/config.json` uses `gpt-6.1-sol` in the Advisor ladder and model weights (the `gpt-6-sol` weight stays for past usage). Suite 918 of 918; journeys 7 of 7 and screenshots 10 of 10 pass (the reference shows about 340 differing pixels before this change from live countdowns, about 620 after because of the longer label; no new reference recorded).
 
 > **Newest first (2026-10-02, Results tab plan complete and live):** the dashboard has a seventh tab, **Results** (`dashboard/tabs/results.js`, data from `GET /api/results` in `collector/results/`). It shows success, time and cost per model and effort for helper runs in the shared ledger, plus everyday chats, with editable plan prices (`PUT /api/results/prices`, stored in `data/subscription-prices.json`). Every rule behind the numbers is in [DATA-SOURCES.md](DATA-SOURCES.md) under "Helper-run usage log and the Results tab". No project is hidden (Anthony, 2026-10-02).
@@ -553,7 +555,7 @@ change is wrong, not the baseline.
    `notify-queue.json` + `NotificationBridge.swift`; this REQUIRES the bundle be
    registered with `lsregister`, now a step in `install.sh`. Verified end to end against
    the running collector. `POST /api/test-notification` is still unwired
-   (`http-server.js:497`, no `hooks.onTestNotification`) — use
+   (`http-server.js:556` as of 2026-11-03, no `hooks.onTestNotification`) — use
    `scripts/send-test-notification.js` instead, or wire the hook to call it.)*
 2. **Confirm the Claude auto-refresh LaunchAgent actually fires and works** on a real
    schedule over the next several hours/days: check `data/claude-refresh.log` shows

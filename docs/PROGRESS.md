@@ -1,5 +1,8 @@
 # Project status — updated 2026-08-07: Claude is back on live OAuth numbers
 
+> Historical session log, last written 2026-08-07. Current status is in
+> [HANDOFF.md](HANDOFF.md).
+
 ## Eighteenth session (2026-08-07): a duplicate Keychain item was hiding the login
 
 **The symptom:** Anthony asked why Claude's usage had stopped working when it used to, and

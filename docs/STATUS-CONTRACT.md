@@ -46,8 +46,10 @@ dashboard JS that reads the field, and `tests/status-contract.test.js`.
 | `lastSuccessAt` | string\|null (ISO 8601) | Last time this provider's check succeeded. |
 | `plan` | string\|null | e.g. `"max"`, `"plus"`, `"pro"`. |
 | `model` | string\|null | Current/last-seen model identifier, if known. |
-| `contextWindow` | number\|null | Only present when the provider reports it. |
+| `contextWindow` | number\|null | Always present; `null` when the provider does not report it. |
+| `snapshotAt` | string\|null (ISO 8601) | Only meaningful on Antigravity's cached `state_vscdb` source: when the cached numbers were actually captured, which can be well before `lastSuccessAt` (the read time). `null` elsewhere. |
 | `error` | string\|null | Last error message, if `ok` is false. |
+| `authFailed` | boolean | True when the provider says its sign-in is gone (today only Claude can report this). Drives the sign-in alert. |
 | `parseErrors` | number | Count of parse failures seen for this provider. |
 | `source` | string\|null | Which upstream path produced this state (e.g. Claude's `statusline_file` fallback). Drives freeze detection and the `hint` field — see status-writer.js's `CLAUDE_STATUSLINE_SOURCE`. |
 | `hint` | string\|null | Plain-English action the user must take by hand (e.g. "run `claude` in Terminal"). Only Claude on the statusline-fallback source ever sets this today. |
@@ -74,6 +76,7 @@ Antigravity, one pooled bucket shared by several models.
 | `expired` | boolean | True when `resetsAt` has already passed — the percentage describes a finished period and must not be shown as current. |
 | `suspect` | boolean (optional; present only when true) | The collector's own verdict that this window's number looks frozen (unchanged for hours while local usage kept accumulating) — see `detectSuspectWindows`. Only ever computed for the Claude statusline-fallback source. When present and true, no consumer may present the number as current, same as `expired`. |
 | `windowMinutes` | number (optional) | Present only when the provider reports a window length. Labels must follow this value: 300 minutes is 5-hour, 10080 is weekly, and an omitted/unknown duration gets a neutral “limit” label rather than an invented cadence. |
+| `limitReached` | boolean (optional; present only when true) | The provider's own flag that this pool is refusing calls right now, even if its percentage reads lower. |
 | `models` | string[] (optional) | Present only for pooled windows shared by more than one model (Antigravity's buckets) — names which models draw from this window. Omitted entirely for providers that don't send it (Claude, Codex). |
 
 Antigravity exposes four source-backed family pools: a 5-hour and a weekly window for
