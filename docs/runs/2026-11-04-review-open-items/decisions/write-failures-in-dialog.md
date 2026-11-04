@@ -12,5 +12,6 @@ purpose, so `scripts/check-lane-planner-split.allow.json` has two new substituti
 Nothing moved between modules.
 
 **Reference screenshots.** The new box is hidden unless something fails, and the in-page mock
-never reports a failure, so the October reference should still match. Not yet confirmed: the
-journey comparison has to run on the Mac before this merges. The reference set was not touched.
+never reports a failure, so the box does not appear in the reference journeys. The journey
+comparison on the Mac (2026-11-04) passed 7 of 7 journeys and 10 of 10 screenshots, with the same
+result as `main`. The reference set was not touched.
