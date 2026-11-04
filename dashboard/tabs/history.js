@@ -10,7 +10,7 @@
  * - Searchable & Expandable Session Activity & Performance Table
  * - CSV and JSON Data Export
  */
-import { fetchJsonCached, formatTokens, formatDay, formatModelName, PROVIDER_LABELS, emptyState } from '../lib.js';
+import { fetchJsonCached, formatTokens, formatDay, formatModelName, PROVIDER_LABELS, emptyState, escapeHtml as escapeValue } from '../lib.js';
 
 const DOW_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const WINDOW_KEY_LABELS = {
@@ -652,15 +652,15 @@ function renderSessionsTable(panel) {
         <td><strong>${escapeHtml(providerLabel)}</strong></td>
         <td>${escapeHtml(projectLabel)}</td>
         <td>${escapeHtml(modelsList)}</td>
-        <td>${started}</td>
-        <td>${turns}</td>
-        <td>${tokens}</td>
-        <td>${speed}</td>
+        <td>${escapeValue(started)}</td>
+        <td>${escapeValue(turns)}</td>
+        <td>${escapeValue(tokens)}</td>
+        <td>${escapeValue(speed)}</td>
       </tr>
       <tr id="${detailId}" style="display:none;">
         <td colspan="7" class="hist-td--detail">
           <div class="hist-detail-box">
-            <div><strong>Session ID:</strong> <code>${escapeHtml(s.session_id)}</code> &middot; <strong>Tools:</strong> ${s.tool_calls} &middot; <strong>Subagents:</strong> ${s.subagent_count} &middot; <strong>Files Edited:</strong> ${s.files_edited}</div>
+            <div><strong>Session ID:</strong> <code>${escapeHtml(s.session_id)}</code> &middot; <strong>Tools:</strong> ${escapeValue(s.tool_calls)} &middot; <strong>Subagents:</strong> ${escapeValue(s.subagent_count)} &middot; <strong>Files Edited:</strong> ${escapeValue(s.files_edited)}</div>
             ${s.first_prompt ? `<div><strong>First Prompt:</strong></div><div class="hist-detail-box__prompt">${escapeHtml(s.first_prompt)}</div>` : ''}
             ${s.advisor ? `<div style="margin-top:4px;"><span class="adv-verdict-tag" data-verdict="${s.advisor.right_sized ? 'right-sized' : 'lighter'}">${advisorTagLabel(s.advisor)}</span> Rec: ${escapeHtml(cleanModelName(s.advisor.recommended_model))}</div>` : ''}
           </div>

@@ -1,0 +1,45 @@
+# Cloud checks for ai-usage-dashboard.
+#
+# Manual only: it runs when someone presses "Run workflow" on GitHub's Actions tab.
+# There is deliberately no schedule, push or pull_request trigger (2026-11-03 review);
+# adding one is Anthony's call. Nothing here deploys, and nothing reads the Mac.
+#
+# It runs on Linux, so it cannot test what needs macOS (Keychain, launchd, the Swift
+# menu-bar app, Antigravity's local server). The full suite has never been run on
+# Linux, so it is off by default.
+
+name: checks
+
+on:
+  workflow_dispatch:
+    inputs:
+      full_suite:
+        description: "Also run the full test suite (never yet run on Linux; may hit Mac-only tests)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Syntax check every JavaScript file
+        run: |
+          git ls-files '*.js' '*.mjs' ':!:dashboard/vendor/**' | while read -r f; do
+            node --check "$f" || { echo "Syntax error in $f"; exit 1; }
+          done
+
+      - name: Focused tests (pure code, no Mac files)
+        run: node --test tests/public-snapshot.test.js tests/status-contract.test.js tests/dashboard-lib.test.js tests/model-catalog.test.js
+
+      - name: Full test suite
+        if: ${{ inputs.full_suite }}
+        run: npm test
