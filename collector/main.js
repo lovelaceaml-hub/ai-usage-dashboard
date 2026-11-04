@@ -36,6 +36,8 @@ import { applyEvents, rebuildAll } from './lib/rollups.js';
 import { ProviderError } from './lib/provider-error.js';
 import { buildStatus, writeStatus, isExpiredWindow } from './lib/status-writer.js';
 import { startServer } from './lib/http-server.js';
+import { parseKeychainDump } from './lib/keychain-dump.js';
+import { sweepStaleTempFiles } from './lib/fs-atomic.js';
 import { checkAndNotify, checkResetNotifications, checkAuthNotifications } from './lib/notify.js';
 import { maybeKickstartRefresh } from './lib/claude-auto-refresh.js';
 import * as claudeProvider from './providers/claude.js';
@@ -170,23 +172,7 @@ async function listKeychainEntries(prefix) {
     encoding: 'utf8',
     maxBuffer: 128 * 1024 * 1024,
   });
-  const unescape = (s) => s.replace(/\\(.)/g, '$1');
-  const entries = [];
-  const seen = new Set();
-  // One item per "keychain: ..." block; svce and acct must be paired within the same block.
-  for (const block of stdout.split(/^keychain: /m)) {
-    const svce = /"svce"<blob>="((?:[^"\\]|\\.)*)"/.exec(block);
-    if (!svce) continue;
-    const service = unescape(svce[1]);
-    if (!service.startsWith(prefix)) continue;
-    const acct = /"acct"<blob>="((?:[^"\\]|\\.)*)"/.exec(block);
-    const account = acct ? unescape(acct[1]) : null;
-    const key = `${service}\u0000${account ?? ''}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    entries.push({ service, account });
-  }
-  return entries;
+  return parseKeychainDump(stdout, prefix);
 }
 
 /**
@@ -701,6 +687,9 @@ async function main() {
   }
 
   if (!once) {
+    // A crash between a write and its rename can strand a temp file in data/.
+    for (const name of sweepStaleTempFiles(dataDir)) log('info', `removed leftover temp file ${name}`);
+
     // Start HTTP before the first provider round. Transcript replay and SQLite
     // cache warm-up can be slow on a cold launch; the dashboard should still open
     // immediately and show the last known snapshot while that work completes.

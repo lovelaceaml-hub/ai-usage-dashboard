@@ -24,14 +24,9 @@ log() { printf '\033[1m[install]\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31m[install] ERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 
 # --- 1. Resolve an absolute node path (launchd has no PATH/nvm) -------------
-NODE_BIN=""
-if [ -d "$HOME/.nvm/versions/node" ]; then
-  NODE_BIN="$(ls -d "$HOME/.nvm/versions/node"/*/bin/node 2>/dev/null | sort -V | tail -1 || true)"
-fi
-if [ -z "$NODE_BIN" ] || [ ! -x "$NODE_BIN" ]; then
-  NODE_BIN="$(command -v node || true)"
-fi
-[ -n "$NODE_BIN" ] && [ -x "$NODE_BIN" ] || fail "Could not find node. Install Node.js, then re-run."
+# shellcheck source=lib/find-node.sh
+source "$PROJECT/scripts/lib/find-node.sh"
+find_node || fail "Could not find Node.js ${NODE_FLOOR_MAJOR}.${NODE_FLOOR_MINOR} or newer. Install it, then re-run."
 log "Using node: $NODE_BIN ($("$NODE_BIN" --version))"
 
 # --- 2. Build the app --------------------------------------------------------
