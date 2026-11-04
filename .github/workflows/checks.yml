@@ -13,8 +13,8 @@ name: checks
 on:
   workflow_dispatch:
     inputs:
-      full_suite:
-        description: "Also run the full test suite (never yet run on Linux; may hit Mac-only tests)"
+      full_suite_approved:
+        description: "Run the full test suite. Only with Anthony's explicit approval for this run (AGENTS.md, 2026-10-17). Never yet run on Linux."
         type: boolean
         default: false
 
@@ -41,5 +41,5 @@ jobs:
         run: node --test tests/public-snapshot.test.js tests/status-contract.test.js tests/dashboard-lib.test.js tests/model-catalog.test.js
 
       - name: Full test suite
-        if: ${{ inputs.full_suite }}
+        if: ${{ inputs.full_suite_approved }}
         run: npm test
