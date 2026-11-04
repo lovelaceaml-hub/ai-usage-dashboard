@@ -94,11 +94,10 @@ trap 'rm -rf "$LOCK_DIR" 2>/dev/null || true' EXIT
 
 # --- Resolve node (launchd has no PATH/nvm), same style as run-collector.sh -
 NODE_BIN=""
-if [ -d "$HOME/.nvm/versions/node" ]; then
-  NODE_BIN="$(ls -d "$HOME/.nvm/versions/node"/*/bin/node 2>/dev/null | sort -V | tail -1 || true)"
-fi
-if [ -z "$NODE_BIN" ] || [ ! -x "$NODE_BIN" ]; then
-  NODE_BIN="$(command -v node 2>/dev/null || true)"
+if [ -f "$PROJECT/scripts/lib/find-node.sh" ]; then
+  # shellcheck source=lib/find-node.sh
+  source "$PROJECT/scripts/lib/find-node.sh"
+  find_node || true
 fi
 
 # --- Keychain read ----------------------------------------------------------
@@ -122,23 +121,7 @@ claude_creds() {
 
   # Attribute-only dump: no secret is read here, so it cannot raise a prompt.
   # $USER first — that is where the real login has always lived.
-  for acct in $(security dump-keychain 2>/dev/null | "$NODE_BIN" -e '
-    let s = "";
-    process.stdin.on("data", d => s += d);
-    process.stdin.on("end", () => {
-      const svc = process.argv[1], me = process.argv[2];
-      const out = [];
-      for (const b of s.split(/^keychain: /m)) {
-        const sv = /"svce"<blob>="((?:[^"\\]|\\.)*)"/.exec(b);
-        if (!sv || sv[1].replace(/\\(.)/g, "$1") !== svc) continue;
-        const ac = /"acct"<blob>="((?:[^"\\]|\\.)*)"/.exec(b);
-        if (ac) out.push(ac[1].replace(/\\(.)/g, "$1"));
-      }
-      const uniq = [...new Set(out)].filter(a => /^[A-Za-z0-9._-]+$/.test(a));
-      uniq.sort((a, b) => (a === me ? -1 : 0) - (b === me ? -1 : 0));
-      process.stdout.write(uniq.join("\n"));
-    });
-  ' "$KEYCHAIN_SERVICE" "${USER:-}" 2>/dev/null || true); do
+  for acct in $(security dump-keychain 2>/dev/null | "$NODE_BIN" "$PROJECT/scripts/keychain-candidates.mjs" "$KEYCHAIN_SERVICE" "${USER:-}" 2>/dev/null || true); do
     local try
     try="$(security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$acct" -w 2>/dev/null || true)"
     case "$try" in *'"claudeAiOauth"'*) printf '%s' "$try"; return 0 ;; esac

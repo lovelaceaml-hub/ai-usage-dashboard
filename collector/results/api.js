@@ -6,8 +6,7 @@
  * Lane Planner routes in collector/lib/lane-planner-api.js: the GET passes the
  * read guard (allowed Host, not cross-site); the PUT passes the mutation guard
  * (JSON content type, X-Lane-Planner: 1, allowed Host, Origin matching Host,
- * not cross-site). The guard logic is copied, not imported, because that
- * module does not export it and belongs to another lane.
+ * not cross-site). The guards live in collector/lib/request-guard.js.
  */
 
 import fs from 'node:fs';
@@ -16,11 +15,10 @@ import { fileURLToPath } from 'node:url';
 import { computeResults } from './compute.js';
 import { readPrices, validatePrices, writePrices } from './prices.js';
 import { ALLOWED_DAYS, CACHE_TTL_MS, DEFAULT_DAYS, LEDGER_PATH } from './defaults.js';
+import { allowedHosts, checkMutationGuard, checkReadGuard, readJsonBody, sendJson } from '../lib/request-guard.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
-const TAILSCALE_HOST = 'anthonys-macbook-pro.tailb0b3c2.ts.net';
-const DEFAULT_PORT = 8990;
 const MAX_BODY_BYTES = 16 * 1024;
 
 /** @type {Map<string, any>} */
@@ -32,16 +30,6 @@ export function clearResultsCache() {
 }
 
 /**
- * @param {import('node:http').ServerResponse} res
- * @param {number} status
- * @param {object} obj
- */
-function sendJson(res, status, obj) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-  res.end(JSON.stringify(obj));
-}
-
-/**
  * The collector's data directory (config.dataDir, relative to the repo root).
  * @param {any} config
  * @returns {string}
@@ -49,94 +37,6 @@ function sendJson(res, status, obj) {
 export function resolveDataDir(config) {
   const dir = (config && config.dataDir) || 'data';
   return path.isAbsolute(dir) ? dir : path.join(PROJECT_ROOT, dir);
-}
-
-/**
- * Same allowlist as lane-planner-api.js buildAllowedHosts, plus the port the
- * request actually arrived on (equal to config.port on the live collector).
- * @param {any} config
- * @param {import('node:http').IncomingMessage} req
- * @returns {Set<string>}
- */
-export function allowedHosts(config, req) {
-  const ports = new Set([(config && config.port) || DEFAULT_PORT]);
-  const local = req.socket && req.socket.localPort;
-  if (local) ports.add(local);
-  const hosts = [TAILSCALE_HOST];
-  for (const port of ports) {
-    hosts.push(`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`, `${TAILSCALE_HOST}:${port}`);
-  }
-  const extra = config && config.lanePlanner && config.lanePlanner.allowedHosts;
-  if (Array.isArray(extra)) for (const h of extra) if (typeof h === 'string' && h) hosts.push(h);
-  return new Set(hosts.map((h) => h.toLowerCase()));
-}
-
-/**
- * @param {import('node:http').IncomingMessage} req
- * @param {Set<string>} hosts
- * @returns {string|null}
- */
-export function checkReadGuard(req, hosts) {
-  const host = req.headers.host;
-  if (!host || !hosts.has(String(host).toLowerCase())) return 'host not allowed';
-  if (req.headers['sec-fetch-site'] === 'cross-site') return 'cross-site request blocked';
-  return null;
-}
-
-/**
- * @param {import('node:http').IncomingMessage} req
- * @param {Set<string>} hosts
- * @returns {string|null}
- */
-export function checkMutationGuard(req, hosts) {
-  const mediaType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
-  if (mediaType !== 'application/json') return 'content-type must be application/json';
-  if (req.headers['x-lane-planner'] !== '1') return 'missing X-Lane-Planner header';
-  const host = req.headers.host;
-  if (!host || !hosts.has(String(host).toLowerCase())) return 'host not allowed';
-  const origin = req.headers.origin;
-  if (origin) {
-    let originHost;
-    try {
-      originHost = new URL(String(origin)).host;
-    } catch {
-      return 'invalid origin header';
-    }
-    if (originHost !== host) return 'origin does not match host';
-  }
-  if (req.headers['sec-fetch-site'] === 'cross-site') return 'cross-site request blocked';
-  return null;
-}
-
-/**
- * @param {import('node:http').IncomingMessage} req
- * @returns {Promise<any>}
- */
-function readJsonBody(req) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    let size = 0;
-    let tooLarge = false;
-    req.on('data', (chunk) => {
-      size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
-        tooLarge = true;
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on('end', () => {
-      if (tooLarge) return reject(Object.assign(new Error('request body too large'), { code: 'BODY_TOO_LARGE' }));
-      const raw = Buffer.concat(chunks).toString('utf8');
-      if (!raw) return resolve({});
-      try {
-        resolve(JSON.parse(raw));
-      } catch {
-        reject(Object.assign(new Error('invalid JSON body'), { code: 'INVALID_JSON' }));
-      }
-    });
-    req.on('error', reject);
-  });
 }
 
 /**
@@ -262,7 +162,7 @@ export function handleResultsRequest(req, res, deps) {
       sendJson(res, 403, { error: reason });
       return true;
     }
-    readJsonBody(req)
+    readJsonBody(req, MAX_BODY_BYTES)
       .then((body) => {
         const v = validatePrices(body);
         if (!v.ok) return sendJson(res, 400, { error: v.error });

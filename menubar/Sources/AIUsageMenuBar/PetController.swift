@@ -86,7 +86,6 @@ final class PetController: NSObject {
 
     private var panel: PetPanel?
     private var view: PetView?
-    private let notifyQueuePath: String
 
     /// What each provider looked like on the previous refresh, so a change can
     /// be recognised. Keyed by provider name.
@@ -117,8 +116,7 @@ final class PetController: NSObject {
 
     var isVisible: Bool { panel?.isVisible ?? false }
 
-    init(notifyQueuePath: String) {
-        self.notifyQueuePath = notifyQueuePath
+    override init() {
         super.init()
     }
 
@@ -233,7 +231,7 @@ final class PetController: NSObject {
     // MARK: - Status updates
 
     /// Called by MenuController every refresh with the freshly decoded status.
-    func update(status: Status?, stale: Bool) {
+    func update(status: Status?, stale: Bool, pending: [NotifyQueueEntry]) {
         let readings = ProviderInsight.readings(from: status, stale: stale)
         lastReadings = readings
         guard isVisible else {
@@ -246,7 +244,7 @@ final class PetController: NSObject {
         view?.setReadings(readings)
         greetIfNeeded()
         announceChanges(readings)
-        drainNotifyQueue(readings)
+        drainNotifyQueue(pending, readings: readings)
         chatterIfDue(readings)
     }
 
@@ -306,22 +304,8 @@ final class PetController: NSObject {
 
     /// Mirrors the collector's queued notifications into bubbles, using a
     /// separate high-water mark from NotificationBridge so both can fire.
-    private func drainNotifyQueue(_ readings: [ProviderInsight.Reading]) {
-        struct QueueFile: Codable {
-            var nextId: Int?
-            var pending: [Entry]?
-        }
-        struct Entry: Codable {
-            var id: Int
-            var title: String?
-            var body: String?
-            var createdAt: String?
-        }
-
-        guard let data = FileManager.default.contents(atPath: notifyQueuePath),
-              let queue = try? JSONDecoder().decode(QueueFile.self, from: data),
-              let pending = queue.pending, !pending.isEmpty
-        else { return }
+    private func drainNotifyQueue(_ pending: [NotifyQueueEntry], readings: [ProviderInsight.Reading]) {
+        guard !pending.isEmpty else { return }
 
         let defaults = UserDefaults.standard
         let lastBubbled = defaults.integer(forKey: bubbledIdKey)

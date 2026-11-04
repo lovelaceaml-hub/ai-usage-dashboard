@@ -3,6 +3,8 @@ import assert from 'node:assert';
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import os from 'node:os';
+import fs from 'node:fs';
+import path from 'node:path';
 import { writeFileAtomicSync } from '../collector/lib/fs-atomic.js';
 
 function withTmpDir(fn) {
@@ -63,4 +65,32 @@ test('writeFileAtomicSync throws when the directory does not exist and creates n
     assert.throws(() => writeFileAtomicSync(target, 'data'), { code: 'ENOENT' });
     assert.deepStrictEqual(readdirSync(dir), []);
   });
+});
+
+test('sweepStaleTempFiles removes only old files with our temp names', async () => {
+  const { sweepStaleTempFiles } = await import('../collector/lib/fs-atomic.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sweep-'));
+  try {
+    const stale = ['.status.json.123-1700000000000-abc123.tmp', '.subscription-prices-1-1700000000000-x9.tmp', '.claude-ratelimits.json.tmp-141-1789681175945'];
+    const keep = ['status.json', 'usage.db', '.hidden-note', 'report.tmp', '.status.json.tmp-note', '.status.json.tmp'];
+    for (const name of [...stale, ...keep]) fs.writeFileSync(path.join(dir, name), 'x');
+    fs.mkdirSync(path.join(dir, '.dir.1-2-a.tmp'));
+    const fresh = '.notify-queue.json.9-1800000000000-new.tmp';
+    fs.writeFileSync(path.join(dir, fresh), 'x');
+    const now = Date.now();
+    const old = new Date(now - 2 * 60 * 60 * 1000);
+    for (const name of [...stale, ...keep]) fs.utimesSync(path.join(dir, name), old, old);
+    fs.utimesSync(path.join(dir, '.dir.1-2-a.tmp'), old, old);
+
+    assert.deepStrictEqual(sweepStaleTempFiles(dir, { now }).sort(), [...stale].sort());
+    const left = fs.readdirSync(dir).sort();
+    assert.deepStrictEqual(left, [...keep, fresh, '.dir.1-2-a.tmp'].sort(), 'non-matching names, fresh temps and folders stay');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('sweepStaleTempFiles never throws on a missing folder', async () => {
+  const { sweepStaleTempFiles } = await import('../collector/lib/fs-atomic.js');
+  assert.deepStrictEqual(sweepStaleTempFiles('/nonexistent/folder/for/sweep'), []);
 });

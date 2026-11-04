@@ -155,6 +155,11 @@ export function writeStatusFor(data) {
       tone: 'error',
     };
   }
+  const failures = (data && data.writeFailures) || [];
+  if (failures.length) {
+    const noun = failures.length === 1 ? '1 other file' : `${failures.length} other files`;
+    return { text: `The plan file was written, but ${noun} could not be saved. Review the list below.`, tone: 'error' };
+  }
   const warnings = (data && data.scriptWarnings) || [];
   const ordersSkipped = (data && data.ordersSkipped) || [];
   if (warnings.length || ordersSkipped.length) {

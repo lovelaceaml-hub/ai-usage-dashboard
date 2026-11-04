@@ -16,19 +16,6 @@ import UserNotifications
 /// posted, so a queue the app never saw (app not running) can't replay.
 final class NotificationBridge: NSObject, UNUserNotificationCenterDelegate {
 
-    private struct QueueFile: Codable {
-        var nextId: Int?
-        var pending: [Entry]?
-    }
-
-    private struct Entry: Codable {
-        var id: Int
-        var title: String?
-        var body: String?
-        var createdAt: String?
-    }
-
-    private let queuePath: String
     private let defaultsKey = "lastPostedNotificationId"
 
     /// Entries older than this are marked seen but never shown. Without it, a
@@ -44,8 +31,7 @@ final class NotificationBridge: NSObject, UNUserNotificationCenterDelegate {
 
     private var authorized = false
 
-    init(queuePath: String) {
-        self.queuePath = queuePath
+    override init() {
         self.center = Bundle.main.bundleIdentifier != nil ? UNUserNotificationCenter.current() : nil
         super.init()
         center?.delegate = self
@@ -70,12 +56,8 @@ final class NotificationBridge: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// Post anything the collector has queued since the last drain.
-    func drainQueue() {
-        guard let center else { return }
-        guard let data = FileManager.default.contents(atPath: queuePath),
-              let queue = try? JSONDecoder().decode(QueueFile.self, from: data),
-              let pending = queue.pending, !pending.isEmpty
-        else { return }
+    func drainQueue(_ pending: [NotifyQueueEntry]) {
+        guard let center, !pending.isEmpty else { return }
 
         let defaults = UserDefaults.standard
         let lastPosted = defaults.integer(forKey: defaultsKey) // 0 when unset

@@ -462,6 +462,10 @@ When you write a plan, the write dialog lists these protected files under "Order
 untouched." That label means the marker line is no longer each file's first line because
 you hand-edited it, not that the page removed the marker for you.
 
+If the plan file saved but another file it writes alongside (a lane file, a work order or
+the overrides note) could not be saved, the write dialog says so in its status line and
+lists each one under "Files that could not be saved," with the reason code.
+
 **Import an existing plan:** in the Write plan dialog, switch to Update lanes. Pick a
 Target docs folder, then pick a plan file from the Existing plan list. Press "Load this
 plan into the board" to bring that file's lanes onto the board. If the board already has
