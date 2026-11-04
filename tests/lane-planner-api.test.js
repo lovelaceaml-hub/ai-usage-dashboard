@@ -1015,6 +1015,7 @@ test('write: a first write creates the order with the marker as its first line, 
     assert.ok(write.json.written.includes(l0OrderPath), 'orders/L0.md is listed in written');
     assert.ok(write.json.written.includes(l1OrderPath), 'orders/L1.md is listed in written');
     assert.deepStrictEqual(write.json.ordersSkipped, [], 'nothing was skipped on a first write');
+    assert.deepStrictEqual(write.json.writeFailures, [], 'nothing failed on a first write');
     assert.strictEqual(fs.readdirSync(ordersDir).length, 2);
 
     // Every order lives inside the fenced run tree, not merely somewhere on disk.
@@ -1319,6 +1320,53 @@ test('write: orders are skipped entirely, with a scriptWarnings line, when the r
       'a scriptWarnings line explains the orders were skipped'
     );
     assert.deepStrictEqual(write.json.ordersSkipped, []);
+  } finally {
+    await cleanup();
+    rmSync(fenceRoot, { recursive: true, force: true });
+  }
+});
+
+test('write: a best-effort write that fails (overrides note blocked by a file at decisions/) still answers 200 and is listed in writeFailures', async () => {
+  const fenceRoot = tmpFenceRoot();
+  const planId = 'blocked-overrides-plan';
+  // A regular file where the run tree's decisions/ directory should go, so
+  // creating the overrides note inside it fails. This works even as root,
+  // where a read-only chmod would not block the write.
+  const runTreeDir = join(fenceRoot, 'runs', planId);
+  fs.mkdirSync(runTreeDir, { recursive: true });
+  const blocker = join(runTreeDir, 'decisions');
+  fs.writeFileSync(blocker, 'not a directory\n');
+  const loadGenerator = async () => makeFakeGenerator({ planText: '# Blocked Overrides Plan\n\nbody\n' });
+  const { call, cleanup } = await withServer({ fence: { roots: [fenceRoot] }, loadGenerator, spawn: makeFakeSpawn() });
+  try {
+    const layout = {
+      schemaVersion: 1,
+      mode: 'new',
+      title: 'Blocked Overrides Plan',
+      planId,
+      targetDocsDir: fenceRoot,
+      lanes: [{ id: 'L0', role: 'writer', title: 'Solo lane' }],
+      overrides: [{ slotId: 'L0', code: 'secret-override-code', message: 'kept on purpose', keptAt: 'now' }],
+    };
+    const write = await call('POST', '/api/lane-planner/write', {
+      headers: MUT_HEADERS,
+      body: JSON.stringify({ layout, confirm: true }),
+    });
+    assert.strictEqual(write.status, 200, JSON.stringify(write.json));
+    assert.ok(fs.existsSync(write.json.planPath), 'the plan file itself still landed');
+    assert.deepStrictEqual(write.json.written, [write.json.planPath], 'the failed overrides note is not listed in written');
+    assert.deepStrictEqual(write.json.ordersSkipped, []);
+
+    assert.ok(Array.isArray(write.json.writeFailures), 'writeFailures is an array');
+    assert.strictEqual(write.json.writeFailures.length, 1, JSON.stringify(write.json.writeFailures));
+    const [failure] = write.json.writeFailures;
+    assert.deepStrictEqual(Object.keys(failure).sort(), ['error', 'path']);
+    assert.ok(failure.path.startsWith(blocker + '/'), `failure path is inside decisions/: ${failure.path}`);
+    assert.ok(failure.path.endsWith('-planner-overrides.md'), failure.path);
+    assert.match(failure.error, /^E[A-Z]+$/, 'error is the fs error code only');
+    assert.ok(!JSON.stringify(write.json).includes('secret-override-code'), 'no overrides note content leaks into the response');
+
+    assert.strictEqual(fs.readFileSync(blocker, 'utf8'), 'not a directory\n', 'the file in the way is left untouched');
   } finally {
     await cleanup();
     rmSync(fenceRoot, { recursive: true, force: true });

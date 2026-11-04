@@ -914,6 +914,23 @@ function renderOverrides(overrides) {
 }
 
 /**
+ * A short, content-free description of a failed best-effort write for the
+ * write response's `writeFailures`: the error's code (e.g. EACCES, ENOTDIR)
+ * when it has one, else its message cut to 200 characters. Never includes
+ * the text that was being written.
+ * @param {unknown} err
+ * @returns {string}
+ */
+function describeWriteError(err) {
+  const code = err && typeof err === 'object' && typeof (/** @type {any} */ (err).code) === 'string'
+    ? /** @type {any} */ (err).code
+    : '';
+  if (code) return code;
+  const message = String((err && typeof err === 'object' && /** @type {any} */ (err).message) || err || 'unknown error');
+  return message.length > 200 ? `${message.slice(0, 200)}…` : message;
+}
+
+/**
  * @returns {string} a colon-free UTC timestamp safe for a filename.
  */
 function fileStamp() {
@@ -1790,6 +1807,14 @@ async function handleWrite(req, res, deps) {
   // itself printed to stderr.
   const scriptWarnings = extractWarnings(scriptResult.stderr);
   const ordersSkipped = [];
+  // Every best-effort write below that fails (a lane front-matter seed, the
+  // planner overrides note, a work order) is recorded here as
+  // { path, error } instead of being silently dropped from `written`, so
+  // the response says what did not land. `error` is only the error code
+  // (e.g. EACCES) or a short message, never file contents. Always present,
+  // [] when nothing failed. The HTTP status stays 200 either way: the plan
+  // file and run tree have already landed by this point.
+  const writeFailures = [];
 
   // Seed the front matter of every lane file the script just created (never
   // one that already existed before this write). The script's own body
@@ -1813,21 +1838,25 @@ async function handleWrite(req, res, deps) {
     try {
       writeFileAtomic(laneFilePath, replaced);
       written.push(laneFilePath);
-    } catch {
-      // best effort: the plan file and run tree already landed
+    } catch (err) {
+      // best effort: the plan file and run tree already landed, so this
+      // never fails the write, but it is reported in writeFailures.
+      writeFailures.push({ path: laneFilePath, error: describeWriteError(err) });
     }
   }
 
   if (Array.isArray(layout.overrides) && layout.overrides.length > 0) {
+    const decisionsDir = path.join(runTreePath, 'decisions');
+    const overridesPath = path.join(decisionsDir, `${fileStamp()}-planner-overrides.md`);
     try {
-      const decisionsDir = path.join(runTreePath, 'decisions');
       fs.mkdirSync(decisionsDir, { recursive: true });
-      const overridesPath = path.join(decisionsDir, `${fileStamp()}-planner-overrides.md`);
       writeFileAtomic(overridesPath, renderOverrides(layout.overrides));
       written.push(overridesPath);
-    } catch {
+    } catch (err) {
       // best effort: the plan file and run tree already landed; the
-      // overrides note is a courtesy record, not load-bearing.
+      // overrides note is a courtesy record, not load-bearing, so this
+      // never fails the write, but it is reported in writeFailures.
+      writeFailures.push({ path: overridesPath, error: describeWriteError(err) });
     }
   }
 
@@ -1857,8 +1886,9 @@ async function handleWrite(req, res, deps) {
   // The file name is the lane's own id string, `${lane.id}.md`, never a
   // position-derived number, so a non-numeric lane id can never collide
   // with another lane's file. Each order's write is best effort: a throw
-  // here (render or write) is swallowed and never fails the overall write,
-  // since the plan file and run tree have already landed by this point.
+  // here (render or write) never fails the overall write, since the plan
+  // file and run tree have already landed by this point; it is recorded in
+  // `writeFailures` instead.
   // layout.lanes was already checked by validateLayout above: every
   // present lane has a string id matching LANE_ID_RE, so `${lane.id}.md`
   // can never itself contain a path separator or a ".." segment; the
@@ -1914,8 +1944,10 @@ async function handleWrite(req, res, deps) {
         if (typeof orderText !== 'string') continue;
         writeFileAtomic(orderPath, orderText);
         written.push(orderPath);
-      } catch {
-        // best effort: the plan file and run tree already landed
+      } catch (err) {
+        // best effort: the plan file and run tree already landed, so this
+        // never fails the write, but it is reported in writeFailures.
+        writeFailures.push({ path: orderPath, error: describeWriteError(err) });
       }
     }
   }
@@ -1928,6 +1960,7 @@ async function handleWrite(req, res, deps) {
     scriptWarnings,
     written,
     ordersSkipped,
+    writeFailures,
   });
 }
 

@@ -6,7 +6,6 @@
  * consumers.
  */
 
-import fs from 'node:fs';
 import path from 'node:path';
 import {
   todayTotals,
@@ -17,6 +16,7 @@ import {
   latestTurnMetric,
 } from './db.js';
 import { CODEX_MODEL_CATALOG, formatModelName } from './model-catalog.js';
+import { writeFileAtomicSync } from './fs-atomic.js';
 
 /**
  * @typedef {Object} LimitWindow
@@ -672,20 +672,11 @@ export function buildStatus({ config, providerStates, db, alerts }) {
 }
 
 /**
- * Atomically writes status.json (write .tmp then rename).
+ * Atomically writes status.json (unique hidden temp file, then rename; the
+ * temp file is removed and the error rethrown if the write fails).
  * @param {string} dataDir
  * @param {object} statusObj
  */
 export function writeStatus(dataDir, statusObj) {
-  const target = path.join(dataDir, 'status.json');
-  // Unique temp name per process, removed if the write fails, so two writers
-  // never share a temp file and a failed write leaves nothing behind.
-  const tmp = `${target}.${process.pid}.tmp`;
-  try {
-    fs.writeFileSync(tmp, JSON.stringify(statusObj, null, 2));
-    fs.renameSync(tmp, target);
-  } catch (err) {
-    try { fs.rmSync(tmp, { force: true }); } catch { /* nothing to remove */ }
-    throw err;
-  }
+  writeFileAtomicSync(path.join(dataDir, 'status.json'), JSON.stringify(statusObj, null, 2));
 }
