@@ -19,6 +19,10 @@ final class MenuController: NSObject, NSMenuDelegate {
     private let detailMenu = NSMenu()
     private var timer: Timer?
     private let statusPath: String
+    private let queuePath: String
+    /// What the last refresh read from notify-queue.json. Both consumers keep their
+    /// own high-water mark, so handing them the same entries twice is harmless.
+    private var lastPending: [NotifyQueueEntry] = []
     private var lastStatus: Status?
     private let notifications: NotificationBridge
     /// The floating desktop sheep. Fed from this class's existing refresh so
@@ -32,9 +36,9 @@ final class MenuController: NSObject, NSMenuDelegate {
         statusPath = ProcessInfo.processInfo.environment["AI_USAGE_STATUS_PATH"]
             ?? "/Users/anthony/Projects/ai-usage-dashboard/data/status.json"
         // The collector queues notifications beside status.json.
-        let queuePath = (statusPath as NSString).deletingLastPathComponent + "/notify-queue.json"
-        notifications = NotificationBridge(queuePath: queuePath)
-        pets = PetController(notifyQueuePath: queuePath)
+        queuePath = (statusPath as NSString).deletingLastPathComponent + "/notify-queue.json"
+        notifications = NotificationBridge()
+        pets = PetController()
         super.init()
         notifications.requestAuthorization()
 
@@ -51,7 +55,7 @@ final class MenuController: NSObject, NSMenuDelegate {
         refresh()
         pets.restoreVisibility()
 
-        let t = Timer(timeInterval: 30, target: self, selector: #selector(refresh), userInfo: nil, repeats: true)
+        let t = Timer(timeInterval: 30, target: self, selector: #selector(refreshInBackground), userInfo: nil, repeats: true)
         t.tolerance = 5
         RunLoop.main.add(t, forMode: .common)
         timer = t
@@ -70,18 +74,41 @@ final class MenuController: NSObject, NSMenuDelegate {
 
     // MARK: - Loading
 
-    private func loadStatus() -> Status? {
-        guard let data = FileManager.default.contents(atPath: statusPath) else { return nil }
+    /// Reads the status file. Safe to call off the main thread.
+    private static func loadStatus(path: String) -> Status? {
+        guard let data = FileManager.default.contents(atPath: path) else { return nil }
         return try? JSONDecoder().decode(Status.self, from: data)
     }
 
+    /// Reads now, on the main thread. For the moments the caller needs the fresh
+    /// result straight away: launch, opening a menu, "Refresh now".
     @objc private func refresh() {
-        let status = loadStatus()
+        apply(status: Self.loadStatus(path: statusPath),
+              pending: NotifyQueue.readPending(path: queuePath))
+    }
+
+    /// The 30-second timer: reads and decodes off the main thread, so a slow disk
+    /// can never stall the menu bar, then updates the interface on the main thread.
+    @objc private func refreshInBackground() {
+        let statusPath = statusPath
+        let queuePath = queuePath
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let status = Self.loadStatus(path: statusPath)
+            let pending = NotifyQueue.readPending(path: queuePath)
+            DispatchQueue.main.async {
+                self?.apply(status: status, pending: pending)
+            }
+        }
+    }
+
+    private func apply(status: Status?, pending: [NotifyQueueEntry]) {
         lastStatus = status
+        lastPending = pending
         updateStatusItems(status)
-        notifications.drainQueue()
+        notifications.drainQueue(pending)
         pets.update(status: status,
-                    stale: status == nil || StatusHelpers.isStale(generatedAt: status?.generatedAt))
+                    stale: status == nil || StatusHelpers.isStale(generatedAt: status?.generatedAt),
+                    pending: pending)
     }
 
     // MARK: - Menu-bar items (name + ring)
@@ -303,7 +330,8 @@ final class MenuController: NSObject, NSMenuDelegate {
         pets.toggle()
         if pets.isVisible {
             pets.update(status: lastStatus,
-                        stale: lastStatus == nil || StatusHelpers.isStale(generatedAt: lastStatus?.generatedAt))
+                        stale: lastStatus == nil || StatusHelpers.isStale(generatedAt: lastStatus?.generatedAt),
+                        pending: lastPending)
         }
     }
 
