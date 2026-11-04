@@ -27,6 +27,20 @@ function sha256(text) {
 // Without both, the request never reaches the route handler at all.
 const MUT_HEADERS = { 'Content-Type': 'application/json', 'X-Lane-Planner': '1' };
 
+// Two tests use the real Mac setup: the default fence roots under ~/Projects and
+// the installed record tree script. Where those paths are absent (a cloud
+// container or CI), they skip with this reason instead of failing; on the Mac
+// they run exactly as before. Paths match DEFAULT_FENCE and
+// DEFAULT_RUN_TREE_SCRIPT in collector/lib/lane-planner-api.js.
+const MAC_PROJECTS_DIR = '/Users/anthony/Projects';
+const MAC_RUN_TREE_SCRIPT = '/Users/anthony/.claude/scripts/new-run-tree.sh';
+const SKIP_NO_MAC_PROJECTS = fs.existsSync(MAC_PROJECTS_DIR)
+  ? false
+  : `Mac-only: needs the default fence roots under ${MAC_PROJECTS_DIR}`;
+const SKIP_NO_RUN_TREE_SCRIPT = fs.existsSync(MAC_RUN_TREE_SCRIPT)
+  ? false
+  : `Mac-only: needs the installed record tree script at ${MAC_RUN_TREE_SCRIPT}`;
+
 /**
  * Starts the real collector HTTP server (the same startServer the
  * production app uses) with a temp SQLite db, so these tests exercise the
@@ -285,7 +299,7 @@ test('fence: a deny entry matches regardless of the requested path\'s case (APFS
   }
 });
 
-test('config: a fence with only "deny" set still uses the default roots and still denies OptimuMedicine (merge, not replace)', async () => {
+test('config: a fence with only "deny" set still uses the default roots and still denies OptimuMedicine (merge, not replace)', { skip: SKIP_NO_MAC_PROJECTS }, async () => {
   // No roots override at all: a naive `d.fence || DEFAULT_FENCE` would drop
   // the default roots entirely the moment any fence field is supplied,
   // leaving /targets with nothing to enumerate.
@@ -884,7 +898,7 @@ test('spawn: a non-function spawn override falls back to the real spawn instead 
 // Lane file front-matter reseeding, using the real record-tree script
 // ---------------------------------------------------------------------------
 
-test('write: seeds front matter only for lane files the real script just created, and never touches a pre-existing one', async () => {
+test('write: seeds front matter only for lane files the real script just created, and never touches a pre-existing one', { skip: SKIP_NO_RUN_TREE_SCRIPT }, async () => {
   const fenceRoot = tmpFenceRoot();
   const planText = [
     '# Lane Seed Test',
