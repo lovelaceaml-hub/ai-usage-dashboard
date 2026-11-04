@@ -137,6 +137,18 @@
       "from": "} else if (!MOCK_ENABLED) {\n",
       "to": "} else if (!MOCK_ENABLED) {\n    // Track-record badges (Results plan, Lane 3): a failed status poll\n    // also drops any track records already shown, so no stale badge\n    // outlives the collector, and the next good poll loads them afresh.\n    clearTrackRecords();\n",
       "reason": "Results plan 2026-10, Lane 3 (Lane Planner models and track-record badges), approved by Anthony 2026-10-02 (\"Save new reference, keep old\"): a failed status poll clears any track-record badges already shown."
+    },
+    {
+      "name": "writeStatusFor",
+      "from": "  const warnings = (data && data.scriptWarnings) || [];",
+      "to": "  const failures = (data && data.writeFailures) || [];\n  if (failures.length) {\n    const noun = failures.length === 1 ? '1 other file' : `${failures.length} other files`;\n    return { text: `The plan file was written, but ${noun} could not be saved. Review the list below.`, tone: 'error' };\n  }\n  const warnings = (data && data.scriptWarnings) || [];",
+      "reason": "2026-11-04: show failed side writes (review #5); docs/runs/2026-11-04-review-open-items/decisions/write-failures-in-dialog.md"
+    },
+    {
+      "name": "initWriteDialog",
+      "from": "      // ordersSkipped names every order file left byte for byte because its\n",
+      "to": "      // writeFailures names every extra file (lane seed, overrides note, work\n      // order) that could not be saved, with only its error code. The plan\n      // file itself did land, or this would be an error response.\n      const failuresBox = document.getElementById('write-result-failures');\n      const failuresList = document.getElementById('write-result-failures-list');\n      if (failuresBox && failuresList) {\n        failuresList.innerHTML = '';\n        const failures = data.writeFailures || [];\n        if (failures.length) {\n          failures.forEach((f) => failuresList.appendChild(el('li', { class: 'lp-status-line', 'data-tone': 'error', text: `${f.path}: ${f.error}` })));\n          failuresBox.removeAttribute('hidden');\n        } else {\n          failuresBox.setAttribute('hidden', '');\n        }\n      }\n      // ordersSkipped names every order file left byte for byte because its\n",
+      "reason": "2026-11-04: show failed side writes (review #5); docs/runs/2026-11-04-review-open-items/decisions/write-failures-in-dialog.md"
     }
   ],
   "added": [

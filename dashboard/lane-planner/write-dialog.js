@@ -598,6 +598,21 @@ function initWriteDialog() {
           warningsBox.setAttribute('hidden', '');
         }
       }
+      // writeFailures names every extra file (lane seed, overrides note, work
+      // order) that could not be saved, with only its error code. The plan
+      // file itself did land, or this would be an error response.
+      const failuresBox = document.getElementById('write-result-failures');
+      const failuresList = document.getElementById('write-result-failures-list');
+      if (failuresBox && failuresList) {
+        failuresList.innerHTML = '';
+        const failures = data.writeFailures || [];
+        if (failures.length) {
+          failures.forEach((f) => failuresList.appendChild(el('li', { class: 'lp-status-line', 'data-tone': 'error', text: `${f.path}: ${f.error}` })));
+          failuresBox.removeAttribute('hidden');
+        } else {
+          failuresBox.setAttribute('hidden', '');
+        }
+      }
       // ordersSkipped names every order file left byte for byte because its
       // first line was not the marker (a hand edit removed it, protecting
       // hand-written prose). It is its own labeled list, separate from

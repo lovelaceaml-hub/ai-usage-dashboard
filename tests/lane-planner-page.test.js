@@ -2491,6 +2491,24 @@ test('writeStatusFor: a non-empty ordersSkipped alone (no scriptWarnings) is sur
   assert.deepEqual(result, { text: 'Written, with warnings. Review them below.', tone: 'error' });
 });
 
+test('the write result box lists files that could not be saved, from writeFailures', () => {
+  const { html, js } = readAll();
+  assert.match(html, /id="write-result-failures"[^>]*hidden/, 'hidden until something fails');
+  assert.match(html, /id="write-result-failures-list"/);
+  assert.match(js, /data\.writeFailures/, 'the write handler reads writeFailures off the response');
+});
+
+test('writeStatusFor: writeFailures outrank warnings and name the count, a script failure outranks them', async () => {
+  const app = await freshApp();
+  const one = app.writeStatusFor({ scriptExitCode: 0, scriptWarnings: ['w'], writeFailures: [{ path: 'a.md', error: 'EACCES' }] });
+  assert.deepEqual(one, { text: 'The plan file was written, but 1 other file could not be saved. Review the list below.', tone: 'error' });
+  const two = app.writeStatusFor({ scriptExitCode: 0, writeFailures: [{ path: 'a', error: 'E' }, { path: 'b', error: 'E' }] });
+  assert.match(two.text, /2 other files could not be saved/);
+  const script = app.writeStatusFor({ scriptExitCode: 1, writeFailures: [{ path: 'a', error: 'E' }] });
+  assert.match(script.text, /record tree script failed/);
+  assert.deepEqual(app.writeStatusFor({ scriptExitCode: 0, writeFailures: [] }), { text: 'Written.', tone: 'ok' });
+});
+
 test('writeStatusFor: a non-empty scriptWarnings alone (no ordersSkipped) is still surfaced as "Written, with warnings."', async () => {
   const app = await freshApp();
   const result = app.writeStatusFor({ scriptExitCode: 0, scriptWarnings: ['INDEX.md was not updated'], ordersSkipped: [] });
