@@ -914,10 +914,10 @@ function renderOverrides(overrides) {
 }
 
 /**
- * A short, content-free description of a failed best-effort write for the
+ * A short, content-free description of a failed best-effort step for the
  * write response's `writeFailures`: the error's code (e.g. EACCES, ENOTDIR)
- * when it has one, else its message cut to 200 characters. Never includes
- * the text that was being written.
+ * when it has one, else a fixed phrase. Never the error message, which for a
+ * render failure could quote plan text.
  * @param {unknown} err
  * @returns {string}
  */
@@ -925,9 +925,7 @@ function describeWriteError(err) {
   const code = err && typeof err === 'object' && typeof (/** @type {any} */ (err).code) === 'string'
     ? /** @type {any} */ (err).code
     : '';
-  if (code) return code;
-  const message = String((err && typeof err === 'object' && /** @type {any} */ (err).message) || err || 'unknown error');
-  return message.length > 200 ? `${message.slice(0, 200)}…` : message;
+  return code || 'render or write failed';
 }
 
 /**

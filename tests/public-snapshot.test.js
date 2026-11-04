@@ -108,3 +108,14 @@ test('export script reads one file and writes the snapshot', () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a frozen status.json exported later is never current, nor is a window whose reset has passed', () => {
+  const old = { ...sampleStatus(), generatedAt: '2026-11-02T03:00:00.000Z' }; // two days before NOW
+  const out = toPublicSnapshot(old, { now: NOW });
+  for (const p of Object.values(out.providers)) for (const w of p.windows) assert.equal(w.current, false);
+  const noTime = { ...sampleStatus(), generatedAt: null };
+  assert.equal(toPublicSnapshot(noTime, { now: NOW }).providers.claude.windows[0].current, false);
+  // Fresh status, but the 5-hour window reset at 05:00 and it is now 06:00: not current.
+  const later = toPublicSnapshot({ ...sampleStatus(), generatedAt: '2026-11-04T05:59:00Z' }, { now: new Date('2026-11-04T06:00:00Z') });
+  assert.equal(later.providers.claude.windows[0].current, false);
+});

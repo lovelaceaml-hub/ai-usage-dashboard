@@ -45,9 +45,9 @@ test('read routes answer the local host, localhost and the Tailscale name', asyn
   await withServer(async (port) => {
     for (const path of READ_ROUTES) {
       const local = await request(port, { path });
-      assert.notEqual(local.status, 403, `${path} on 127.0.0.1`);
+      assert.equal(local.status, 200, `${path} on 127.0.0.1`);
       const lh = await request(port, { path, headers: { host: `localhost:${port}` } });
-      assert.notEqual(lh.status, 403, `${path} on localhost`);
+      assert.equal(lh.status, 200, `${path} on localhost`);
     }
     const ts = await request(port, { headers: { host: `anthonys-macbook-pro.tailb0b3c2.ts.net:${port}` } });
     assert.equal(ts.status, 200);

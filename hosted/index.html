@@ -104,26 +104,49 @@
     b.hidden = false;
   }
 
+  // The reading time is the OLDER of when the collector wrote status.json
+  // (generatedAt) and when it was exported, so a frozen status.json exported
+  // later still reads as old.
+  function readingTime() {
+    if (!snapshot) return null;
+    const g = parseTime(snapshot.generatedAt);
+    const e = parseTime(snapshot.exportedAt);
+    if (g === null || e === null) return null;
+    return Math.min(g, e);
+  }
+
+  function snapshotFresh() {
+    const t = readingTime();
+    return t !== null && Date.now() - t <= STALE_AFTER_MS;
+  }
+
   function renderAge() {
     const age = $('age');
     if (!snapshot) { age.textContent = ''; return; }
-    const t = parseTime(snapshot.exportedAt);
+    const t = readingTime();
     if (t === null) {
       age.textContent = 'update time unknown';
-      showBanner('warn', 'This snapshot has no export time, so its numbers may be old.');
+      showBanner('warn', 'This snapshot has no reading time, so no number is shown as current.');
       return;
     }
     const ms = Math.max(0, Date.now() - t);
     age.textContent = 'updated ' + ago(ms);
     if (ms > STALE_AFTER_MS) {
-      showBanner('warn', 'This snapshot is ' + ago(ms).replace(' ago', '') + ' old. The numbers below may be out of date.');
+      showBanner('warn', 'This snapshot is ' + ago(ms).replace(' ago', '') + ' old, so no number is shown as current.');
     } else {
       $('banner').hidden = true;
     }
   }
 
+  function resetPassed(win) {
+    const r = parseTime(win.resetsAt);
+    return r !== null && r <= Date.now();
+  }
+
   function reasonFor(win, prov) {
+    if (!snapshotFresh()) return 'snapshot old';
     if (win.expired === true) return 'expired';
+    if (resetPassed(win)) return 'reset since this reading';
     if (win.suspect === true) return 'looks stuck';
     if (prov.ok !== true || prov.stale === true) return 'provider stale';
     return 'no reading';
@@ -132,7 +155,8 @@
   function renderWindow(win, prov) {
     const box = el('div', 'win');
     const label = (typeof win.label === 'string' && win.label) || (typeof win.key === 'string' && win.key) || 'Window';
-    const current = win.current === true && typeof win.utilization === 'number' && Number.isFinite(win.utilization);
+    const current = win.current === true && typeof win.utilization === 'number' && Number.isFinite(win.utilization)
+      && snapshotFresh() && !resetPassed(win);
     const row = el('div', 'row');
     row.append(el('span', 'label', label));
     const bar = el('div', 'bar');

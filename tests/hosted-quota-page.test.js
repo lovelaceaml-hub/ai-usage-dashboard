@@ -181,7 +181,21 @@ test('hosted quota page renders the public snapshot honestly', async (t) => {
       assert.equal(await page.locator('#age').textContent(), 'updated 40 min ago');
       const banner = page.locator('#banner.warn');
       assert.equal(await banner.isVisible(), true);
-      assert.match(await banner.textContent(), /out of date/);
+      assert.match(await banner.textContent(), /no number is shown as current/);
+      // Old data is never drawn as headroom: no percent, no meter.
+      assert.equal(await page.locator('[role="meter"]').count(), 0);
+      assert.doesNotMatch(await page.locator('main, body').first().innerText(), /\b\d+%/);
+    });
+
+    await t.test('a frozen status.json exported just now still reads as old', async () => {
+      const frozen = toPublicSnapshot(sampleStatus(), { now: new Date() });
+      frozen.generatedAt = new Date(Date.now() - 2 * 24 * 3600e3).toISOString();
+      state.body = JSON.stringify(frozen);
+      await page.goto(url);
+      await page.locator('.card').first().waitFor();
+      assert.equal(await page.locator('#banner.warn').isVisible(), true);
+      assert.equal(await page.locator('[role="meter"]').count(), 0);
+      assert.match(await page.locator('body').innerText(), /snapshot old/);
     });
 
     const failures = [

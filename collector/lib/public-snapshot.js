@@ -13,12 +13,16 @@
  *   because they can carry file paths, host names, project names or prompts.
  * - Numbers are copied only when finite; anything else becomes null. Nothing is
  *   invented: a missing percentage or reset time stays null.
- * - Each window gets `current`: true only when its percentage is a real number
- *   and the window is not expired or suspect, and its provider is ok and not
- *   stale. A reader must treat `current: false` as unknown, not as headroom.
+ * - Each window gets `current`: true only when its percentage is a real number,
+ *   the window is not expired or suspect, its reset time has not passed, its
+ *   provider is ok and not stale, AND status.json itself was generated within
+ *   `maxAgeMs` (default 15 minutes) of the export. A frozen status.json exported
+ *   later is therefore never shown as current. A reader must treat
+ *   `current: false` as unknown, not as headroom.
  */
 
 export const PUBLIC_SNAPSHOT_SCHEMA = 1;
+export const DEFAULT_MAX_AGE_MS = 15 * 60 * 1000;
 
 const MAX_TEXT = 80;
 // Raw source ids look like `oauth_api` or `statusline_file`.
@@ -48,20 +52,24 @@ function textOrNull(v) {
 /**
  * @param {any} win
  * @param {{ok: boolean, stale: boolean}} provider
+ * @param {{fresh: boolean, nowMs: number}} ctx
  */
-function publicWindow(win, provider) {
+function publicWindow(win, provider, ctx) {
   const utilization = finiteOrNull(win?.utilization);
   const expired = win?.expired === true;
   const suspect = win?.suspect === true;
+  const resetsAt = isoOrNull(win?.resetsAt);
+  const resetPassed = resetsAt !== null && Date.parse(resetsAt) <= ctx.nowMs;
   /** @type {Record<string, unknown>} */
   const out = {
     key: textOrNull(win?.key),
     label: textOrNull(win?.label),
     utilization,
-    resetsAt: isoOrNull(win?.resetsAt),
+    resetsAt,
     expired,
     suspect,
-    current: utilization !== null && !expired && !suspect && provider.ok && !provider.stale,
+    current: utilization !== null && !expired && !suspect && !resetPassed
+      && provider.ok && !provider.stale && ctx.fresh,
   };
   const minutes = finiteOrNull(win?.windowMinutes);
   if (minutes !== null) out.windowMinutes = minutes;
@@ -69,8 +77,11 @@ function publicWindow(win, provider) {
   return out;
 }
 
-/** @param {any} p */
-function publicProvider(p) {
+/**
+ * @param {any} p
+ * @param {{fresh: boolean, nowMs: number}} ctx
+ */
+function publicProvider(p, ctx) {
   const ok = p?.ok === true;
   const stale = p?.stale === true;
   const source = typeof p?.source === 'string' && SOURCE_RE.test(p.source) ? p.source : null;
@@ -81,28 +92,35 @@ function publicProvider(p) {
     lastSuccessAt: isoOrNull(p?.lastSuccessAt),
     plan: textOrNull(p?.plan),
     source,
-    windows: Array.isArray(p?.windows) ? p.windows.map((w) => publicWindow(w, { ok, stale })) : [],
+    windows: Array.isArray(p?.windows) ? p.windows.map((w) => publicWindow(w, { ok, stale }, ctx)) : [],
   };
 }
 
 /**
  * @param {any} status  parsed data/status.json (see docs/STATUS-CONTRACT.md)
- * @param {{now?: Date}} [opts]
+ * @param {{now?: Date, maxAgeMs?: number}} [opts]
  */
 export function toPublicSnapshot(status, opts = {}) {
   const now = opts.now ?? new Date();
+  const nowMs = now.getTime();
+  const maxAgeMs = opts.maxAgeMs ?? DEFAULT_MAX_AGE_MS;
+  const generatedAt = isoOrNull(status?.generatedAt);
+  // status.json older than maxAgeMs (or with no time at all) is not current,
+  // however its own ok/stale flags read: they were computed back then.
+  const fresh = generatedAt !== null && nowMs - Date.parse(generatedAt) <= maxAgeMs;
+  const ctx = { fresh, nowMs };
   /** @type {Record<string, ReturnType<typeof publicProvider>>} */
   const providers = {};
   const src = status && typeof status.providers === 'object' && status.providers ? status.providers : {};
   for (const name of Object.keys(src)) {
     // Provider names are short ids (claude, codex, antigravity, gemini).
     if (!/^[a-z0-9_-]{1,32}$/.test(name)) continue;
-    providers[name] = publicProvider(src[name]);
+    providers[name] = publicProvider(src[name], ctx);
   }
   return {
     publicSnapshotSchema: PUBLIC_SNAPSHOT_SCHEMA,
     statusSchemaVersion: finiteOrNull(status?.schemaVersion),
-    generatedAt: isoOrNull(status?.generatedAt),
+    generatedAt,
     exportedAt: now.toISOString(),
     providers,
   };
