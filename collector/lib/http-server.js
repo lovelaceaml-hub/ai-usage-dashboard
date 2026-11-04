@@ -13,7 +13,8 @@ import { historyDaily, historySnapshots, historyHourly, performanceSummary } fro
 import { backfillHourlyRollups } from './rollups.js';
 import { getAdvisorSummary } from '../advisor/weekly-report.js';
 import { handleLanePlannerRequest } from './lane-planner-api.js';
-import { handleResultsRequest, allowedHosts, checkReadGuard, checkMutationGuard } from '../results/api.js';
+import { handleResultsRequest } from '../results/api.js';
+import { allowedHosts, checkReadGuard, checkMutationGuard, sendJson } from './request-guard.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DASHBOARD_DIR = path.resolve(__dirname, '..', '..', 'dashboard');
@@ -35,20 +36,6 @@ const CONTENT_TYPES = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
 };
-
-/**
- * @param {import('node:http').ServerResponse} res
- * @param {number} status
- * @param {object} obj
- */
-function sendJson(res, status, obj) {
-  const body = JSON.stringify(obj);
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store',
-  });
-  res.end(body);
-}
 
 /**
  * Serves a file from `baseDir`. Rejects any path that would resolve outside

@@ -36,6 +36,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn as realSpawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { allowedHosts, checkMutationGuard, checkReadGuard, readJsonBody, sendJson } from './request-guard.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DASHBOARD_DIR = path.resolve(__dirname, '..', '..', 'dashboard');
@@ -65,55 +66,9 @@ const DEFAULT_FENCE = {
 };
 const DEFAULT_RUN_TREE_SCRIPT = '/Users/anthony/.claude/scripts/new-run-tree.sh';
 const DEFAULT_LAYOUTS_PATH = path.resolve(__dirname, '..', '..', 'data', 'lane-layouts.json');
-const DEFAULT_LANE_PLANNER_PORT = 8990;
-// The phone path: Anthony's reverse proxy forwards the original Host header
-// unchanged, so a request arriving over Tailscale carries this Host rather
-// than a loopback one.
-const TAILSCALE_HOST = 'anthonys-macbook-pro.tailb0b3c2.ts.net';
-
-/**
- * The Host-header allowlist for the mutation guard (defeats DNS rebinding,
- * where an attacker-controlled page can make the browser send a same-Origin
- * request whose Host header resolves to this server despite not actually
- * being 127.0.0.1/localhost). Built fresh per request from `config` so a
- * config-driven port or extra allowed host takes effect without a restart.
- * @param {any} config
- * @returns {Set<string>} lowercased allowed Host header values
- */
-function buildAllowedHosts(config) {
-  const port = (config && config.port) || DEFAULT_LANE_PLANNER_PORT;
-  const hosts = [
-    `127.0.0.1:${port}`,
-    `localhost:${port}`,
-    `[::1]:${port}`,
-    TAILSCALE_HOST,
-    `${TAILSCALE_HOST}:${port}`,
-  ];
-  const extra = config && config.lanePlanner && config.lanePlanner.allowedHosts;
-  if (Array.isArray(extra)) {
-    for (const h of extra) {
-      if (typeof h === 'string' && h) hosts.push(h);
-    }
-  }
-  return new Set(hosts.map((h) => h.toLowerCase()));
-}
 
 /** @type {any} Cached successful dynamic import of Lane 1's generator module. */
 let cachedGenerator = null;
-
-/**
- * @param {import('node:http').ServerResponse} res
- * @param {number} status
- * @param {object} obj
- */
-function sendJson(res, status, obj) {
-  const body = JSON.stringify(obj);
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store',
-  });
-  res.end(body);
-}
 
 /**
  * Default `loadGenerator`: dynamic import only, cached only on success so a
@@ -169,63 +124,8 @@ function resolveDeps(rawDeps) {
     fence: resolveFence(d.fence),
     runTreeScript: d.runTreeScript || DEFAULT_RUN_TREE_SCRIPT,
     spawn: typeof d.spawn === 'function' ? d.spawn : realSpawn,
-    allowedHosts: buildAllowedHosts(d.config),
+    allowedHosts: allowedHosts(d.config),
   };
-}
-
-/**
- * Reads a request body up to `maxBytes`, then JSON-parses it. Rejects with
- * `err.code === 'BODY_TOO_LARGE'` or `'INVALID_JSON'` on failure. An empty
- * body resolves to `{}`.
- * @param {import('node:http').IncomingMessage} req
- * @param {number} maxBytes
- * @returns {Promise<any>}
- */
-function readJsonBody(req, maxBytes) {
-  return new Promise((resolve, reject) => {
-    let size = 0;
-    let tooLarge = false;
-    const chunks = [];
-    let settled = false;
-
-    req.on('data', (chunk) => {
-      if (settled) return;
-      size += chunk.length;
-      if (size > maxBytes) {
-        // Do not destroy the socket here: the client may still be mid-send,
-        // and tearing down the connection now surfaces as a connection
-        // reset on their side instead of the 413 response. Stop buffering
-        // (so an oversized body cannot grow memory past maxBytes) but keep
-        // draining until the client finishes, then reject.
-        tooLarge = true;
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on('end', () => {
-      if (settled) return;
-      settled = true;
-      if (tooLarge) {
-        reject(Object.assign(new Error('request body too large'), { code: 'BODY_TOO_LARGE' }));
-        return;
-      }
-      const raw = Buffer.concat(chunks).toString('utf8');
-      if (raw.length === 0) {
-        resolve({});
-        return;
-      }
-      try {
-        resolve(JSON.parse(raw));
-      } catch {
-        reject(Object.assign(new Error('invalid JSON body'), { code: 'INVALID_JSON' }));
-      }
-    });
-    req.on('error', (err) => {
-      if (settled) return;
-      settled = true;
-      reject(err);
-    });
-  });
 }
 
 /**
@@ -243,47 +143,6 @@ function sendBodyError(res, err) {
 }
 
 /**
- * The cross-site request guard applied to every mutating route (POST, PUT,
- * DELETE): Content-Type must be exactly application/json (a media-type
- * prefix match; a charset parameter is fine), the custom header
- * X-Lane-Planner: 1 must be present (this alone defeats a plain cross-origin
- * form or fetch, since it is not on the CORS-safelisted header list and no
- * Access-Control-* header is ever sent back to allow it), the Host header
- * must be in `deps.allowedHosts` (defeats DNS rebinding: an Origin-equals-
- * Host check alone is worthless if the attacker also controls what Host the
- * browser sends), a present Origin header's host must equal the Host header,
- * and Sec-Fetch-Site must not be "cross-site".
- * @param {import('node:http').IncomingMessage} req
- * @param {ReturnType<typeof resolveDeps>} deps
- * @returns {string|null} a rejection reason, or null when the request passes
- */
-function checkMutationGuard(req, deps) {
-  const contentType = String(req.headers['content-type'] || '');
-  const mediaType = contentType.split(';')[0].trim().toLowerCase();
-  if (mediaType !== 'application/json') return 'content-type must be application/json';
-
-  if (req.headers['x-lane-planner'] !== '1') return 'missing X-Lane-Planner header';
-
-  const host = req.headers['host'];
-  if (!host || !deps.allowedHosts.has(String(host).toLowerCase())) return 'host not allowed';
-
-  const origin = req.headers['origin'];
-  if (origin) {
-    let originHost;
-    try {
-      originHost = new URL(String(origin)).host;
-    } catch {
-      return 'invalid origin header';
-    }
-    if (originHost !== host) return 'origin does not match host';
-  }
-
-  if (req.headers['sec-fetch-site'] === 'cross-site') return 'cross-site request blocked';
-
-  return null;
-}
-
-/**
  * Runs the mutation guard and, on failure, sends 403 JSON itself.
  * @param {import('node:http').IncomingMessage} req
  * @param {import('node:http').ServerResponse} res
@@ -291,32 +150,12 @@ function checkMutationGuard(req, deps) {
  * @returns {boolean} true when the request may proceed
  */
 function enforceMutationGuard(req, res, deps) {
-  const reason = checkMutationGuard(req, deps);
+  const reason = checkMutationGuard(req, deps.allowedHosts);
   if (reason) {
     sendJson(res, 403, { error: reason });
     return false;
   }
   return true;
-}
-
-/**
- * The read guard applied to every lane-planner GET data route (targets,
- * plans, plan, layouts, layouts/:name) but never to the /lane-planner page
- * itself: Host must be in `deps.allowedHosts` (defeats DNS rebinding, same
- * reasoning as the mutation guard above) and Sec-Fetch-Site must not be
- * "cross-site" (defeats a plain cross-site GET, which carries no preflight
- * and so is not stopped by the custom-header trick the mutation guard
- * relies on). A GET carries no JSON body and no custom header, so unlike
- * the mutation guard this does not check Content-Type or X-Lane-Planner.
- * @param {import('node:http').IncomingMessage} req
- * @param {ReturnType<typeof resolveDeps>} deps
- * @returns {string|null} a rejection reason, or null when the request passes
- */
-function checkReadGuard(req, deps) {
-  const host = req.headers['host'];
-  if (!host || !deps.allowedHosts.has(String(host).toLowerCase())) return 'host not allowed';
-  if (req.headers['sec-fetch-site'] === 'cross-site') return 'cross-site request blocked';
-  return null;
 }
 
 /**
@@ -327,7 +166,7 @@ function checkReadGuard(req, deps) {
  * @returns {boolean} true when the request may proceed
  */
 function enforceReadGuard(req, res, deps) {
-  const reason = checkReadGuard(req, deps);
+  const reason = checkReadGuard(req, deps.allowedHosts);
   if (reason) {
     sendJson(res, 403, { error: reason });
     return false;
@@ -1675,6 +1514,227 @@ async function handlePreview(req, res, deps) {
 }
 
 /**
+ * The checks that need no file reading beyond the target's existence: the
+ * layout, the fence and the update-mode target. Returns a rejection to send, or
+ * the resolved target.
+ * @param {any} layout
+ * @param {ReturnType<typeof resolveDeps>} deps
+ * @returns {{ status: number, error: string } | { targetPath: string, exists: boolean }}
+ */
+function validateWriteTarget(layout, deps) {
+  const docsCheck = resolveFenced(layout.targetDocsDir, deps.fence);
+  if (!docsCheck.ok) return { status: 400, error: 'target docs dir is outside the allowed fence' };
+
+  const targetCheck = resolveTargetPath(layout, deps.fence);
+  if (!targetCheck.ok) return { status: 400, error: targetCheck.error };
+
+  const exists = fs.existsSync(targetCheck.targetPath);
+  if (layout.mode === 'update' && !exists) return { status: 400, error: 'existing plan not found' };
+  return { targetPath: targetCheck.targetPath, exists };
+}
+
+/**
+ * Lane 1's renderLaneSeeds returns an array of { fileName, frontMatter }, one
+ * per layout.lanes entry; frontMatter is the complete "---"-delimited block plus
+ * a trailing newline, ready to drop straight in. Read it, and note which of
+ * those files already exist, BEFORE the script runs (the script is what creates
+ * a lane file for the first time), so a pre-existing lane file is never touched.
+ * @param {any} generator
+ * @param {any} layout
+ * @param {string} lanesDir
+ * @returns {{ seeds: Array<{ fileName: string, frontMatter: string }>, preExisting: Set<string> }}
+ */
+function readLaneSeeds(generator, layout, lanesDir) {
+  let seeds = [];
+  try {
+    const raw = generator.renderLaneSeeds(layout, layout.planId);
+    seeds = Array.isArray(raw)
+      ? raw.filter((s) => s && typeof s.fileName === 'string' && typeof s.frontMatter === 'string')
+      : [];
+  } catch {
+    seeds = [];
+  }
+  const preExisting = new Set(
+    seeds.map((s) => s.fileName).filter((fileName) => fs.existsSync(path.join(lanesDir, fileName)))
+  );
+  return { seeds, preExisting };
+}
+
+/**
+ * What the best-effort steps of a write report back. `writeFailures` holds each
+ * best-effort write that failed (a lane front-matter seed, the planner overrides
+ * note, a work order) as { path, error } instead of silently dropping it from
+ * `written`, so the response says what did not land. `error` is only the error
+ * code (e.g. EACCES) or a short message, never file contents. Always present, []
+ * when nothing failed. The HTTP status stays 200 either way: the plan file and
+ * run tree have already landed by this point.
+ * @typedef {{ written: string[], scriptWarnings: string[], ordersSkipped: string[], writeFailures: Array<{ path: string, error: string }> }} WriteReport
+ */
+
+/**
+ * Seeds the front matter of every lane file the script just created (never one
+ * that already existed before this write). The script's own body (work order /
+ * result / review placeholders) is left byte for byte.
+ * @param {Array<{ fileName: string, frontMatter: string }>} seeds
+ * @param {Set<string>} preExisting
+ * @param {string} lanesDir
+ * @param {WriteReport} report
+ */
+function seedLaneFrontMatter(seeds, preExisting, lanesDir, report) {
+  for (const seed of seeds) {
+    if (preExisting.has(seed.fileName)) continue;
+    const laneFilePath = path.join(lanesDir, seed.fileName);
+    if (!isInsideDir(laneFilePath, lanesDir)) {
+      report.scriptWarnings.push(`lane seed skipped: path escapes the run tree (${seed.fileName})`);
+      continue;
+    }
+    if (!fs.existsSync(laneFilePath)) continue; // the script did not create this one
+    let fileText;
+    try {
+      fileText = fs.readFileSync(laneFilePath, 'utf8');
+    } catch {
+      continue;
+    }
+    const replaced = replaceLaneFrontMatter(fileText, seed.frontMatter);
+    if (replaced == null) continue;
+    try {
+      writeFileAtomic(laneFilePath, replaced);
+      report.written.push(laneFilePath);
+    } catch (err) {
+      // best effort: the plan file and run tree already landed, so this
+      // never fails the write, but it is reported in writeFailures.
+      report.writeFailures.push({ path: laneFilePath, error: describeWriteError(err) });
+    }
+  }
+}
+
+/**
+ * Writes the planner overrides note when the layout has overrides.
+ * @param {any} layout
+ * @param {string} runTreePath
+ * @param {WriteReport} report
+ */
+function writeOverridesNote(layout, runTreePath, report) {
+  if (!Array.isArray(layout.overrides) || layout.overrides.length === 0) return;
+  const decisionsDir = path.join(runTreePath, 'decisions');
+  const overridesPath = path.join(decisionsDir, `${fileStamp()}-planner-overrides.md`);
+  try {
+    fs.mkdirSync(decisionsDir, { recursive: true });
+    writeFileAtomic(overridesPath, renderOverrides(layout.overrides));
+    report.written.push(overridesPath);
+  } catch (err) {
+    // best effort: the plan file and run tree already landed; the
+    // overrides note is a courtesy record, not load-bearing, so this
+    // never fails the write, but it is reported in writeFailures.
+    report.writeFailures.push({ path: overridesPath, error: describeWriteError(err) });
+  }
+}
+
+// One work order per lane, compiled from the lane block plus the
+// execution envelope, so the kickoff chat never assembles orders by hand.
+// Guarded with typeof so a generator built before Lane 2 lands (or any
+// future generator that drops the export) still writes the plan with no
+// orders and no error: renderWorkOrder is a bonus on top of the plan
+// write, never a precondition for it.
+//
+// Refresh rule: an order is (re)written when its file is absent, or when
+// the file exists and its first line equals the order marker (the
+// generator's own exported ORDER_MARKER when present, else
+// FALLBACK_ORDER_MARKER, kept byte-identical to it). A marker-first line
+// means the file is still the planner's own generated content, so
+// overwriting it with a fresh render is safe; nothing hand-written is
+// lost because nothing hand-written was ever added without removing the
+// marker first. An existing order whose first line is not the marker
+// (including one that could not be read back) is left completely
+// untouched and reported in `ordersSkipped` instead, never overwritten:
+// someone removed the marker to protect a hand edit, and this is what
+// makes that removal actually stick. Orders are attempted only after the
+// record tree script exits 0: a non-zero exit means the run tree itself
+// may be incomplete or wrong, so writing orders into it would be writing
+// into a possibly broken tree; that skip is called out as its own
+// scriptWarnings line rather than left to look like nothing happened.
+// The file name is the lane's own id string, `${lane.id}.md`, never a
+// position-derived number, so a non-numeric lane id can never collide
+// with another lane's file. Each order's write is best effort: a throw
+// here (render or write) never fails the overall write, since the plan
+// file and run tree have already landed by this point; it is recorded in
+// `writeFailures` instead.
+// layout.lanes was already checked by validateLayout above: every
+// present lane has a string id matching LANE_ID_RE, so `${lane.id}.md`
+// can never itself contain a path separator or a ".." segment; the
+// isInsideDir check just below is defense in depth against a future
+// validateLayout regression or an id that reaches here some other way,
+// not the primary guard.
+//
+// `existingPlanText` passed to renderWorkOrder is `finalText`, the text
+// just written to targetPath above (post-patch), not the pre-write
+// `existingText`. renderWorkOrder still uses it only to find the prior
+// hand-written lane-block prose (`findExistingLaneBlockText`) and
+// reproduce that verbatim; everything else in the order (title, runtime
+// label, envelope) is built fresh from `layout`/`lane`, the same
+// post-patch data. Handing it `existingText` instead would make the
+// order's Lane block reflect the pre-write model/runtime while its
+// envelope reflects the post-write one, a mismatch whenever a lane's
+// model or runtime changed in this write. Using `finalText` means the
+// preserved block comes from the same post-patch file the rest of the
+// order describes, so a changed model/runtime is consistent throughout
+// while any hand-written work-order prose already in that block still
+// survives (renderLanesPatch does not touch prose below the block's
+// canonical fields). It is undefined in new mode regardless of whether a
+// new-mode target happened to already exist on disk (new mode has no
+// "previous" block to preserve, only the target it is about to
+// replace).
+/**
+ * @param {any} generator
+ * @param {any} layout
+ * @param {string} targetPath
+ * @param {string} runTreePath
+ * @param {string} finalText
+ * @param {number|null} scriptExitCode
+ * @param {WriteReport} report
+ */
+function writeWorkOrders(generator, layout, targetPath, runTreePath, finalText, scriptExitCode, report) {
+  if (scriptExitCode !== 0) {
+    report.scriptWarnings.push('orders skipped: record tree script exited non-zero');
+    return;
+  }
+  if (typeof generator.renderWorkOrder !== 'function' || !Array.isArray(layout.lanes)) return;
+  const ordersDir = path.join(runTreePath, 'orders');
+  const orderMarker = typeof generator.ORDER_MARKER === 'string' ? generator.ORDER_MARKER : FALLBACK_ORDER_MARKER;
+  const existingPlanTextForOrders = layout.mode === 'update' ? finalText : undefined;
+  for (const lane of layout.lanes) {
+    if (!lane || typeof lane.id !== 'string' || lane.id.length === 0) continue; // empty slot
+    const orderPath = path.join(ordersDir, `${lane.id}.md`);
+    if (!isInsideDir(orderPath, ordersDir)) {
+      report.scriptWarnings.push(`order write skipped: path escapes the run tree (${lane.id})`);
+      continue;
+    }
+    if (fs.existsSync(orderPath)) {
+      let priorOrderText;
+      try {
+        priorOrderText = fs.readFileSync(orderPath, 'utf8');
+      } catch {
+        priorOrderText = null;
+      }
+      if (priorOrderText == null || firstLineOf(priorOrderText) !== orderMarker) {
+        report.ordersSkipped.push(orderPath);
+        continue;
+      }
+    }
+    try {
+      const orderText = generator.renderWorkOrder(layout, lane, targetPath, runTreePath, { existingPlanText: existingPlanTextForOrders });
+      if (typeof orderText !== 'string') continue;
+      writeFileAtomic(orderPath, orderText);
+      report.written.push(orderPath);
+    } catch (err) {
+      // best effort: the plan file and run tree already landed, so this
+      // never fails the write, but it is reported in writeFailures.
+      report.writeFailures.push({ path: orderPath, error: describeWriteError(err) });
+    }
+  }
+}
+
+/**
  * @param {import('node:http').IncomingMessage} req
  * @param {import('node:http').ServerResponse} res
  * @param {ReturnType<typeof resolveDeps>} deps
@@ -1706,24 +1766,12 @@ async function handleWrite(req, res, deps) {
     return;
   }
 
-  const docsCheck = resolveFenced(layout.targetDocsDir, deps.fence);
-  if (!docsCheck.ok) {
-    sendJson(res, 400, { error: 'target docs dir is outside the allowed fence' });
+  const target = validateWriteTarget(layout, deps);
+  if ('error' in target) {
+    sendJson(res, target.status, { error: target.error });
     return;
   }
-
-  const targetCheck = resolveTargetPath(layout, deps.fence);
-  if (!targetCheck.ok) {
-    sendJson(res, 400, { error: targetCheck.error });
-    return;
-  }
-  const targetPath = targetCheck.targetPath;
-
-  const exists = fs.existsSync(targetPath);
-  if (layout.mode === 'update' && !exists) {
-    sendJson(res, 400, { error: 'existing plan not found' });
-    return;
-  }
+  const { targetPath, exists } = target;
 
   // sha256 is null, and confirm is ignored, when the target does not exist:
   // there is nothing to overwrite, so the route just renders fresh from the
@@ -1771,25 +1819,7 @@ async function handleWrite(req, res, deps) {
 
   const runTreePath = deriveRunTreePath(layout);
   const lanesDir = path.join(runTreePath, 'lanes');
-
-  // Lane 1's renderLaneSeeds returns an array of { fileName, frontMatter },
-  // one per layout.lanes entry; frontMatter is the complete "---"-delimited
-  // block plus a trailing newline, ready to drop straight in. Read it, and
-  // note which of those files already exist, BEFORE the script runs (the
-  // script is what creates a lane file for the first time), so a
-  // pre-existing lane file is never touched.
-  let seeds = [];
-  try {
-    const raw = generator.renderLaneSeeds(layout, layout.planId);
-    seeds = Array.isArray(raw)
-      ? raw.filter((s) => s && typeof s.fileName === 'string' && typeof s.frontMatter === 'string')
-      : [];
-  } catch {
-    seeds = [];
-  }
-  const preExistingLaneFiles = new Set(
-    seeds.map((s) => s.fileName).filter((fileName) => fs.existsSync(path.join(lanesDir, fileName)))
-  );
+  const { seeds, preExisting } = readLaneSeeds(generator, layout, lanesDir);
 
   // The record tree script's docs-dir argument is layout.targetDocsDir, the
   // same raw value used to derive targetPath/runTreePath above, matching
@@ -1798,167 +1828,26 @@ async function handleWrite(req, res, deps) {
     deps.spawn, deps.runTreeScript, layout.targetDocsDir, layout.planId, targetPath, SCRIPT_TIMEOUT_MS
   );
 
-  const written = [targetPath];
-  // Declared here (before either loop below needs it) so both the lane-seed
-  // loop and the orders loop can add their own lines to the same array that
-  // ends up in the response, alongside whatever the record tree script
-  // itself printed to stderr.
-  const scriptWarnings = extractWarnings(scriptResult.stderr);
-  const ordersSkipped = [];
-  // Every best-effort write below that fails (a lane front-matter seed, the
-  // planner overrides note, a work order) is recorded here as
-  // { path, error } instead of being silently dropped from `written`, so
-  // the response says what did not land. `error` is only the error code
-  // (e.g. EACCES) or a short message, never file contents. Always present,
-  // [] when nothing failed. The HTTP status stays 200 either way: the plan
-  // file and run tree have already landed by this point.
-  const writeFailures = [];
-
-  // Seed the front matter of every lane file the script just created (never
-  // one that already existed before this write). The script's own body
-  // (work order / result / review placeholders) is left byte for byte.
-  for (const seed of seeds) {
-    if (preExistingLaneFiles.has(seed.fileName)) continue;
-    const laneFilePath = path.join(lanesDir, seed.fileName);
-    if (!isInsideDir(laneFilePath, lanesDir)) {
-      scriptWarnings.push(`lane seed skipped: path escapes the run tree (${seed.fileName})`);
-      continue;
-    }
-    if (!fs.existsSync(laneFilePath)) continue; // the script did not create this one
-    let fileText;
-    try {
-      fileText = fs.readFileSync(laneFilePath, 'utf8');
-    } catch {
-      continue;
-    }
-    const replaced = replaceLaneFrontMatter(fileText, seed.frontMatter);
-    if (replaced == null) continue;
-    try {
-      writeFileAtomic(laneFilePath, replaced);
-      written.push(laneFilePath);
-    } catch (err) {
-      // best effort: the plan file and run tree already landed, so this
-      // never fails the write, but it is reported in writeFailures.
-      writeFailures.push({ path: laneFilePath, error: describeWriteError(err) });
-    }
-  }
-
-  if (Array.isArray(layout.overrides) && layout.overrides.length > 0) {
-    const decisionsDir = path.join(runTreePath, 'decisions');
-    const overridesPath = path.join(decisionsDir, `${fileStamp()}-planner-overrides.md`);
-    try {
-      fs.mkdirSync(decisionsDir, { recursive: true });
-      writeFileAtomic(overridesPath, renderOverrides(layout.overrides));
-      written.push(overridesPath);
-    } catch (err) {
-      // best effort: the plan file and run tree already landed; the
-      // overrides note is a courtesy record, not load-bearing, so this
-      // never fails the write, but it is reported in writeFailures.
-      writeFailures.push({ path: overridesPath, error: describeWriteError(err) });
-    }
-  }
-
-  // One work order per lane, compiled from the lane block plus the
-  // execution envelope, so the kickoff chat never assembles orders by hand.
-  // Guarded with typeof so a generator built before Lane 2 lands (or any
-  // future generator that drops the export) still writes the plan with no
-  // orders and no error: renderWorkOrder is a bonus on top of the plan
-  // write, never a precondition for it.
-  //
-  // Refresh rule: an order is (re)written when its file is absent, or when
-  // the file exists and its first line equals the order marker (the
-  // generator's own exported ORDER_MARKER when present, else
-  // FALLBACK_ORDER_MARKER, kept byte-identical to it). A marker-first line
-  // means the file is still the planner's own generated content, so
-  // overwriting it with a fresh render is safe; nothing hand-written is
-  // lost because nothing hand-written was ever added without removing the
-  // marker first. An existing order whose first line is not the marker
-  // (including one that could not be read back) is left completely
-  // untouched and reported in `ordersSkipped` instead, never overwritten:
-  // someone removed the marker to protect a hand edit, and this is what
-  // makes that removal actually stick. Orders are attempted only after the
-  // record tree script exits 0: a non-zero exit means the run tree itself
-  // may be incomplete or wrong, so writing orders into it would be writing
-  // into a possibly broken tree; that skip is called out as its own
-  // scriptWarnings line rather than left to look like nothing happened.
-  // The file name is the lane's own id string, `${lane.id}.md`, never a
-  // position-derived number, so a non-numeric lane id can never collide
-  // with another lane's file. Each order's write is best effort: a throw
-  // here (render or write) never fails the overall write, since the plan
-  // file and run tree have already landed by this point; it is recorded in
-  // `writeFailures` instead.
-  // layout.lanes was already checked by validateLayout above: every
-  // present lane has a string id matching LANE_ID_RE, so `${lane.id}.md`
-  // can never itself contain a path separator or a ".." segment; the
-  // isInsideDir check just below is defense in depth against a future
-  // validateLayout regression or an id that reaches here some other way,
-  // not the primary guard.
-  //
-  // `existingPlanText` passed to renderWorkOrder is `finalText`, the text
-  // just written to targetPath above (post-patch), not the pre-write
-  // `existingText`. renderWorkOrder still uses it only to find the prior
-  // hand-written lane-block prose (`findExistingLaneBlockText`) and
-  // reproduce that verbatim; everything else in the order (title, runtime
-  // label, envelope) is built fresh from `layout`/`lane`, the same
-  // post-patch data. Handing it `existingText` instead would make the
-  // order's Lane block reflect the pre-write model/runtime while its
-  // envelope reflects the post-write one, a mismatch whenever a lane's
-  // model or runtime changed in this write. Using `finalText` means the
-  // preserved block comes from the same post-patch file the rest of the
-  // order describes, so a changed model/runtime is consistent throughout
-  // while any hand-written work-order prose already in that block still
-  // survives (renderLanesPatch does not touch prose below the block's
-  // canonical fields). It is undefined in new mode regardless of whether a
-  // new-mode target happened to already exist on disk (new mode has no
-  // "previous" block to preserve, only the target it is about to
-  // replace).
-  if (scriptResult.exitCode !== 0) {
-    scriptWarnings.push('orders skipped: record tree script exited non-zero');
-  } else if (typeof generator.renderWorkOrder === 'function' && Array.isArray(layout.lanes)) {
-    const ordersDir = path.join(runTreePath, 'orders');
-    const orderMarker = typeof generator.ORDER_MARKER === 'string' ? generator.ORDER_MARKER : FALLBACK_ORDER_MARKER;
-    const existingPlanTextForOrders = layout.mode === 'update' ? finalText : undefined;
-    for (const lane of layout.lanes) {
-      if (!lane || typeof lane.id !== 'string' || lane.id.length === 0) continue; // empty slot
-      const orderPath = path.join(ordersDir, `${lane.id}.md`);
-      if (!isInsideDir(orderPath, ordersDir)) {
-        scriptWarnings.push(`order write skipped: path escapes the run tree (${lane.id})`);
-        continue;
-      }
-      if (fs.existsSync(orderPath)) {
-        let priorOrderText;
-        try {
-          priorOrderText = fs.readFileSync(orderPath, 'utf8');
-        } catch {
-          priorOrderText = null;
-        }
-        if (priorOrderText == null || firstLineOf(priorOrderText) !== orderMarker) {
-          ordersSkipped.push(orderPath);
-          continue;
-        }
-      }
-      try {
-        const orderText = generator.renderWorkOrder(layout, lane, targetPath, runTreePath, { existingPlanText: existingPlanTextForOrders });
-        if (typeof orderText !== 'string') continue;
-        writeFileAtomic(orderPath, orderText);
-        written.push(orderPath);
-      } catch (err) {
-        // best effort: the plan file and run tree already landed, so this
-        // never fails the write, but it is reported in writeFailures.
-        writeFailures.push({ path: orderPath, error: describeWriteError(err) });
-      }
-    }
-  }
+  /** @type {WriteReport} */
+  const report = {
+    written: [targetPath],
+    scriptWarnings: extractWarnings(scriptResult.stderr),
+    ordersSkipped: [],
+    writeFailures: [],
+  };
+  seedLaneFrontMatter(seeds, preExisting, lanesDir, report);
+  writeOverridesNote(layout, runTreePath, report);
+  writeWorkOrders(generator, layout, targetPath, runTreePath, finalText, scriptResult.exitCode, report);
 
   sendJson(res, 200, {
     planPath: targetPath,
     runTreePath,
     scriptExitCode: scriptResult.exitCode,
     scriptOutput: scriptResult.output,
-    scriptWarnings,
-    written,
-    ordersSkipped,
-    writeFailures,
+    scriptWarnings: report.scriptWarnings,
+    written: report.written,
+    ordersSkipped: report.ordersSkipped,
+    writeFailures: report.writeFailures,
   });
 }
 
