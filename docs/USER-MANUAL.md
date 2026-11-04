@@ -74,8 +74,9 @@ written), not official percentages — they're for seeing which model is eating 
 not for judging exactly how much room is left (the bars above stay the trustworthy answer
 to that).
 
-- **Codex** always lists these seven rows independently, even when a model was unused
-  this week: **GPT-5.6 Sol**, **GPT-5.6 Terra**, **GPT-5.6 Luna**, **GPT-5.5**,
+- **Codex** always lists these ten rows independently, even when a model was unused
+  this week: the current **GPT-6 Luna**, **GPT-6.1 Sol** and **GPT-6 Astra**, then the
+  older **GPT-5.6 Sol**, **GPT-5.6 Terra**, **GPT-5.6 Luna**, **GPT-5.5**,
   **GPT-5.4 Mini**, **GPT-5.3 Codex Spark**, and **Internal auto review**. Each row keeps
   its own raw model id internally; unknown future ids also get their own row instead of
   being folded into **"Other"**.

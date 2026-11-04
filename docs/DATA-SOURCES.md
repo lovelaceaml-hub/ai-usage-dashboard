@@ -172,8 +172,8 @@ re-verify or repair quickly if a source changes. Last verified: 2026-08-21 on th
 
 The same parser also records one `turn_metrics` row for each completed Codex turn. The
 raw model id is retained; the display catalog maps it to one of the independent labels
-`GPT-5.6 Sol`, `GPT-5.6 Terra`, `GPT-5.6 Luna`, `GPT-5.5`, `GPT-5.4 Mini`, `GPT-5.3
-Codex Spark`, or `Internal auto review`. Effort comes from the turn context or applied
+`GPT-6 Luna`, `GPT-6.1 Sol`, `GPT-6 Astra`, `GPT-5.6 Sol`, `GPT-5.6 Terra`, `GPT-5.6
+Luna`, `GPT-5.5`, `GPT-5.4 Mini`, `GPT-5.3 Codex Spark`, or `Internal auto review`. Effort comes from the turn context or applied
 thread settings, speed mode comes from the service tier when available, and
 `task_complete` supplies the turn duration and first-token time. Output tokens per
 second use the locally measured generation interval after the first token; they are
@@ -294,7 +294,7 @@ in `status.json`) is measured locally, not an official per-model quota figure.
   a rolling 7-days-ago from `now` when no weekly window with a live `resetsAt` exists
   (e.g. Claude on the statusline-fallback source, which can report a null `resetsAt`).
 - **Per-provider availability**:
-  - **Claude and Codex**: populated. Codex always lists the seven catalog labels
+  - **Claude and Codex**: populated. Codex always lists the ten catalog labels
     independently, with 0 tokens when unused this week. Unknown raw model ids also get
     separate rows; no model is folded into `"Other"`. Claude lists whatever models have
     rows, biggest-first.

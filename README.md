@@ -31,8 +31,9 @@ subscription usage in one place:
   weekly per-model windows, with exact reset times, plus per-model (Fable/Opus/Sonnet/Haiku)
   and per-project token detail from Claude Code's local records.
 - **Codex (ChatGPT Plus)** — limit percentage, window, and reset time read straight from
-  Codex's local session files, with independent rows for GPT-5.6 Sol, GPT-5.6 Terra,
-  GPT-5.6 Luna, GPT-5.5, GPT-5.4 Mini, GPT-5.3 Codex Spark, and Internal auto review.
+  Codex's local session files, with independent rows for the current GPT-6 Luna,
+  GPT-6.1 Sol and GPT-6 Astra, then the older GPT-5.6 Sol, GPT-5.6 Terra, GPT-5.6 Luna,
+  GPT-5.5, GPT-5.4 Mini, GPT-5.3 Codex Spark, and Internal auto review.
   The dashboard also shows locally measured effort, first-token time, turn duration, and
   output speed when the source provides enough data.
 - **Antigravity (Google AI Pro)** — live quota bars for all four of its limits: a 5-hour

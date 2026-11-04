@@ -297,8 +297,9 @@ for the current weekly period:
   than a plain rolling week. If no weekly window with a `resetsAt` exists (for example
   Claude's statusline-fallback source, which can report windows with a null `resetsAt`),
   it falls back to a rolling 7-days-ago from now.
-  - For **Codex**, the seven catalog rows (`GPT-5.6 Sol`, `GPT-5.6 Terra`, `GPT-5.6
-    Luna`, `GPT-5.5`, `GPT-5.4 Mini`, `GPT-5.3 Codex Spark`, and `Internal auto review`)
+  - For **Codex**, the ten catalog rows (`GPT-6 Luna`, `GPT-6.1 Sol`, `GPT-6 Astra`,
+    `GPT-5.6 Sol`, `GPT-5.6 Terra`, `GPT-5.6 Luna`, `GPT-5.5`, `GPT-5.4 Mini`,
+    `GPT-5.3 Codex Spark`, and `Internal auto review`)
     are always included, independently, with 0 tokens when unused this week. Unknown
     raw ids remain separate rows; nothing is folded into `"Other"`.
   - For **Claude**, whatever models actually have rows are listed, biggest-first.
