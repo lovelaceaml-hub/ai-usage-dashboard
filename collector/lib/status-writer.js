@@ -678,7 +678,14 @@ export function buildStatus({ config, providerStates, db, alerts }) {
  */
 export function writeStatus(dataDir, statusObj) {
   const target = path.join(dataDir, 'status.json');
-  const tmp = `${target}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(statusObj, null, 2));
-  fs.renameSync(tmp, target);
+  // Unique temp name per process, removed if the write fails, so two writers
+  // never share a temp file and a failed write leaves nothing behind.
+  const tmp = `${target}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(statusObj, null, 2));
+    fs.renameSync(tmp, target);
+  } catch (err) {
+    try { fs.rmSync(tmp, { force: true }); } catch { /* nothing to remove */ }
+    throw err;
+  }
 }

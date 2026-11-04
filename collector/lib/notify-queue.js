@@ -18,7 +18,7 @@
  * ever appends; the app marks what it has posted on its own side.
  */
 
-import { readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -80,9 +80,15 @@ export function enqueueNotification(message, log, config) {
       queue.pending = queue.pending.slice(-MAX_ENTRIES);
     }
 
-    const tmp = `${file}.tmp`;
-    writeFileSync(tmp, JSON.stringify(queue, null, 2));
-    renameSync(tmp, file);
+    // Unique temp name per process, removed if the write fails.
+    const tmp = `${file}.${process.pid}.tmp`;
+    try {
+      writeFileSync(tmp, JSON.stringify(queue, null, 2));
+      renameSync(tmp, file);
+    } catch (writeErr) {
+      try { rmSync(tmp, { force: true }); } catch { /* nothing to remove */ }
+      throw writeErr;
+    }
     return true;
   } catch (err) {
     try {
