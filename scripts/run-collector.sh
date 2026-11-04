@@ -13,4 +13,7 @@ if [ -z "$NODE_DIR" ]; then
 fi
 
 export PATH="$NODE_DIR:$PATH"
-exec node /Users/anthony/Projects/ai-usage-dashboard/collector/main.js
+# Resolve the project folder from this script's own location, so the wrapper
+# works wherever the repo lives (2026-11-03 review, #13).
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+exec node "$PROJECT_DIR/collector/main.js"
