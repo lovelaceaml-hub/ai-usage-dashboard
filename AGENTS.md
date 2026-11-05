@@ -32,7 +32,7 @@ Current status and next steps: docs/HANDOFF.md
 - docs/STATUS-CONTRACT.md (the status.json shape the Swift app and dashboard share)
 
 ## Check your work
-- Focused provider or UI tests for every changed module, then the full suite: `npm test`.
+- Focused provider or UI tests for every changed module. The full suite (`npm test`) only with Anthony's explicit approval for that run (see the rule at the top).
 - `node --check` on changed JavaScript in collector, dashboard, scripts and tests.
 - Database: `sqlite3 data/usage.db 'PRAGMA quick_check;'` must return `ok`.
 - Any change to `dashboard/lane-planner/*.js`: also run `node scripts/check-lane-planner-split.mjs c92a186 --manifest scripts/check-lane-planner-split.manifest.json`. Deliberate new work will show up in its report, which is fine; an unexplained report is not.
@@ -40,6 +40,9 @@ Current status and next steps: docs/HANDOFF.md
 - Real dashboard walkthrough on desktop and a narrow phone viewport, including tab keyboard navigation and current provider values.
 
 ## Rules for this project
+- Every `/api/*` route checks the Host header against the allowlist in `collector/results/api.js`. A new client on another host goes in `config.lanePlanner.allowedHosts`; never remove the check.
+- Anything that leaves the Mac goes through `collector/lib/public-snapshot.js` (quota fields only). Never host or upload `/api/sessions`, `/api/results`, `data/usage.db` or the Lane Planner.
+- `.github/workflows/checks.yml` is manual only. Do not add a schedule, push or PR trigger without Anthony's approval.
 - Never re-record `docs/runs/2026-10-results-tab/baseline/fixed/` or `tests/fixtures/lane-planner-split/load-effects.json`. If they disagree with the page, the change is wrong, not the baseline. Never modify `docs/runs/2026-09-22-lane-planner-split/baseline/fixed/` either: it is the September reference, kept as history. A new reference set needs Anthony's approval and its own dated folder and decision note.
 - `data/` (the live SQLite database and status files) is local application state. Never commit it.
 - Never print, store or commit Claude or Codex credentials. Provider diagnostics may print only quota fields.

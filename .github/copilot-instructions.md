@@ -20,3 +20,7 @@ that says to run a full suite by default.
   a script, package command, deploy hook or workflow, inspect what it runs. Report
   focused evidence and any full suite left unrun without claiming a full pass.
 
+
+- Every `/api/*` route checks the Host header against the allowlist in `collector/results/api.js`. A new client on another host goes in `config.lanePlanner.allowedHosts`; never remove the check.
+- Anything that leaves the Mac goes through `collector/lib/public-snapshot.js` (quota fields only). Never host or upload `/api/sessions`, `/api/results`, `data/usage.db` or the Lane Planner.
+- `.github/workflows/checks.yml` is manual only. Do not add a schedule, push or PR trigger without Anthony's approval.
