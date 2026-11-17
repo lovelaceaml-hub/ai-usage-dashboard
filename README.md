@@ -1,6 +1,6 @@
 # AI Usage Dashboard
 
-Current upgrade (November 16, 2026): a compact strip keeps four provider symbols and usage rings visible for Claude, Codex, Copilot and Antigravity. Click a ring to open that provider, or right-click for the four usage cards and details. Copilot shows verified monthly credits and remaining allowance. Antigravity lists current models separately from automatic delegation, which uses Hydrogen for routine work and Argon for harder analysis. Existing desktop sheep and notification preferences are preserved. [Current handoff](docs/HANDOFF.md).
+Current upgrade (November 17, 2026): a compact strip keeps four provider symbols and usage rings visible for Claude, Codex, Copilot and Antigravity. Click a ring to open that provider, or right-click for the four usage cards and details. Copilot shows verified monthly credits and remaining allowance. Antigravity lists current models separately from automatic delegation, which uses Hydrogen for routine work and Argon for harder analysis. Existing desktop sheep and notification preferences are preserved. [Current handoff](docs/HANDOFF.md).
 
 ## Quick links
 

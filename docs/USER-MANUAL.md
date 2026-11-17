@@ -1,93 +1,29 @@
-# AI Usage Dashboard — User Manual
+# AI Usage Dashboard User Manual
 
-A plain-English guide to the menu bar widget and dashboard that tracks how much of
-your Claude, Codex, and Antigravity usage you've used up.
+AI Usage tracks Claude, Codex, Copilot and Antigravity in the Mac menu bar and the [dashboard](http://127.0.0.1:8990).
 
 ## What this is
 
-This is a little helper that lives quietly in your Mac's menu bar (the row of icons at
-the top-right of your screen) and keeps an eye on three things for you: your Claude
-subscription (Max plan), your Codex subscription (ChatGPT Plus), and your Antigravity
-usage (Google AI Pro). Each of these has usage limits — for example, Claude limits how
-much you can use in a rolling 5-hour window and in a week. This tool checks those limits
-regularly and shows you, at a glance, how close you are to hitting them, so you're never
-caught off guard mid-task.
-
-Everything it shows comes either straight from the official numbers each company
-provides (the most trustworthy source), or from counting up your own usage on this Mac
-when an official number isn't available. It's honest about which is which, and it never
-guesses or makes up a number — if it doesn't know, it says so plainly (you'll see a "–"
-instead of a fake percentage). All of the data stays on your own Mac; nothing is sent
-anywhere else.
+The collector reads provider usage and local history. It shows source-backed limits and reset times. A stale, expired or unavailable reading stays unknown; it never becomes an empty allowance.
 
 ## The menu bar at a glance
 
-Instead of one combined item, you'll see **three separate items** at the top-right of
-your screen — one each for Claude, Codex, and Antigravity. Each one shows the provider's
-name next to a small circular **ring gauge**. As of 2026-07-17, the ring shows how much
-you have **left**, not how much you've used: it starts **full** and drains as you use up
-your allowance for that window. A full ring means plenty of room left; an empty-looking
-ring means you're nearly out. For Antigravity, the ring specifically tracks the Gemini
-pool, matching the rest of the app. For Claude, the ring now specifically tracks the
-**5-hour window** (previously it showed whichever window — 5-hour or weekly — happened to
-be highest; now it's always the 5-hour one).
+Four small lettered symbols stay visible, with rings showing how much allowance remains:
 
-- **The ring's color tells you how urgent things are, based on how much is left:** green
-  means more than half your allowance remains, amber means you're down to 50% or less,
-  and red means you're down to 20% or less and close to running out.
-- Antigravity's ring uses the Gemini quota pool (not whichever pool happens to be
-  busiest), matching how the Antigravity tab and Overview card show it.
+| Symbol | Provider | Normal click |
+|---|---|---|
+| C | Claude | Open Claude |
+| X | Codex | Open Codex |
+| P | Copilot | Open Copilot on GitHub |
+| A | Antigravity | Open Antigravity |
 
-**When a limit is completely maxed out** (used up, effectively 100%), the menu bar item
-switches to a compact countdown showing how long until it resets instead of a percentage
-— for example "Claude 4d" means Claude is maxed out and comes back in 4 days. This
-countdown always uses whichever reset actually matters (the "binding" one): if your
-Weekly limit is the one that's used up, it shows the weekly reset even though the 5-hour
-window resets sooner and wouldn't actually free you up; if only the 5-hour window is
-maxed (Weekly still has room), it shows the 5-hour reset instead.
+A full colored ring means more allowance remains. It drains as usage rises. Green, orange and red indicate increasing pressure; gray means the current amount is unknown. Hover for percentages used and reset information. The rings share one compact strip to conserve menu-bar space.
 
-**Reset pop-ups are currently off.** Your Claude, Codex, and Antigravity figures continue
-to update normally; the dashboard simply will not interrupt you with a "limit has reset"
-dialog. The safeguard remains in place so a future re-enable still ignores an unused
-model allowance whose provider reports a moving "resets in N days" estimate.
+Right-click or Control-click any ring for the four provider cards. Each card shows clearly labeled usage, the next verified reset and source freshness. Provider details expand to show additional windows and model information. Keyboard activation opens this details menu as well. It includes Refresh now, Open Dashboard and the existing desktop-sheep controls.
 
-**Left-click a provider's name to jump straight to its app:**
+Copilot shows monthly credits remaining only when the included allowance has been verified for that month. A missing billing connection shows Connect billing. Its details link opens GitHub billing. Claude details also keeps the sign-in action available when needed.
 
-- **Claude** opens the Claude desktop app.
-- **Codex** opens the ChatGPT desktop app — that's where Codex lives.
-- **Antigravity** opens the Antigravity app.
-
-**Right-click (or Control-click) a provider's name** to see that one provider's details
-(only that provider — right-clicking Claude shows only Claude's card, not Codex's or
-Antigravity's too): every limit window for that service, shown as colored usage bars
-with a reset-countdown pill under each (for example, "Resets in 2h 48m"), plus three
-buttons at the bottom — **Open Dashboard** (⌘D) opens the full dashboard in your browser,
-**Refresh now** forces an immediate check, and **Quit AI Usage** (⌘Q) closes the whole
-tool (all three menu bar items disappear together, since they're one app under the hood).
-
-**New: "This week by model."** Below the limit bars, the same right-click card now shows
-a small list of each model that provider used this week, with a small usage bar and a
-token count next to each one. "This week" always lines up with that provider's weekly
-reset — the count starts over the moment the weekly limit resets, not on a fixed calendar
-day. These are token counts measured locally on this Mac (how much text was read and
-written), not official percentages — they're for seeing which model is eating your week,
-not for judging exactly how much room is left (the bars above stay the trustworthy answer
-to that).
-
-- **Codex** always lists these ten rows independently, even when a model was unused
-  this week: the current **GPT-6 Luna**, **GPT-6.1 Sol** and **GPT-6 Astra**, then the
-  older **GPT-5.6 Sol**, **GPT-5.6 Terra**, **GPT-5.6 Luna**, **GPT-5.5**,
-  **GPT-5.4 Mini**, **GPT-5.3 Codex Spark**, and **Internal auto review**. Each row keeps
-  its own raw model id internally; unknown future ids also get their own row instead of
-  being folded into **"Other"**.
-- **Claude** lists whichever models it actually used this week, biggest usage first.
-- **Antigravity has no such list.** Its card is unchanged — Antigravity doesn't hand over
-  usage figures per individual request, so there's nothing to break down by model here,
-  same as the "by model" note on its dashboard tab.
-
-**Want them in a different order?** Hold the ⌘ (Command) key and drag one of the three
-items left or right in your menu bar, just like rearranging any other menu bar icon on
-a Mac.
+Antigravity lists available models separately from automatic delegation choices. Hydrogen medium is the routine Gemini choice, Argon handles harder analysis, and Flash is a fallback. Listing a model does not establish spare quota. The standalone Gemini CLI is removed.
 
 ## The desktop sheep
 
