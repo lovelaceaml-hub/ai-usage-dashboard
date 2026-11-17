@@ -836,7 +836,7 @@ export function extractCredits(json) {
  * @param {object} ctx  Provider context (config, log, secrets).
  * @returns {Promise<{windows: object[], meta: object, source: string}>}
  */
-export async function collectLimits(ctx) {
+async function collectQuotaLimits(ctx) {
   let rpcJson = null;
   // Test-only escape hatch: forces the vscdb fallback path even when a real Antigravity
   // IDE happens to be running on the machine running the tests (fetchViaRpc talks to
@@ -936,4 +936,29 @@ export async function collectLimits(ctx) {
  */
 export async function collectEvents(_ctx, cursors) {
   return { events: [], cursors: cursors || {} };
+}
+
+
+let modelCatalogCache = null;
+export function parseCliModels(text) {
+  return [...new Set(String(text).split('\n').map(line => line.split('\t'))
+    .filter(parts => parts.length === 2 && /^(gemini|claude|gpt)-/.test(parts[0]))
+    .map(parts => parts[1].trim()).filter(Boolean))];
+}
+
+export async function collectLimits(ctx) {
+  const result = await collectQuotaLimits(ctx);
+  if (ctx?.config?.providers?.antigravity?.catalogEnabled === true) {
+    if (!modelCatalogCache || Date.now() - modelCatalogCache.at > 600000) {
+      try {
+        const { stdout } = await execFileAsync('/Users/anthony/.local/bin/agy', ['models'], { timeout: 15000, maxBuffer: 256 * 1024 });
+        const models = parseCliModels(stdout);
+        if (models.length) modelCatalogCache = { at: Date.now(), models };
+      } catch { /* Quota collection remains useful when catalog refresh fails. */ }
+    }
+    if (modelCatalogCache && Date.now() - modelCatalogCache.at <= 600000) {
+      result.meta.availableModels = modelCatalogCache.models;
+    }
+  }
+  return result;
 }

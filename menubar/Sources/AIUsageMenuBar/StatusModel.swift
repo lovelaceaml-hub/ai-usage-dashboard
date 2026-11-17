@@ -25,6 +25,7 @@ struct Provider: Codable {
     var ok: Bool?
     var stale: Bool?
     var lastSuccessAt: String?
+    var snapshotAt: String?
     var plan: String?
     var model: String?
     var creditUsage: CreditUsage?
@@ -48,6 +49,15 @@ struct CreditUsage: Codable {
     var remaining: Double?
     var period: String?
     var resetsAt: String?
+
+    var isCurrent: Bool {
+        guard let reset = StatusHelpers.parseISO(resetsAt), reset > Date(),
+              let used, used.isFinite, used >= 0 else { return false }
+        let formatter = DateFormatter()
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyy-MM"
+        return period == formatter.string(from: Date())
+    }
 }
 
 struct WeeklyModel: Codable {
@@ -92,6 +102,7 @@ struct Window: Codable {
     /// True when the source value has not moved for hours despite ongoing local
     /// usage — the official number looks stuck and must not be shown as current.
     var suspect: Bool?
+    var limitReached: Bool?
     /// Precomputed absolute reset time from the collector (e.g. "today 9:29 PM").
     /// Prefer this over StatusHelpers.friendlyTime(resetsAt:) when present — it's
     /// the same wording, computed once server-side. Older status.json files won't
@@ -176,7 +187,7 @@ enum StatusHelpers {
         } else {
             let wkFmt = DateFormatter()
             wkFmt.locale = Locale(identifier: "en_US")
-            wkFmt.dateFormat = "EEE"
+            wkFmt.dateFormat = dayDiff >= 7 || dayDiff < -1 ? "MMM d" : "EEE"
             return "\(wkFmt.string(from: d)) \(timeStr)"
         }
     }

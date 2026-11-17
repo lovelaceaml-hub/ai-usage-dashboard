@@ -1,5 +1,7 @@
 # AI Usage Dashboard
 
+Current upgrade (November 16, 2026): one compact **AI** menu opens four provider cards for Claude, Codex, Copilot and Antigravity. Copilot shows verified monthly credits and remaining allowance. Antigravity lists current models separately from automatic delegation, which uses Hydrogen for routine work and Argon for harder analysis. Existing desktop sheep and notification preferences are preserved. [Current handoff](docs/HANDOFF.md).
+
 ## Quick links
 
 - **Website:** http://127.0.0.1:8990 (Mac) · https://anthonys-macbook-pro.tailb0b3c2.ts.net:8990 (Phone via Tailscale). See the [Setup Guide](docs/SETUP-GUIDE.md).
@@ -44,6 +46,7 @@ subscription usage in one place:
   model** list shows each model's share of the weekly limits: Antigravity reports no token
   counts, so that share is sampled once a minute by watching which model is selected when
   each limit moves, and anything it can't place stays visible as its own row.
+- **Copilot Pro+**: personal AI-credit consumption from GitHub's documented billing API, with remaining allowance only for a month verified in account billing.
 - **Honest by design** — a number is only shown as current when it really is: expired
   windows and values that have stopped moving upstream render as "–%" with a plain
   explanation ("official number looks stuck, awaiting fresh data"), fake reset times are
@@ -69,7 +72,7 @@ subscription usage in one place:
 - `collector/` — a small always-running program (Node.js, zero dependencies) that gathers
   the data, stores it in `data/usage.db` (SQLite), writes `data/status.json`, serves the
   dashboard at http://127.0.0.1:8990, and fires notifications.
-- `menubar/` — a tiny native Mac menu bar app (Swift) that shows e.g. `C 63% · X 56% · A 23%`,
+- `menubar/`: a native Mac menu bar app (Swift) with one compact `AI` indicator and four provider cards,
   and the three winged desktop sheep that float above every app and Space with the same
   numbers always visible under them (see the User Manual).
 - `dashboard/` — the web dashboard the menu bar opens.

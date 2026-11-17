@@ -26,8 +26,9 @@ enum ProviderInsight {
 
     /// Windows that can be believed right now: present, not finished, not stuck.
     static func liveWindows(_ p: Provider?) -> [Window] {
-        (p?.windows ?? []).filter {
-            $0.expired != true && $0.suspect != true && ($0.utilization?.isFinite == true) && ($0.utilization ?? -1) >= 0 && ($0.utilization ?? 101) <= 100 && (StatusHelpers.parseISO($0.resetsAt).map { $0 > Date() } ?? true)
+        guard p?.ok == true, p?.stale != true else { return [] }
+        return (p?.windows ?? []).filter {
+            $0.expired != true && $0.suspect != true && $0.limitReached != true && ($0.utilization?.isFinite == true) && ($0.utilization ?? -1) >= 0 && ($0.utilization ?? 101) <= 100 && ($0.resetsAt == nil || (StatusHelpers.parseISO($0.resetsAt).map { $0 > Date() } ?? false))
         }
     }
 
@@ -38,6 +39,14 @@ enum ProviderInsight {
     ///   - Codex prefers a non-Spark window so Spark usage stays separate.
     static func primaryWindow(name: String, provider p: Provider?) -> Window? {
         guard p?.ok == true, p?.stale != true else { return nil }
+        let refused = (p?.windows ?? []).contains {
+            guard $0.limitReached == true, $0.expired != true,
+                  StatusHelpers.parseISO($0.resetsAt).map({ $0 > Date() }) ?? true else { return false }
+            if name == "antigravity" { return $0.key?.hasPrefix("gemini") == true }
+            if name == "codex" { return !isSparkWindow($0) }
+            return true
+        }
+        if refused { return nil }
         let live = liveWindows(p)
         if name == "claude" {
             let weekly = live.first(where: { $0.key == "seven_day" })
@@ -53,8 +62,9 @@ enum ProviderInsight {
             }
             return weekly ?? live.max { ($0.utilization ?? 0) < ($1.utilization ?? 0) }
         }
-        if name == "antigravity", let gem = live.first(where: { $0.key == "gemini_bucket" }) {
-            return gem
+        if name == "antigravity" {
+            return live.filter { $0.key?.hasPrefix("gemini") == true }
+                .max { ($0.utilization ?? 0) < ($1.utilization ?? 0) }
         }
         if name == "codex" {
             let nonSpark = live.filter { !isSparkWindow($0) }

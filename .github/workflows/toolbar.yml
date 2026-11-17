@@ -5,7 +5,9 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-14
+    runs-on: macos-latest
+    env:
+      AI_USAGE_ARCH: arm64
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -13,7 +15,11 @@ jobs:
         with:
           node-version: '24'
       - name: Focused provider checks
-        run: node --test tests/copilot-provider.test.js tests/status-contract.test.js tests/antigravity-provider.test.js
+        run: node --test tests/copilot-provider.test.js tests/status-contract.test.js tests/antigravity-provider.test.js tests/dashboard-lib.test.js
+      - name: Swift quota and compact card fixtures
+        run: |
+          swiftc menubar/Sources/AIUsageMenuBar/StatusModel.swift menubar/Sources/AIUsageMenuBar/ProviderInsight.swift menubar/Sources/AIUsageMenuBar/MenuRowViews.swift tests/toolbar/main.swift -o /tmp/toolbar-check
+          /tmp/toolbar-check
       - name: Build toolbar
         run: scripts/build-menubar.sh
       - name: Archive app

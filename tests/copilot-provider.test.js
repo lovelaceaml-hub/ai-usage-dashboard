@@ -24,3 +24,22 @@ test('empty report is zero consumption, unrelated credit products excluded', () 
   assert.equal(parseBilling(body,config,now).meta.creditUsage.used,10);
   assert.equal(parseBilling({usageItems:[]},config,now).meta.creditUsage.used,0);
 });
+
+test('billing errors expose connection state, never credential-bearing diagnostics', async () => {
+  const {billingError} = await import('../collector/providers/copilot.js');
+  const auth=billingError('HTTP 404 user scope missing'); assert.equal(auth.kind,'auth');assert.match(auth.message,/Connect billing/);
+  assert.equal(billingError('HTTP 429').retryAfterSec,600);
+  assert.equal(billingError('private diagnostic').message,'GitHub billing is unavailable');
+});
+
+test('malformed items and unknown Copilot units cannot look like unused allowance', () => {
+  for (const item of [null, {}, {product:'Copilot',unitType:'requests',grossQuantity:3}]) {
+    assert.throws(() => parseBilling({usageItems:[item]},config,now));
+  }
+  assert.throws(() => parseBilling({usageItems:[...report(Number.MAX_VALUE).usageItems,...report(Number.MAX_VALUE).usageItems]},config,now));
+});
+test('consumption above the included allowance has zero remaining credits', () => {
+  const result=parseBilling(report(7100),config,now);
+  assert.equal(result.meta.creditUsage.remaining,0);
+  assert.equal(result.windows[0].utilization,100);
+});

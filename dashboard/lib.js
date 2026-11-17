@@ -50,13 +50,14 @@ export function fetchJsonCached(url, opts = {}) {
  * @param {number|null|undefined} pct
  */
 export function statusFor(pct) {
-  if (pct == null || Number.isNaN(pct)) return 'ok';
+  if (!Number.isFinite(pct) || pct < 0 || pct > 100) return 'unknown';
   if (pct >= ALERT_THRESHOLDS.critical) return 'critical';
   if (pct >= ALERT_THRESHOLDS.warning) return 'warning';
   return 'ok';
 }
 
 export function noteForStatus(status) {
+  if (status === 'unknown') return 'Awaiting a current reading';
   if (status === 'critical') return 'Almost out — consider a lighter model';
   if (status === 'warning') return 'Nearing the limit';
   return 'Plenty of room left';
@@ -266,13 +267,13 @@ export function isExpiredWindow(resetsAt, expiredFlag) {
  * non-empty, renders a row of chips underneath naming which models share
  * this window's quota (e.g. Antigravity's pooled buckets) — omitted
  * entirely for providers that don't send it (Claude, Codex). */
-export function limitGaugeBar({ label, pct, resetsAt, stale, expired, suspect, models }) {
+export function limitGaugeBar({ label, pct, resetsAt, stale, expired, suspect, limitReached, models }) {
   const isExpired = isExpiredWindow(resetsAt, expired);
   // Suspect: the collector's own utilization-frozen-while-usage-continued verdict
   // (see status-writer.js detectSuspectWindows). Never presented as current, same as
   // expired — but only when the window isn't already expired.
   const isSuspect = !isExpired && !!suspect;
-  if (isExpired || isSuspect) pct = null;
+  if (stale || limitReached || isExpired || isSuspect || !Number.isFinite(pct) || pct < 0 || pct > 100 || (resetsAt && !Number.isFinite(Date.parse(resetsAt)))) pct = null;
   const status = statusFor(pct);
   const pctText = pct == null ? '–%' : `${Math.round(pct)}%`;
   const width = pct == null ? 0 : Math.max(0, Math.min(100, pct));
@@ -280,7 +281,7 @@ export function limitGaugeBar({ label, pct, resetsAt, stale, expired, suspect, m
   // The countdown chip only ever shows for a genuinely live window — never
   // fabricated for expired, suspect (frozen-official-number), or stale
   // (couldn't reach the provider) windows.
-  const countdown = !isExpired && !isSuspect && !stale ? formatCountdown(resetsAt) : null;
+  const countdown = pct != null ? formatCountdown(resetsAt) : null;
   const resetText = isExpired
     ? (resetAbs ? `Window reset ${resetAbs}` : 'Window reset')
     : resetAbs
@@ -321,12 +322,12 @@ export function limitGaugeBar({ label, pct, resetsAt, stale, expired, suspect, m
 }
 
 /** One .lg-ring-group (compact ring + meta) block for the Overview grid. */
-export function limitGaugeRing({ label, pct, resetsAt, stale, expired, suspect }) {
+export function limitGaugeRing({ label, pct, resetsAt, stale, expired, suspect, limitReached }) {
   const isExpired = isExpiredWindow(resetsAt, expired);
   // See limitGaugeBar's isSuspect comment — same verdict, ring layout just has no
   // separate note field so it takes over the reset-line text instead.
   const isSuspect = !isExpired && !!suspect;
-  if (isExpired || isSuspect) pct = null;
+  if (stale || limitReached || isExpired || isSuspect || !Number.isFinite(pct) || pct < 0 || pct > 100 || (resetsAt && !Number.isFinite(Date.parse(resetsAt)))) pct = null;
   const status = statusFor(pct);
   const pctText = pct == null ? '–%' : `${Math.round(pct)}%`;
   const r = 27;
@@ -343,7 +344,7 @@ export function limitGaugeRing({ label, pct, resetsAt, stale, expired, suspect }
     : 'no data yet';
   // Same within-the-hour emphasis as the bar variant, but only for a window
   // whose reset time we actually trust right now.
-  const ringUrgency = !isExpired && !isSuspect && !stale ? resetUrgency(resetsAt) : null;
+  const ringUrgency = pct != null ? resetUrgency(resetsAt) : null;
   return `<div class="lg-ring-group">
     <div class="lg-ring" data-status="${status}"${stale ? ' data-stale="true"' : ''}>
       <svg viewBox="0 0 64 64">

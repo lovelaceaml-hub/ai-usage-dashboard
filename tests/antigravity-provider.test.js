@@ -938,3 +938,8 @@ test('Antigravity catalog preserves Hydrogen and Argon alongside Flash', async (
   ]}}});
   assert.deepEqual(result.gemini,['Gemini 4 Hydrogen (Medium)','Gemini 4 Argon (High)','Gemini 3.8 Flash (Low)']);
 });
+
+test('Antigravity live CLI model catalog handles Hydrogen without reading credentials', async () => {
+  const { parseCliModels } = await import('../collector/providers/antigravity.js');
+  assert.deepEqual(parseCliModels('Fetching available models...\ngemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)\ngemini-4-argon-high\tGemini 4 Argon (High)\ninvalid'), ['Gemini 4 Hydrogen (Medium)','Gemini 4 Argon (High)']);
+});

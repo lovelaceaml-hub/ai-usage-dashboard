@@ -96,6 +96,17 @@ the weekly pair is absent rather than reported as zero.
 | `tooltip` | string | One clause per provider, semicolon-joined, e.g. `"Claude 5-hour 63% (resets today 9:29 PM · in 2h 15m)"`. Expired/suspect/stale providers get an explanatory clause instead (e.g. "(official number looks stuck; run claude in Terminal to refresh)"). |
 | `attention` | boolean | True if any provider's max live-window utilization has crossed the lowest configured alert threshold (default 80). Computed from the true max across *all* live windows, even when the displayed number (Antigravity's Gemini-bucket override) is different. |
 
+## Copilot and model catalog additions (November 16, 2026)
+
+Existing fields and schema version 1 remain unchanged. Optional provider fields:
+
+| Field | Shape | Meaning |
+|---|---|---|
+| `creditUsage` | object or null | Personal Copilot credits: `used`, `allowance`, `remaining`, `period` (UTC YYYY-MM), `resetsAt`, `allowanceVerifiedAt`. Unknown allowance and remaining are null. |
+| `availableModels` | string array or null | Current catalog labels. Availability is separate from delegation policy and quota capacity. |
+
+Credit values are current only when the provider is successful and fresh, the period matches the current UTC month and its reset is still future. An old snapshot does not carry its balance into a new month. `limitReached` means the source refuses that window even when its utilization is below 100. Native and overview views hide current headroom for refused, invalid, expired, suspect or stale readings. Historical records remain stored.
+
 ## Additive-only rule
 
 Because both consumers use tolerant/optional decoding, it is easy to add a

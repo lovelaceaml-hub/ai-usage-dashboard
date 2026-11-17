@@ -3,6 +3,18 @@
 This file records where every number on the dashboard comes from, so a future session can
 re-verify or repair quickly if a source changes. Last verified: 2026-08-21 on this Mac.
 
+## Copilot personal AI credits (November 16, 2026)
+
+`collector/providers/copilot.js` uses GitHub's [personal AI-credit usage report](https://docs.github.com/en/rest/billing/usage#get-billing-ai-credit-usage-report-for-a-user): `GET /users/{username}/settings/billing/ai_credit/usage`, with the requested UTC month and API version `2026-03-10`. The existing GitHub CLI login reads its token from the keyring. Anthony approved the required `user` scope and completed authorization. No credentials are stored in the project.
+
+Copilot credit consumption sums `grossQuantity`, including plan-covered usage. `netQuantity` measures charged usage and cannot establish remaining included credits. Non-Copilot products are excluded. Malformed reports, negative quantities, unknown units and reports for another period are rejected. Polling is every ten minutes.
+
+The included allowance of 7,000 was verified in account billing for November 2026. The source does not return the included allowance. Configuration therefore pins verification to that month. A later month without new verification shows consumption with an unknown balance, never a fabricated allowance. Remaining equals max(0, verified allowance minus used credits). Monthly credits reset on the first day at 00:00 UTC, as [documented by GitHub](https://docs.github.com/en/copilot/concepts/billing-and-usage/individuals/billing). Missing scope or access displays **Connect billing**. Additional paid usage stays disabled.
+
+## Antigravity model catalog (November 16, 2026)
+
+The existing quota sources below still own usage and reset times. Separately, supported `agy models` supplies current model labels, cached for ten minutes, including Hydrogen, Argon and Flash. Listing a model does not authorize automatic delegation to it. Routine delegation uses `gemini-4-hydrogen-medium`, harder analysis uses Argon, and Flash is a fallback. Catalog refresh never renews quota timestamps or turns expired quota into capacity. No Gemini CLI credentials or conversation history were removed when the standalone package was uninstalled.
+
 ## Claude — official limit percentages (authoritative)
 
 - `GET https://api.anthropic.com/api/oauth/usage`

@@ -268,7 +268,7 @@ final class ProviderCardView: NSView {
             y += MenuTheme.rowHeight
         } else {
             for w in windows {
-                buildRow(name: name, window: w, atY: y)
+                buildRow(name: name, window: w, stale: p.ok != true || p.stale == true, atY: y)
                 y += MenuTheme.rowHeight
             }
         }
@@ -331,12 +331,12 @@ final class ProviderCardView: NSView {
         }
     }
 
-    private func buildRow(name: String, window w: Window, atY y: CGFloat) {
+    private func buildRow(name: String, window w: Window, stale: Bool, atY y: CGFloat) {
         let rh = MenuTheme.rowGaugeHeight
         let labelText = w.label ?? w.key ?? "window"
-        let expired = w.expired == true
+        let expired = w.expired == true || (StatusHelpers.parseISO(w.resetsAt).map { $0 <= Date() } ?? false)
         let suspect = w.suspect == true
-        let live = !expired && !suspect
+        let live = !stale && !expired && !suspect && w.limitReached != true && w.utilization?.isFinite == true && (w.utilization ?? -1) >= 0 && (w.utilization ?? 101) <= 100 && (w.resetsAt == nil || StatusHelpers.parseISO(w.resetsAt) != nil)
 
         // Window label
         let lbl = menuLabel(labelText, size: 12, color: .secondaryLabelColor)
@@ -344,7 +344,7 @@ final class ProviderCardView: NSView {
         addSubview(lbl)
 
         // Percentage + bar colour
-        var pctText = "–%"
+        var pctText = "?"
         var barFraction: CGFloat = 0
         var barColor = MenuTheme.barTrack
         var pctColor = NSColor.tertiaryLabelColor
@@ -405,8 +405,8 @@ final class ProviderCardView: NSView {
         let resetText: String
         if expired {
             resetText = resetAbs.map { "Window reset \($0)" } ?? "Window reset"
-        } else if suspect {
-            resetText = "Official number looks stuck — awaiting fresh data"
+        } else if !live {
+            resetText = w.limitReached == true ? "Provider reports this limit is unavailable" : "Awaiting fresh data"
         } else if let resetAbs {
             resetText = "Resets \(resetAbs)"
         } else {
@@ -493,7 +493,7 @@ final class CompactProviderView: NSView {
         if collectorStale { summary = "Collector offline or out of date" }
         else if p?.stale == true { summary = "Awaiting a fresh reading" }
         else if p?.ok != true { summary = p?.error ?? "Waiting for provider" }
-        else if let credits = p?.creditUsage, let used = credits.used {
+        else if let credits = p?.creditUsage, credits.isCurrent, let used = credits.used {
             if let remaining = credits.remaining, let allowance = credits.allowance {
                 summary = String(format: "%.0f of %.0f credits left", remaining, allowance)
             } else { summary = String(format: "%.0f credits used; verify allowance", used) }
@@ -501,10 +501,11 @@ final class CompactProviderView: NSView {
         let sub = menuLabel(summary, size: 11, color: .secondaryLabelColor)
         sub.frame = NSRect(x: 16, y: 30, width: 308, height: 17)
         addSubview(sub)
-        let reset = window.flatMap { StatusHelpers.friendlyTime($0.resetsAt) }
-        let checked = StatusHelpers.shortTime(p?.lastSuccessAt)
+        let nextReset = live ? ProviderInsight.liveWindows(p).compactMap { StatusHelpers.parseISO($0.resetsAt) }.min() : nil
+        let reset = nextReset.flatMap { StatusHelpers.friendlyTime(ISO8601DateFormatter().string(from: $0)) }
+        let checked = StatusHelpers.friendlyTime(p?.snapshotAt ?? p?.lastSuccessAt)
         let footer = reset.map { "Resets " + $0 } ?? (live ? "Reset time unavailable" : "No current reset estimate")
-        let freshness = checked.map { "  ·  Checked " + $0 } ?? ""
+        let freshness = checked.map { "  ·  As of " + $0 } ?? ""
         let note = menuLabel(footer + freshness, size: 10, color: .tertiaryLabelColor)
         note.frame = NSRect(x: 16, y: 51, width: 308, height: 16)
         addSubview(note)

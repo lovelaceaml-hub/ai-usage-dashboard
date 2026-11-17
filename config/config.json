@@ -62,7 +62,8 @@
     },
     "antigravity": {
       "enabled": true,
-      "staleAfterMin": 30
+      "staleAfterMin": 30,
+      "catalogEnabled": true
     },
     "copilot": {
       "enabled": true,

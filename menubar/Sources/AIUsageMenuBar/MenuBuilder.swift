@@ -1,17 +1,12 @@
 import AppKit
 
-/// Owns one menu-bar status item PER provider (Claude, Codex, Antigravity),
-/// each showing the provider name plus a small ring gauge for how close that
-/// provider is to running out. Left-click a provider opens its app; right-click
-/// (or Control-click) opens the detailed card view. Reads data/status.json on a
-/// timer and renders everything defensively so malformed/missing JSON never
-/// crashes the app.
+/// Owns the compact AI menu, provider details and existing desktop sheep.
 final class MenuController: NSObject, NSMenuDelegate {
     /// Display order, letters, and target apps are shared with the desktop
     /// sheep so the two surfaces can never disagree. See ProviderInsight.
     private let providerOrder = ["claude", "codex", "copilot", "antigravity"]
     private let bundleIds = ProviderInsight.bundleIds
-    private let providerLetters = ProviderInsight.letters
+    private let providerLetters = ProviderInsight.letters.merging(["copilot": "P"]) { _, new in new }
 
     /// ONE status item holding all three rings. Three separate items cost about
     /// three times the width, which matters on a notched MacBook.
@@ -117,19 +112,11 @@ final class MenuController: NSObject, NSMenuDelegate {
         guard let b = statusItem?.button else { return }
         let stale = status == nil || StatusHelpers.isStale(generatedAt: status?.generatedAt)
 
-        var specs: [RingGauge.Spec] = []
         var tooltipLines: [String] = []
 
         for name in providerOrder {
             let display = StatusHelpers.displayName(name)
             let provider = stale ? nil : status?.providers?[name]
-            let gauge = providerGauge(name: name, provider: provider)
-            specs.append(RingGauge.Spec(
-                letter: providerLetters[name] ?? "?",
-                fraction: gauge.fraction,
-                color: gauge.color,
-                hasData: gauge.hasData
-            ))
             tooltipLines.append(shortTooltipLine(name: name, display: display, provider: provider, stale: stale))
         }
 
@@ -149,14 +136,14 @@ final class MenuController: NSObject, NSMenuDelegate {
     }
 
     /// One line per provider for the merged item's tooltip. With the names no
-    /// longer drawn in the bar, this is where the detail moved to — including
+    /// longer drawn in the bar, this is where the detail moved to: including
     /// the reset time that used to sit in the title. The composition itself
     /// lives in TooltipText so it can be tested without a status item.
     private func shortTooltipLine(name: String, display: String, provider p: Provider?, stale: Bool) -> String {
         let letter = providerLetters[name] ?? "?"
-        if stale || p == nil { return "\(letter) \(display) — collector not running" }
+        if stale || p == nil { return "\(letter) \(display): collector not running" }
         guard let w = primaryWindow(name: name, provider: p), w.utilization != nil else {
-            return "\(letter) \(display) — no data yet"
+            return "\(letter) \(display): no data yet"
         }
         var line = TooltipText.line(letter: letter, display: display, primary: w,
                                     binding: bindingMaxedWindow(provider: p))
@@ -169,7 +156,7 @@ final class MenuController: NSObject, NSMenuDelegate {
 
     /// The representative "how much headroom is LEFT" value for a provider's
     /// ring: it starts full (green) and drains toward empty (red) as usage
-    /// approaches the limit — the inverse of the raw utilization number.
+    /// approaches the limit: the inverse of the raw utilization number.
     private func providerGauge(name: String, provider p: Provider?) -> (fraction: CGFloat, color: NSColor, hasData: Bool) {
         guard let w = primaryWindow(name: name, provider: p), let u = w.utilization else {
             return (0, NSColor.systemGray, false)
@@ -191,40 +178,6 @@ final class MenuController: NSObject, NSMenuDelegate {
 
     // MARK: - Clicks
 
-    /// Which provider's ring sits under a click. The three rings now share one
-    /// status item, so the provider comes from the click's x-position inside the
-    /// button rather than from a per-item tag. The image is centred in the
-    /// button, so we subtract that leading inset before dividing by the stride.
-    private func provider(at point: NSPoint, in button: NSStatusBarButton) -> String {
-        let imageWidth = RingGauge.compositeWidth(count: providerOrder.count)
-        let leadingInset = max(0, (button.bounds.width - imageWidth) / 2)
-        let x = point.x - leadingInset
-        guard x >= 0, RingGauge.compositeStride > 0 else { return providerOrder[0] }
-        let index = Int(x / RingGauge.compositeStride)
-        guard providerOrder.indices.contains(index) else {
-            return providerOrder[providerOrder.count - 1]
-        }
-        return providerOrder[index]
-    }
-
-    private func clickLocation(in sender: NSStatusBarButton) -> NSPoint {
-        // In macOS 14+, AppKit status-item click events deliver a synthesized
-        // locationInWindow pointing to the center of the button, which always
-        // maps to the middle ring (Codex). Using NSEvent.mouseLocation in screen
-        // coordinates gives the real cursor position where the user clicked.
-        if let window = sender.window {
-            let mouseScreen = NSEvent.mouseLocation
-            if window.frame.insetBy(dx: -10, dy: -10).contains(mouseScreen) {
-                let pointInWindow = window.convertPoint(fromScreen: mouseScreen)
-                return sender.convert(pointInWindow, from: nil)
-            }
-        }
-        if let event = NSApp.currentEvent {
-            return sender.convert(event.locationInWindow, from: nil)
-        }
-        return NSPoint(x: sender.bounds.midX, y: sender.bounds.midY)
-    }
-
     @objc private func statusClicked(_ sender: NSStatusBarButton) {
         refresh()
         rebuildDetailMenu(lastStatus, only: "")
@@ -236,23 +189,13 @@ final class MenuController: NSObject, NSMenuDelegate {
         guard let bundleId = bundleIds[name] else { return }
         let ws = NSWorkspace.shared
         guard let url = ws.urlForApplication(withBundleIdentifier: bundleId) else {
-            // App not found — fall back to the dashboard so the click still does something.
+            // App not found: fall back to the dashboard so the click still does something.
             openDashboard()
             return
         }
         let cfg = NSWorkspace.OpenConfiguration()
         cfg.activates = true
         ws.openApplication(at: url, configuration: cfg, completionHandler: nil)
-    }
-
-    /// Pops the detailed card menu anchored under the clicked item, showing
-    /// ONLY the clicked provider's card. Uses NSMenu.popUp(...) rather than
-    /// assigning statusItem.menu so left-clicks keep opening the app.
-    private func showDetailMenu(from button: NSStatusBarButton, name: String) {
-        refresh()
-        rebuildDetailMenu(lastStatus, only: name)
-        let point = NSPoint(x: 0, y: button.bounds.height + 5)
-        detailMenu.popUp(positioning: nil, at: point, in: button)
     }
 
     // MARK: - Detail menu (the card view)
@@ -270,8 +213,14 @@ final class MenuController: NSObject, NSMenuDelegate {
             let submenu = NSMenu()
             if let p {
                 let full = NSMenuItem()
-                full.view = ProviderCardView(name: providerName, provider: p)
+                var detailProvider = p
+                if stale { detailProvider.stale = true }
+                full.view = ProviderCardView(name: providerName, provider: detailProvider)
                 submenu.addItem(full)
+                if providerName == "antigravity" {
+                    submenu.addItem(disabledItem("Automatic: Hydrogen (routine), Argon (hard)"))
+                    submenu.addItem(disabledItem("Flash fallback when Hydrogen is unavailable"))
+                }
                 if let models = p.availableModels, !models.isEmpty {
                     submenu.addItem(disabledItem("Available models"))
                     for model in models { submenu.addItem(disabledItem(model)) }

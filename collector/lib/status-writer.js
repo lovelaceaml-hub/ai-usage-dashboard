@@ -203,7 +203,7 @@ function formatFriendly(iso, now) {
     hour12: true,
   }).format(d);
   if (sameDay) return `today ${timeStr}`;
-  const weekday = new Intl.DateTimeFormat('en-US', { weekday: 'short' }).format(d);
+  const weekday = new Intl.DateTimeFormat('en-US', Math.abs(d.getTime() - now.getTime()) >= 6 * 86400000 ? { month: 'short', day: 'numeric' } : { weekday: 'short' }).format(d);
   return `${weekday} ${timeStr}`;
 }
 
@@ -370,7 +370,7 @@ function buildMenubar(config, providerStates, generatedAt, suspectSets = {}) {
     // look frozen on a stale local snapshot — neither may be shown as current, in the
     // bar text or the attention flag.
     const liveWindows = (state.windows || []).filter(
-      (w) => !isExpiredWindow(w, now) && !suspectSet.has(w.key)
+      (w) => !isExpiredWindow(w, now) && !suspectSet.has(w.key) && w.limitReached !== true && Number.isFinite(w.utilization) && w.utilization >= 0 && w.utilization <= 100
     );
     const maxWindow = maxUtilizationWindow(liveWindows);
 
@@ -379,7 +379,7 @@ function buildMenubar(config, providerStates, generatedAt, suspectSets = {}) {
     const nonSparkWindows = liveWindows.filter((w) => !isSparkWindow(w));
     const displayWindow =
       name === 'antigravity'
-        ? liveWindows.find((w) => w.key === 'gemini_bucket') || maxWindow
+        ? maxUtilizationWindow(liveWindows.filter((w) => w.key?.startsWith('gemini')))
         : name === 'codex'
         ? maxUtilizationWindow(nonSparkWindows) || maxWindow
         : name === 'claude'
@@ -388,7 +388,7 @@ function buildMenubar(config, providerStates, generatedAt, suspectSets = {}) {
 
     if (maxWindow && maxWindow.utilization >= attentionThreshold) attention = true;
 
-    if (state.stale || !maxWindow) {
+    if (state.ok !== true || state.stale || !displayWindow) {
       parts.push(`${label} –%`);
       const rawMax = maxUtilizationWindow(state.windows);
       if (!state.stale && rawMax && isExpiredWindow(rawMax, now)) {

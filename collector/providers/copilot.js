@@ -9,11 +9,14 @@ export function parseBilling(body, config = {}, now = new Date()) {
   const period = now.toISOString().slice(0, 7);
   if (body.timePeriod?.year != null && Number(body.timePeriod.year) !== now.getUTCFullYear()) throw new ProviderError('format', 'Copilot report is for another year');
   if (body.timePeriod?.month != null && Number(body.timePeriod.month) !== now.getUTCMonth() + 1) throw new ProviderError('format', 'Copilot report is for another month');
-  const items = body.usageItems.filter(x => /copilot/i.test(x.product || x.sku || '') && /^(ai-credits|credits)$/i.test(x.unitType || ''));
   let used = 0;
-  for (const item of items) {
+  for (const item of body.usageItems) {
+    if (!item || typeof item !== 'object' || typeof item.product !== 'string' || typeof item.unitType !== 'string') throw new ProviderError('format', 'Copilot report contains an invalid usage item');
+    if (!/copilot/i.test(item.product + ' ' + (item.sku || ''))) continue;
+    if (!/^(ai-credits|credits)$/i.test(item.unitType)) throw new ProviderError('format', 'Copilot report uses an unknown credit unit');
     if (typeof item.grossQuantity !== 'number' || !Number.isFinite(item.grossQuantity) || item.grossQuantity < 0) throw new ProviderError('format', 'Copilot report contains an invalid credit quantity');
     used += item.grossQuantity;
+    if (!Number.isFinite(used)) throw new ProviderError('format', 'Copilot report contains an invalid credit total');
   }
   const verified = config.allowanceVerifiedMonth === period && Number.isFinite(config.includedCredits) && config.includedCredits > 0;
   const allowance = verified ? config.includedCredits : null;
@@ -23,6 +26,12 @@ export function parseBilling(body, config = {}, now = new Date()) {
     meta: { plan: config.plan || null, creditUsage: { used, allowance, remaining: verified ? Math.max(0, allowance - used) : null, period, resetsAt, allowanceVerifiedAt: config.allowanceVerifiedAt || null }, hint: verified ? null : 'Verify the current included allowance in GitHub billing. Credit consumption is available.' },
     source: 'github_billing_api',
   };
+}
+
+export function billingError(diagnostic) {
+  if (/401|403|404|scope|auth login/i.test(diagnostic)) return new ProviderError('auth', 'Connect billing: authorize GitHub account usage access');
+  if (/429/.test(diagnostic)) return new ProviderError('rate_limited', 'GitHub billing is rate limited', { retryAfterSec: 600 });
+  return new ProviderError('network', 'GitHub billing is unavailable');
 }
 
 export async function collectLimits(ctx) {
@@ -35,9 +44,7 @@ export async function collectLimits(ctx) {
     ({ stdout } = await exec(c.ghPath || '/Users/anthony/.local/bin/gh', ['api', endpoint, '-H', 'X-GitHub-Api-Version: 2026-03-10'], { timeout: 15000, maxBuffer: 2 * 1024 * 1024 }));
   } catch (err) {
     const diagnostic = String(err.stderr || '');
-    if (/401|403|404|scope|auth login/i.test(diagnostic)) throw new ProviderError('auth', 'Connect billing: authorize GitHub account usage access');
-    if (/429/.test(diagnostic)) throw new ProviderError('rate_limited', 'GitHub billing is rate limited', { retryAfterSec: 600 });
-    throw new ProviderError('network', 'GitHub billing is unavailable');
+    throw billingError(diagnostic);
   }
   let body;
   try { body = JSON.parse(stdout); } catch { throw new ProviderError('format', 'Copilot billing returned invalid JSON'); }

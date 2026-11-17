@@ -206,3 +206,20 @@ test('status-contract: suspect field is omitted (not false) when not applicable'
   const w = status.providers.codex.windows[0];
   assert.strictEqual(w.suspect, undefined, 'suspect is only present when true, per the LimitWindow contract');
 });
+
+test('status-contract: Copilot credits and catalog are additive, older providers need neither', () => {
+  const credits={used:50,allowance:7000,remaining:6950,period:'2026-11',resetsAt:FUTURE_RESET};
+  const status=buildStatus({config:{providers:{copilot:{enabled:true}}},providerStates:{copilot:{ok:true,stale:false,windows:[],meta:{creditUsage:credits,availableModels:['Gemini 4 Hydrogen']}}}});
+  assert.deepStrictEqual(status.providers.copilot.creditUsage,credits);
+  assert.deepStrictEqual(status.providers.copilot.availableModels,['Gemini 4 Hydrogen']);
+  assert.strictEqual(status.schemaVersion,1);
+  assert.ok(Array.isArray(status.providers.copilot.windows));
+});
+
+test('Antigravity headline uses its most restrictive Gemini pool, never another family', () => {
+  const config={providers:{antigravity:{enabled:true}}};
+  const p={ok:true,stale:false,meta:{},windows:[{key:'gemini_bucket',utilization:10},{key:'gemini_bucket_2',utilization:89},{key:'claude_gpt_bucket',utilization:99}]};
+  assert.match(buildStatus({config,providerStates:{antigravity:p}}).menubar.text,/89%/);
+  p.windows=[{key:'claude_gpt_bucket',utilization:0}];
+  assert.doesNotMatch(buildStatus({config,providerStates:{antigravity:p}}).menubar.text,/0%/);
+});

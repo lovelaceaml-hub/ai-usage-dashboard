@@ -79,7 +79,7 @@ test('limitGaugeRing marks the reset line urgent only when the reading is trustw
  * for the DOM node and keeps this test framework-free. */
 function overviewHtml(providers, alerts = []) {
   const panel = { innerHTML: '' };
-  renderOverview(/** @type {any} */ (panel), { status: { providers, alerts } });
+  renderOverview(/** @type {any} */ (panel), { status: { generatedAt: new Date().toISOString(), providers, alerts } });
   return panel.innerHTML;
 }
 
@@ -119,4 +119,26 @@ test('Overview stays quiet about resets it cannot trust', () => {
   for (const [why, provider] of Object.entries(cases)) {
     assert.doesNotMatch(overviewHtml({ claude: provider }), /resets soon/, why);
   }
+});
+
+test('gauges hide stale, refused and malformed readings instead of advertising headroom', () => {
+  for (const render of [limitGaugeBar,limitGaugeRing]) {
+    for (const bad of [{stale:true},{limitReached:true},{pct:-1},{pct:101},{pct:NaN},{resetsAt:'invalid'}]) {
+      const html=render({label:'Usage',pct:0,resetsAt:fromRealNow(HOUR),...bad});
+      assert.doesNotMatch(html,/>0%<|>101%<|>-1%<|>NaN%<|data-status="ok"/);
+    }
+  }
+});
+
+test('Copilot overview shows current credits and billing access without reusing expired balances', () => {
+  const provider={ok:true,windows:[],creditUsage:{used:10,allowance:7000,remaining:6990,period:new Date().toISOString().slice(0,7),resetsAt:fromRealNow(HOUR)}};
+  assert.match(overviewHtml({copilot:provider}),/6990 of 7000/);
+  provider.creditUsage.period='2020-01';
+  assert.doesNotMatch(overviewHtml({copilot:provider}),/6990/);
+  assert.match(overviewHtml({copilot:{ok:false,error:'Connect billing',windows:[]}}),/>Connect billing<\/a>/);
+});
+test('a stopped collector cannot preserve current percentages or credit balances', () => {
+  const panel={innerHTML:''};
+  renderOverview(panel,{status:{generatedAt:'2020-01-01T00:00:00Z',providers:{copilot:{ok:true,windows:[{label:'Monthly',utilization:0,resetsAt:fromRealNow(HOUR)}],creditUsage:{used:0,allowance:7000,remaining:7000,period:new Date().toISOString().slice(0,7),resetsAt:fromRealNow(HOUR)}}}}});
+  assert.doesNotMatch(panel.innerHTML,/>0%<|7000 of 7000/);
 });

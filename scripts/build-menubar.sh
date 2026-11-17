@@ -24,9 +24,9 @@ echo "==> Building release binary (SwiftPM)"
 cd "${MENUBAR_DIR}"
 SWIFT_BUILD_DIR="/tmp/swift-build-ai-usage-${USER:-anthony}"
 rm -rf "${SWIFT_BUILD_DIR}"
-swift build -c release --build-path "${SWIFT_BUILD_DIR}"
+swift build -c release --arch "${AI_USAGE_ARCH:-$(uname -m)}" --build-path "${SWIFT_BUILD_DIR}"
 
-BIN_PATH="$(swift build -c release --build-path "${SWIFT_BUILD_DIR}" --show-bin-path)/AIUsageMenuBar"
+BIN_PATH="$(swift build -c release --arch "${AI_USAGE_ARCH:-$(uname -m)}" --build-path "${SWIFT_BUILD_DIR}" --show-bin-path)/AIUsageMenuBar"
 if [ ! -f "${BIN_PATH}" ]; then
   echo "ERROR: built binary not found at ${BIN_PATH}" >&2
   exit 1

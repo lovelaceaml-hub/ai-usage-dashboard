@@ -45,7 +45,9 @@ export function renderOverview(panel, state) {
   }
 
   const status = state.status;
-  const providers = status.providers || {};
+  const age = Date.now() - Date.parse(status.generatedAt);
+  const collectorFresh = Number.isFinite(age) && age >= -60000 && age <= 600000;
+  const providers = Object.fromEntries(Object.entries(status.providers || {}).map(([name, data]) => [name, collectorFresh ? data : { ...data, stale: true }]));
   const alerts = Array.isArray(status.alerts) ? status.alerts : [];
 
   // Threshold alerts first (a problem), then resets landing within the hour
@@ -141,18 +143,19 @@ function renderProviderCard(provider, data) {
   let body;
   if (!data.ok && data.error) {
     body = `${emptyState("Couldn't check usage", `The last request failed: ${data.error}. Showing the most recent numbers below; we'll try again shortly.`)}
-      ${windows.length ? `<div class="ring-grid">${windows.map((w) => limitGaugeRing({ label: w.label, pct: w.utilization, resetsAt: w.resetsAt, stale: true, expired: !!w.expired, suspect: !!w.suspect })).join('')}</div>` : ''}`;
+      ${windows.length ? `<div class="ring-grid">${windows.map((w) => limitGaugeRing({ label: w.label, pct: w.utilization, resetsAt: w.resetsAt, stale: true, expired: !!w.expired, suspect: !!w.suspect, limitReached: !!w.limitReached })).join('')}</div>` : ''}`;
   } else if (!windows.length) {
     body = emptyState('No data yet', `Haven't seen a usage reading for ${label} yet.`);
   } else {
-    body = `<div class="ring-grid">${windows.map((w) => limitGaugeRing({ label: w.label, pct: w.utilization, resetsAt: w.resetsAt, stale: !!data.stale, expired: !!w.expired, suspect: !!w.suspect })).join('')}</div>`;
+    body = `<div class="ring-grid">${windows.map((w) => limitGaugeRing({ label: w.label, pct: w.utilization, resetsAt: w.resetsAt, stale: !!data.stale, expired: !!w.expired, suspect: !!w.suspect, limitReached: !!w.limitReached })).join('')}</div>`;
   }
 
-  if (provider === 'copilot' && data.ok && !data.stale && data.creditUsage) {
+  if (provider === 'copilot' && data.ok && !data.stale && data.creditUsage?.period === new Date().toISOString().slice(0, 7) && Date.parse(data.creditUsage.resetsAt) > Date.now()) {
     const c = data.creditUsage;
     const creditLine = c.remaining == null ? `${c.used} credits used; verify included allowance` : `${Math.round(c.remaining)} of ${c.allowance} credits remaining`;
-    body += `<p>${escapeHtml(creditLine)}</p><p><a href="https://github.com/settings/copilot/features" target="_blank" rel="noopener">Open Copilot billing</a></p>`;
+    body += `<p>${escapeHtml(creditLine)}</p>`;
   }
+  if (provider === 'copilot') body += `<p><a href="https://github.com/settings/copilot/features" target="_blank" rel="noopener">${data.ok ? 'Open Copilot billing' : 'Connect billing'}</a></p>`;
   const footerText = data.ok && !data.stale
     ? `Updated ${formatAgo(data.lastSuccessAt)}`
     : `Last successful check: ${data.lastSuccessAt ? formatAgo(data.lastSuccessAt) : 'never'}`;

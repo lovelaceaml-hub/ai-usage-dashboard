@@ -795,6 +795,12 @@ async function main() {
     );
   }
 
+  if (config.providers?.copilot?.enabled) {
+    timers.push(setInterval(() => {
+      collectProviderLimits('copilot').catch(() => log('error', 'Copilot billing refresh failed'));
+    }, limitsIntervalSec('copilot') * 1000));
+  }
+
   if (config.providers && config.providers.gemini && config.providers.gemini.enabled) {
     timers.push(
       setInterval(() => {
