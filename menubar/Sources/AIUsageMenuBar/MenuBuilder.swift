@@ -256,6 +256,11 @@ final class MenuController: NSObject, NSMenuDelegate {
             link.representedObject = providerName
             link.target = self
             submenu.addItem(link)
+            if providerName == "claude" {
+                let reauth = NSMenuItem(title: "Re-authenticate Claude...", action: #selector(reauthenticateClaude), keyEquivalent: "")
+                reauth.target = self
+                submenu.addItem(reauth)
+            }
             details.submenu = submenu
             detailMenu.addItem(details)
             detailMenu.addItem(.separator())
@@ -270,13 +275,7 @@ final class MenuController: NSObject, NSMenuDelegate {
         } else { openProviderApp(name) }
     }
 
-    private func addActionItems(name: String? = nil) {
-        if name == "claude" {
-            let reauth = NSMenuItem(title: "Re-authenticate Claude...", action: #selector(reauthenticateClaude), keyEquivalent: "")
-            reauth.target = self
-            detailMenu.addItem(reauth)
-        }
-
+    private func addActionItems() {
         let petsItem = NSMenuItem(title: pets.isVisible ? "Hide Desktop Sheep" : "Show Desktop Sheep",
                                   action: #selector(togglePets), keyEquivalent: "")
         petsItem.target = self
