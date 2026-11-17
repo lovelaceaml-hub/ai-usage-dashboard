@@ -1,5 +1,13 @@
 # Handoff: read this first (updated 2026-10-06, Sol 6.1 is the current Sol)
 
+## Restart checkpoint, November 16, 2026
+
+Anthony requested a stopping point before restarting the laptop. Local work has stopped. The running app and collector are healthy, with authorized Copilot billing and the four-provider dashboard live. Source changes through `6397d05` are pushed. [Cloud toolbar build 43992013109](https://github.com/lovelaceaml-hub/ai-usage-dashboard/actions/runs/43992013109) passed, including focused checks and the arm64 build. No full suite ran.
+
+Final local native fixtures passed for quota safety, decoding compatibility, multi-pool selection, monthly reset date wording, 340-point compact-card bounds, accessible labels and stale states. The latest built app differs from the installed app only by the final distant-reset date wording correction. Install that final build and relaunch only AI Usage after the laptop is back. Do not run the full reinstall script. Original rollback app remains in the chat work folder noted below. Native menu visual and keyboard walkthrough remains unverified because the Mac UI tool timed out for the background app. Dashboard desktop, narrow layout and keyboard checks passed.
+
+Resume from this checkpoint, verify the live app/collector after restart, replace the app with the final local or successful cloud build, and complete native interaction verification if the UI tool permits. Preserve the database, desktop sheep, notification settings and unrelated changes. Shared routing now uses Hydrogen medium routinely, Argon for harder work and Flash as fallback, with Copilot first for low-plan overflow. Standalone Gemini CLI is removed.
+
 ## November 16, 2026: compact toolbar and Copilot billing
 
 The current release adds a single AI menu indicator and four compact cards: Claude, Codex, Copilot and Antigravity. Each card identifies usage, a verified next reset and source freshness. Secondary windows, model details and provider links are in keyboard-selectable native submenus. The three existing desktop sheep and notification preferences are preserved. Lane Planner files and layout were not changed.
