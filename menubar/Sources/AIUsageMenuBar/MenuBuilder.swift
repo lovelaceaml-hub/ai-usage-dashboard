@@ -10,6 +10,7 @@ final class MenuController: NSObject, NSMenuDelegate {
 
     /// One status item keeps the four provider rings compact on a notched MacBook.
     private var statusItem: NSStatusItem?
+    private let hoverTooltips = ProviderHoverTooltips()
     private let detailMenu = NSMenu()
     private var timer: Timer?
     private let statusPath: String
@@ -113,6 +114,7 @@ final class MenuController: NSObject, NSMenuDelegate {
 
         var specs: [RingGauge.Spec] = []
         var tooltipLines: [String] = []
+        var providerDetails: [String] = []
 
         for name in providerOrder {
             let display = StatusHelpers.displayName(name)
@@ -121,12 +123,17 @@ final class MenuController: NSObject, NSMenuDelegate {
             specs.append(RingGauge.Spec(letter: providerLetters[name] ?? "?",
                                         fraction: gauge.fraction, color: gauge.color, hasData: gauge.hasData))
             tooltipLines.append(shortTooltipLine(name: name, display: display, provider: provider, stale: stale))
+            providerDetails.append(ProviderHoverTooltips.text(name: name, provider: status?.providers?[name], collectorStale: stale))
         }
 
         b.title = ""
         b.image = RingGauge.compositeImage(specs: specs)
         b.imagePosition = .imageOnly
-        b.toolTip = tooltipLines.joined(separator: "\n") + "\nClick a ring to open its app. Right-click for usage details."
+        // Install after AppKit has laid out the composite image and its button inset.
+        DispatchQueue.main.async { [weak self, weak b] in
+            guard let self, let b else { return }
+            self.hoverTooltips.update(view: b, texts: providerDetails)
+        }
         b.setAccessibilityLabel("AI usage: " + tooltipLines.joined(separator: ", ") + ". Right-click or Control-click for provider details.")
 
     }

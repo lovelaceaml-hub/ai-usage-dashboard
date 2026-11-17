@@ -122,6 +122,17 @@ enum RingGauge {
         return min(count - 1, Int(local / compositeStride))
     }
 
+    /// Hover regions use the same boundaries as clicks, including the outer inset.
+    static func tooltipRects(in bounds: NSRect, count: Int) -> [NSRect] {
+        guard count > 0, bounds.width > 0, bounds.height > 0 else { return [] }
+        let inset = max(0, (bounds.width - compositeWidth(count: count)) / 2)
+        return (0..<count).map { index in
+            let start = index == 0 ? 0 : min(bounds.width, inset + CGFloat(index) * compositeStride)
+            let end = index == count - 1 ? bounds.width : min(bounds.width, inset + CGFloat(index + 1) * compositeStride)
+            return NSRect(x: bounds.minX + start, y: bounds.minY, width: max(0, end - start), height: bounds.height)
+        }
+    }
+
     /// Draws all providers as a single image: one lettered ring each, evenly
     /// spaced, in a fixed left-to-right order. Replaces the old one-status-item-
     /// per-provider layout, which cost roughly three times the menu-bar width —

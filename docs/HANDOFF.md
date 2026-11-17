@@ -1,5 +1,13 @@
 # Handoff: read this first (updated 2026-10-06, Sol 6.1 is the current Sol)
 
+## November 17, 2026: hover details per service
+
+Anthony requested details for the specific icon under the pointer. Each ring now has its own native AppKit tooltip rectangle, sharing the existing click boundaries and centered image inset. Hover text contains only that provider's current usage windows, resets and source freshness, plus verified current-month Copilot credit consumption and balance. Expired, stale, suspect or refused windows remain unavailable.
+
+The whole-strip tooltip is removed. Tooltip text owners are retained because AppKit holds owners weakly. Regions are installed after status-button layout and refreshed with the existing status refresh, with no new watcher, mouse polling, popup alerts or app launches. Normal click and right-click handling are unchanged. Focused native fixtures cover all four hover targets, text ownership across refresh, provider isolation and unavailable credit/usage data. The manual cloud toolbar workflow compiles the new helper with those selected fixtures.
+
+Implementation follows [Apple's tooltip-region API](https://developer.apple.com/documentation/appkit/nsview/addtooltip(_:owner:userdata:)). Build, review and installation results will be recorded after verification.
+
 ## November 17, 2026: restore visible rings and direct app clicks
 
 Anthony confirmed the four-card menu works after restart, then requested the old always-visible symbols and click-to-open behavior. This supersedes the earlier lone AI indicator design. The menu bar now keeps four compact lettered usage rings in the order C (Claude), X (Codex), P (Copilot), A (Antigravity). Normal click opens the matching app. Copilot opens https://github.com/copilot because no Copilot desktop app is installed. Right-click or Control-click retains the four compact cards, details, refresh and dashboard access. Keyboard or accessibility activation also opens the detail menu.

@@ -68,3 +68,36 @@ precondition(RingGauge.providerIndex(at:buttonWidth,buttonWidth:buttonWidth,coun
 precondition(RingGauge.providerIndex(at:0,buttonWidth:0,count:0) == nil)
 precondition(RingGauge.providerIndex(at:.nan,buttonWidth:buttonWidth,count:4) == nil)
 print("Four-provider ring hit targets and image inset fixtures passed")
+
+let hoverBounds = NSRect(x:0,y:0,width:buttonWidth,height:22)
+let hoverRects = RingGauge.tooltipRects(in:hoverBounds,count:4)
+precondition(hoverRects.count == 4)
+for x in stride(from:CGFloat(0.5),to:buttonWidth,by:1) {
+    let expected=RingGauge.providerIndex(at:x,buttonWidth:buttonWidth,count:4)!
+    precondition(hoverRects.enumerated().filter { $0.element.contains(NSPoint(x:x,y:11)) }.map { $0.offset } == [expected])
+}
+let tooltipHost=NSView(frame:hoverBounds)
+tooltipHost.toolTip="Previous combined tooltip"
+let hover=ProviderHoverTooltips()
+let names=["Claude only","Codex only","Copilot only","Antigravity only"]
+hover.update(view:tooltipHost,texts:names)
+precondition(tooltipHost.toolTip == nil)
+precondition(hover.regions.map { $0.owner as String } == names)
+hover.update(view:tooltipHost,texts:["Updated Claude","Updated Codex","Updated Copilot","Updated Antigravity"])
+precondition(hover.regions.count == 4 && hover.regions[1].owner == "Updated Codex")
+let codexHover=ProviderHoverTooltips.text(name:"codex",provider:p,collectorStale:false)
+precondition(codexHover.hasPrefix("Codex\n") && codexHover.contains("21% used"))
+precondition(!codexHover.contains("Claude") && !codexHover.contains("Copilot"))
+let staleHover=ProviderHoverTooltips.text(name:"codex",provider:p,collectorStale:true)
+precondition(!staleHover.contains("21%") && staleHover.contains("unavailable"))
+let expiredProvider=try provider(valid.replacingOccurrences(of:future,with:"2020-01-01T00:00:00Z"))
+precondition(!ProviderHoverTooltips.text(name:"codex",provider:expiredProvider,collectorStale:false).contains("21%"))
+let creditPeriod=ISO8601DateFormatter().string(from:Date()).prefix(7)
+let copilotProvider=try provider("{\"ok\":true,\"creditUsage\":{\"used\":50,\"remaining\":6950,\"allowance\":7000,\"period\":\"\(creditPeriod)\",\"resetsAt\":\"\(future)\"}}")
+let copilotHover=ProviderHoverTooltips.text(name:"copilot",provider:copilotProvider,collectorStale:false)
+precondition(copilotHover.contains("6950 of 7000 credits remaining"))
+precondition(!ProviderHoverTooltips.text(name:"copilot",provider:copilotProvider,collectorStale:true).contains("6950"))
+precondition(!ProviderHoverTooltips.text(name:"copilot",provider:old,collectorStale:false).contains("6999"))
+hover.update(view:tooltipHost,texts:[])
+precondition(hover.regions.isEmpty)
+print("Service-specific hover regions, refresh ownership, stale data and credit fixtures passed")

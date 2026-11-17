@@ -58,3 +58,7 @@ Current status and next steps: docs/HANDOFF.md
 His words: "Yes but before, I was able to click on it and it would open up that AI program. It would show as symbols in my usage for my task menu bar so I can see it even without clicking on it"
 
 Keep Claude, Codex, Copilot and Antigravity symbols and usage rings visible in the menu bar. A normal click opens that provider's app (Copilot opens its web app); right-click or Control-click opens the compact usage cards and details. Do not collapse the rings into a lone AI label. Preserve the corrected quota rules, existing desktop sheep and notification preferences.
+
+Hover detail correction (Anthony, 2026-11-17), his words: "make it so that when i hover over the specific ai icon it shows the detail for thjat service"
+
+Hovering an individual ring shows only that provider's usage, resets, freshness and any verified credit balance. Keep the four rings in one compact strip and preserve normal-click app launch and right-click details.

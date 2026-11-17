@@ -17,7 +17,7 @@ Four small lettered symbols stay visible, with rings showing how much allowance 
 | P | Copilot | Open Copilot on GitHub |
 | A | Antigravity | Open Antigravity |
 
-A full colored ring means more allowance remains. It drains as usage rises. Green, orange and red indicate increasing pressure; gray means the current amount is unknown. Hover for percentages used and reset information. The rings share one compact strip to conserve menu-bar space.
+A full colored ring means more allowance remains. It drains as usage rises. Green, orange and red indicate increasing pressure; gray means the current amount is unknown. Hover an individual icon for only that service's details: percentages used, reset times, freshness and verified Copilot credits. The rings share one compact strip to conserve menu-bar space.
 
 Right-click or Control-click any ring for the four provider cards. Each card shows clearly labeled usage, the next verified reset and source freshness. Provider details expand to show additional windows and model information. Keyboard activation opens this details menu as well. It includes Refresh now, Open Dashboard and the existing desktop-sheep controls.
 
