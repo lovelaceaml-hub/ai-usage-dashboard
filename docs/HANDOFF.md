@@ -1,5 +1,13 @@
 # Handoff: read this first (updated 2026-10-06, Sol 6.1 is the current Sol)
 
+## November 17, 2026: restore visible rings and direct app clicks
+
+Anthony confirmed the four-card menu works after restart, then requested the old always-visible symbols and click-to-open behavior. This supersedes the earlier lone AI indicator design. The menu bar now keeps four compact lettered usage rings in the order C (Claude), X (Codex), P (Copilot), A (Antigravity). Normal click opens the matching app. Copilot opens https://github.com/copilot because no Copilot desktop app is installed. Right-click or Control-click retains the four compact cards, details, refresh and dashboard access. Keyboard or accessibility activation also opens the detail menu.
+
+The rings use the corrected current quota selection. Missing, expired, suspect, stale or refused readings stay unknown, with a gray ring. The existing pets, notifications, database and Lane Planner are preserved. Click targets account for AppKit's centered image inset, with focused four-provider hit-target fixtures. Cloud build and final rollout status will be recorded here after verification.
+
+Post-restart checks before the ring restoration: app and collector both returned automatically; authorized Copilot billing showed about 5,718 of 7,000 credits remaining, reset November 30 at 4 PM Pacific. Desktop and 390-point phone dashboard checks passed, with four cards, no horizontal overflow and functional tab arrow/Home keys. Antigravity's cached expired readings correctly rendered as unknown. The user confirmed the native menu and detail navigation worked. Native automated inspection still times out for this background app.
+
 ## Restart checkpoint, November 16, 2026
 
 Anthony requested a stopping point before restarting the laptop. Local work has stopped. The running app and collector are healthy, with authorized Copilot billing and the four-provider dashboard live. Source changes through `6397d05` are pushed. [Cloud toolbar build 43992013109](https://github.com/lovelaceaml-hub/ai-usage-dashboard/actions/runs/43992013109) passed, including focused checks and the arm64 build. No full suite ran.

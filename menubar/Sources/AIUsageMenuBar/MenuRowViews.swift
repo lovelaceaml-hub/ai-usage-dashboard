@@ -112,6 +112,16 @@ enum RingGauge {
         return CGFloat(count) * compositeDiameter + CGFloat(count - 1) * compositeGap
     }
 
+    /// Select the provider under the actual pointer, including AppKit's image inset.
+    static func providerIndex(at x: CGFloat, buttonWidth: CGFloat, count: Int) -> Int? {
+        guard count > 0, x.isFinite, buttonWidth.isFinite else { return nil }
+        let leadingInset = max(0, (buttonWidth - compositeWidth(count: count)) / 2)
+        let local = x - leadingInset
+        if local <= 0 { return 0 }
+        if local >= compositeWidth(count: count) { return count - 1 }
+        return min(count - 1, Int(local / compositeStride))
+    }
+
     /// Draws all providers as a single image: one lettered ring each, evenly
     /// spaced, in a fixed left-to-right order. Replaces the old one-status-item-
     /// per-provider layout, which cost roughly three times the menu-bar width —

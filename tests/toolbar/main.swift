@@ -56,3 +56,15 @@ for name in ["claude", "codex", "copilot", "antigravity"] {
     precondition(staleCard.accessibilityLabel()?.contains("Unavailable") == true)
 }
 print("Compact-card width, bounds, accessible labels and stale states passed")
+
+let ringWidth = RingGauge.compositeWidth(count:4)
+let buttonWidth = ringWidth + 16
+for index in 0..<4 {
+    let center = 8 + CGFloat(index) * RingGauge.compositeStride + RingGauge.compositeDiameter / 2
+    precondition(RingGauge.providerIndex(at:center,buttonWidth:buttonWidth,count:4) == index)
+}
+precondition(RingGauge.providerIndex(at:0,buttonWidth:buttonWidth,count:4) == 0)
+precondition(RingGauge.providerIndex(at:buttonWidth,buttonWidth:buttonWidth,count:4) == 3)
+precondition(RingGauge.providerIndex(at:0,buttonWidth:0,count:0) == nil)
+precondition(RingGauge.providerIndex(at:.nan,buttonWidth:buttonWidth,count:4) == nil)
+print("Four-provider ring hit targets and image inset fixtures passed")

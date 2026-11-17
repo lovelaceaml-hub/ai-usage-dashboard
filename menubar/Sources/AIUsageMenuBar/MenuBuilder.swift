@@ -1,6 +1,6 @@
 import AppKit
 
-/// Owns the compact AI menu, provider details and existing desktop sheep.
+/// Keeps provider usage rings visible and opens apps on a normal click.
 final class MenuController: NSObject, NSMenuDelegate {
     /// Display order, letters, and target apps are shared with the desktop
     /// sheep so the two surfaces can never disagree. See ProviderInsight.
@@ -8,8 +8,7 @@ final class MenuController: NSObject, NSMenuDelegate {
     private let bundleIds = ProviderInsight.bundleIds
     private let providerLetters = ProviderInsight.letters.merging(["copilot": "P"]) { _, new in new }
 
-    /// ONE status item holding all three rings. Three separate items cost about
-    /// three times the width, which matters on a notched MacBook.
+    /// One status item keeps the four provider rings compact on a notched MacBook.
     private var statusItem: NSStatusItem?
     private let detailMenu = NSMenu()
     private var timer: Timer?
@@ -112,26 +111,23 @@ final class MenuController: NSObject, NSMenuDelegate {
         guard let b = statusItem?.button else { return }
         let stale = status == nil || StatusHelpers.isStale(generatedAt: status?.generatedAt)
 
+        var specs: [RingGauge.Spec] = []
         var tooltipLines: [String] = []
 
         for name in providerOrder {
             let display = StatusHelpers.displayName(name)
             let provider = stale ? nil : status?.providers?[name]
+            let gauge = providerGauge(name: name, provider: provider)
+            specs.append(RingGauge.Spec(letter: providerLetters[name] ?? "?",
+                                        fraction: gauge.fraction, color: gauge.color, hasData: gauge.hasData))
             tooltipLines.append(shortTooltipLine(name: name, display: display, provider: provider, stale: stale))
         }
 
-        b.image = nil
-        let needsAttention = stale || providerOrder.contains { name in
-            guard let p = status?.providers?[name], p.ok == true, p.stale != true,
-                  let w = primaryWindow(name: name, provider: p), let used = w.utilization else { return true }
-            return used >= 80
-        }
-        let title = NSMutableAttributedString(string: "AI  ", attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold)])
-        title.append(NSAttributedString(string: "●", attributes: [.foregroundColor: needsAttention ? NSColor.systemOrange : NSColor.systemGreen, .font: NSFont.systemFont(ofSize: 9)]))
-        b.attributedTitle = title
-        b.imagePosition = .noImage
-        b.toolTip = tooltipLines.joined(separator: "\n") + "\nClick for usage and resets"
-        b.setAccessibilityLabel("AI Usage, open provider usage menu")
+        b.title = ""
+        b.image = RingGauge.compositeImage(specs: specs)
+        b.imagePosition = .imageOnly
+        b.toolTip = tooltipLines.joined(separator: "\n") + "\nClick a ring to open its app. Right-click for usage details."
+        b.setAccessibilityLabel("AI usage: " + tooltipLines.joined(separator: ", ") + ". Right-click or Control-click for provider details.")
 
     }
 
@@ -178,14 +174,44 @@ final class MenuController: NSObject, NSMenuDelegate {
 
     // MARK: - Clicks
 
-    @objc private func statusClicked(_ sender: NSStatusBarButton) {
-        refresh()
-        rebuildDetailMenu(lastStatus, only: "")
-        detailMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 5), in: sender)
+    private func clickLocation(in sender: NSStatusBarButton) -> NSPoint {
+        // In macOS 14+, AppKit status-item click events deliver a synthesized
+        // locationInWindow pointing to the center of the button, which always
+        // maps to the middle ring (Codex). Using NSEvent.mouseLocation in screen
+        // coordinates gives the real cursor position where the user clicked.
+        if let window = sender.window {
+            let mouseScreen = NSEvent.mouseLocation
+            if window.frame.insetBy(dx: -10, dy: -10).contains(mouseScreen) {
+                let pointInWindow = window.convertPoint(fromScreen: mouseScreen)
+                return sender.convert(pointInWindow, from: nil)
+            }
+        }
+        if let event = NSApp.currentEvent {
+            return sender.convert(event.locationInWindow, from: nil)
+        }
+        return NSPoint(x: sender.bounds.midX, y: sender.bounds.midY)
+    }
 
+    @objc private func statusClicked(_ sender: NSStatusBarButton) {
+        let event = NSApp.currentEvent
+        let showDetails = event?.type != .leftMouseUp
+            || (event?.modifierFlags.contains(.control) ?? false)
+        if showDetails {
+            refresh()
+            rebuildDetailMenu(lastStatus, only: "")
+            detailMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 5), in: sender)
+        } else {
+            let point = clickLocation(in: sender)
+            guard let index = RingGauge.providerIndex(at: point.x, buttonWidth: sender.bounds.width, count: providerOrder.count) else { return }
+            openProviderApp(providerOrder[index])
+        }
     }
 
     private func openProviderApp(_ name: String) {
+        if name == "copilot", let url = URL(string: "https://github.com/copilot") {
+            NSWorkspace.shared.open(url)
+            return
+        }
         guard let bundleId = bundleIds[name] else { return }
         let ws = NSWorkspace.shared
         guard let url = ws.urlForApplication(withBundleIdentifier: bundleId) else {

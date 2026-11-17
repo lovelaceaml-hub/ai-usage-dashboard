@@ -1,6 +1,6 @@
 # AI Usage Dashboard
 
-Current upgrade (November 16, 2026): one compact **AI** menu opens four provider cards for Claude, Codex, Copilot and Antigravity. Copilot shows verified monthly credits and remaining allowance. Antigravity lists current models separately from automatic delegation, which uses Hydrogen for routine work and Argon for harder analysis. Existing desktop sheep and notification preferences are preserved. [Current handoff](docs/HANDOFF.md).
+Current upgrade (November 16, 2026): a compact strip keeps four provider symbols and usage rings visible for Claude, Codex, Copilot and Antigravity. Click a ring to open that provider, or right-click for the four usage cards and details. Copilot shows verified monthly credits and remaining allowance. Antigravity lists current models separately from automatic delegation, which uses Hydrogen for routine work and Argon for harder analysis. Existing desktop sheep and notification preferences are preserved. [Current handoff](docs/HANDOFF.md).
 
 ## Quick links
 
@@ -72,7 +72,7 @@ subscription usage in one place:
 - `collector/` — a small always-running program (Node.js, zero dependencies) that gathers
   the data, stores it in `data/usage.db` (SQLite), writes `data/status.json`, serves the
   dashboard at http://127.0.0.1:8990, and fires notifications.
-- `menubar/`: a native Mac menu bar app (Swift) with one compact `AI` indicator and four provider cards,
+- `menubar/`: a native Mac menu bar app (Swift) with four visible provider rings, direct app clicks and detailed provider cards,
   and the three winged desktop sheep that float above every app and Space with the same
   numbers always visible under them (see the User Manual).
 - `dashboard/` — the web dashboard the menu bar opens.
