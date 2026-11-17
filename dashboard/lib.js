@@ -228,7 +228,7 @@ export function escapeHtml(str) {
   }[c]));
 }
 
-export const PROVIDER_LABELS = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', antigravity: 'Antigravity' };
+export const PROVIDER_LABELS = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', copilot: 'Copilot', antigravity: 'Antigravity' };
 export const PLAN_LABELS = { max: 'Max', plus: 'Plus', pro: 'Pro' };
 
 /** A provider-chip <span>, matching design/components/provider-chip. */

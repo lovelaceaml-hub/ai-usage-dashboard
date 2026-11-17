@@ -8,13 +8,13 @@
 import {
   providerChip, limitGaugeRing, alertBanner, emptyState,
   formatAgo, formatCountdown, formatResetAbsolute, resetUrgency,
-  PROVIDER_LABELS, PLAN_LABELS,
+  PROVIDER_LABELS, PLAN_LABELS, escapeHtml,
 } from '../lib.js';
 
 // Preferred display order, then anything else (new/unlisted providers)
 // alphabetically — so the grid never silently drops a provider the
 // collector starts reporting.
-const PROVIDER_ORDER = ['claude', 'codex', 'antigravity', 'gemini'];
+const PROVIDER_ORDER = ['claude', 'codex', 'copilot', 'antigravity', 'gemini'];
 
 function orderedProviders(providers) {
   const keys = Object.keys(providers || {});
@@ -148,6 +148,11 @@ function renderProviderCard(provider, data) {
     body = `<div class="ring-grid">${windows.map((w) => limitGaugeRing({ label: w.label, pct: w.utilization, resetsAt: w.resetsAt, stale: !!data.stale, expired: !!w.expired, suspect: !!w.suspect })).join('')}</div>`;
   }
 
+  if (provider === 'copilot' && data.ok && !data.stale && data.creditUsage) {
+    const c = data.creditUsage;
+    const creditLine = c.remaining == null ? `${c.used} credits used; verify included allowance` : `${Math.round(c.remaining)} of ${c.allowance} credits remaining`;
+    body += `<p>${escapeHtml(creditLine)}</p><p><a href="https://github.com/settings/copilot/features" target="_blank" rel="noopener">Open Copilot billing</a></p>`;
+  }
   const footerText = data.ok && !data.stale
     ? `Updated ${formatAgo(data.lastSuccessAt)}`
     : `Last successful check: ${data.lastSuccessAt ? formatAgo(data.lastSuccessAt) : 'never'}`;

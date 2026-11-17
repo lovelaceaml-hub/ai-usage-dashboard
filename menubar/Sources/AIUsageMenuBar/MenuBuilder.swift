@@ -9,7 +9,7 @@ import AppKit
 final class MenuController: NSObject, NSMenuDelegate {
     /// Display order, letters, and target apps are shared with the desktop
     /// sheep so the two surfaces can never disagree. See ProviderInsight.
-    private let providerOrder = ProviderInsight.order
+    private let providerOrder = ["claude", "codex", "copilot", "antigravity"]
     private let bundleIds = ProviderInsight.bundleIds
     private let providerLetters = ProviderInsight.letters
 
@@ -133,11 +133,19 @@ final class MenuController: NSObject, NSMenuDelegate {
             tooltipLines.append(shortTooltipLine(name: name, display: display, provider: provider, stale: stale))
         }
 
-        b.title = ""
-        b.image = RingGauge.compositeImage(specs: specs)
-        b.imagePosition = .imageOnly
-        b.toolTip = tooltipLines.joined(separator: "\n")
-            + "\nClick a ring to open it · right-click for details"
+        b.image = nil
+        let needsAttention = stale || providerOrder.contains { name in
+            guard let p = status?.providers?[name], p.ok == true, p.stale != true,
+                  let w = primaryWindow(name: name, provider: p), let used = w.utilization else { return true }
+            return used >= 80
+        }
+        let title = NSMutableAttributedString(string: "AI  ", attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold)])
+        title.append(NSAttributedString(string: "●", attributes: [.foregroundColor: needsAttention ? NSColor.systemOrange : NSColor.systemGreen, .font: NSFont.systemFont(ofSize: 9)]))
+        b.attributedTitle = title
+        b.imagePosition = .noImage
+        b.toolTip = tooltipLines.joined(separator: "\n") + "\nClick for usage and resets"
+        b.setAccessibilityLabel("AI Usage, open provider usage menu")
+
     }
 
     /// One line per provider for the merged item's tooltip. With the names no
@@ -218,16 +226,10 @@ final class MenuController: NSObject, NSMenuDelegate {
     }
 
     @objc private func statusClicked(_ sender: NSStatusBarButton) {
-        let local = clickLocation(in: sender)
-        let name = provider(at: local, in: sender)
-        let event = NSApp.currentEvent
-        let isRight = event?.type == .rightMouseUp
-            || (event?.modifierFlags.contains(.control) ?? false)
-        if isRight {
-            showDetailMenu(from: sender, name: name)
-        } else {
-            openProviderApp(name)
-        }
+        refresh()
+        rebuildDetailMenu(lastStatus, only: "")
+        detailMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 5), in: sender)
+
     }
 
     private func openProviderApp(_ name: String) {
@@ -259,27 +261,38 @@ final class MenuController: NSObject, NSMenuDelegate {
         detailMenu.removeAllItems()
 
         let stale = status == nil || StatusHelpers.isStale(generatedAt: status?.generatedAt)
-        if stale {
-            detailMenu.addItem(disabledItem("Collector not running — open dashboard for help"))
+        for providerName in providerOrder {
+            let p = status?.providers?[providerName]
+            let card = NSMenuItem()
+            card.view = CompactProviderView(name: providerName, provider: p, collectorStale: stale)
+            detailMenu.addItem(card)
+            let details = NSMenuItem(title: "\(StatusHelpers.displayName(providerName)) details", action: nil, keyEquivalent: "")
+            let submenu = NSMenu()
+            if let p {
+                let full = NSMenuItem()
+                full.view = ProviderCardView(name: providerName, provider: p)
+                submenu.addItem(full)
+                if let models = p.availableModels, !models.isEmpty {
+                    submenu.addItem(disabledItem("Available models"))
+                    for model in models { submenu.addItem(disabledItem(model)) }
+                }
+            }
+            let link = NSMenuItem(title: providerName == "copilot" ? "Open Copilot billing" : "Open \(StatusHelpers.displayName(providerName))", action: #selector(openProviderLink(_:)), keyEquivalent: "")
+            link.representedObject = providerName
+            link.target = self
+            submenu.addItem(link)
+            details.submenu = submenu
+            detailMenu.addItem(details)
             detailMenu.addItem(.separator())
-            addActionItems(name: name)
-            return
         }
+        addActionItems()
+    }
 
-        guard let p = status?.providers?[name] else {
-            detailMenu.addItem(disabledItem("\(StatusHelpers.displayName(name)) — no data yet"))
-            detailMenu.addItem(.separator())
-            addActionItems(name: name)
-            return
-        }
-
-        let item = NSMenuItem()
-        item.isEnabled = false
-        item.view = ProviderCardView(name: name, provider: p)
-        detailMenu.addItem(item)
-
-        detailMenu.addItem(.separator())
-        addActionItems(name: name)
+    @objc private func openProviderLink(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String else { return }
+        if name == "copilot", let url = URL(string: "https://github.com/settings/copilot/features") {
+            NSWorkspace.shared.open(url)
+        } else { openProviderApp(name) }
     }
 
     private func addActionItems(name: String? = nil) {

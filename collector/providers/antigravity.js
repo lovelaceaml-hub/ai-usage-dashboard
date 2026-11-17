@@ -875,6 +875,7 @@ export async function collectLimits(ctx) {
         // Inputs for weekly quota attribution (collector/main.js). Present only on the
         // live path: the cached vscdb snapshot has neither a weekly reading nor a
         // trustworthy notion of what was selected when it was written.
+        availableModels: Object.values(modelsByPoolFromUserStatus(rpcJson)).flat(),
         selectedModel: selectedModelLabel(rpcJson),
         weeklyPools: weeklyPoolFractions(quotaJson),
       },

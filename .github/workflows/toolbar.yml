@@ -1,0 +1,24 @@
+name: toolbar
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Focused provider checks
+        run: node --test tests/copilot-provider.test.js tests/status-contract.test.js tests/antigravity-provider.test.js
+      - name: Build toolbar
+        run: scripts/build-menubar.sh
+      - name: Archive app
+        run: ditto -c -k --keepParent 'build/AI Usage.app' build/AI-Usage.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AI-Usage
+          path: build/AI-Usage.zip

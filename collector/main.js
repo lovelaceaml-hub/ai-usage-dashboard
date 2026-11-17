@@ -42,6 +42,7 @@ import { checkAndNotify, checkResetNotifications, checkAuthNotifications } from 
 import { maybeKickstartRefresh } from './lib/claude-auto-refresh.js';
 import * as claudeProvider from './providers/claude.js';
 import * as codexProvider from './providers/codex.js';
+import * as copilotProvider from './providers/copilot.js';
 import * as geminiProvider from './providers/gemini.js';
 import * as antigravityProvider from './providers/antigravity.js';
 import { classifyNewSessions } from './advisor/classify.js';
@@ -195,6 +196,7 @@ const ctx = {
 // ---------------------------------------------------------------------------
 
 const PROVIDERS = {
+  copilot: copilotProvider,
   claude: claudeProvider,
   codex: codexProvider,
   gemini: geminiProvider,
@@ -288,6 +290,7 @@ const cursorStore = {
  * @returns {number} the provider's limits-poll interval in seconds
  */
 function limitsIntervalSec(name) {
+  if (name === 'copilot') return config.pollIntervals?.copilotLimitsSec || 600;
   if (name === 'claude') return config.pollIntervals.claudeLimitsSec;
   if (name === 'codex') return config.pollIntervals.codexLimitsSec;
   if (name === 'gemini') return config.pollIntervals.geminiLimitsSec || 180;

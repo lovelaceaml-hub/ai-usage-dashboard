@@ -473,3 +473,47 @@ final class ProviderCardView: NSView {
         }
     }
 }
+
+
+/// Four short, readable provider summaries; expanded detail is in a native submenu.
+final class CompactProviderView: NSView {
+    override var isFlipped: Bool { true }
+    init(name: String, provider p: Provider?, collectorStale: Bool) {
+        super.init(frame: NSRect(x: 0, y: 0, width: 340, height: 83))
+        let live = !collectorStale && p?.ok == true && p?.stale != true
+        let window = live ? ProviderInsight.primaryWindow(name: name, provider: p) : nil
+        let title = menuLabel(StatusHelpers.displayName(name), size: 13, weight: .semibold, color: .labelColor)
+        title.frame = NSRect(x: 16, y: 8, width: 155, height: 20)
+        addSubview(title)
+        let usage = (window?.utilization).map { String(format: "%.0f%% used", $0) } ?? "Unavailable"
+        let value = menuLabel(usage, size: 12, weight: .medium, color: window == nil ? .secondaryLabelColor : .labelColor, mono: true, align: .right)
+        value.frame = NSRect(x: 170, y: 8, width: 152, height: 20)
+        addSubview(value)
+        var summary: String
+        if collectorStale { summary = "Collector offline or out of date" }
+        else if p?.stale == true { summary = "Awaiting a fresh reading" }
+        else if p?.ok != true { summary = p?.error ?? "Waiting for provider" }
+        else if let credits = p?.creditUsage, let used = credits.used {
+            if let remaining = credits.remaining, let allowance = credits.allowance {
+                summary = String(format: "%.0f of %.0f credits left", remaining, allowance)
+            } else { summary = String(format: "%.0f credits used; verify allowance", used) }
+        } else { summary = window?.label ?? "Awaiting current quota data" }
+        let sub = menuLabel(summary, size: 11, color: .secondaryLabelColor)
+        sub.frame = NSRect(x: 16, y: 30, width: 308, height: 17)
+        addSubview(sub)
+        let reset = window.flatMap { StatusHelpers.friendlyTime($0.resetsAt) }
+        let checked = StatusHelpers.shortTime(p?.lastSuccessAt)
+        let footer = reset.map { "Resets " + $0 } ?? (live ? "Reset time unavailable" : "No current reset estimate")
+        let freshness = checked.map { "  ·  Checked " + $0 } ?? ""
+        let note = menuLabel(footer + freshness, size: 10, color: .tertiaryLabelColor)
+        note.frame = NSRect(x: 16, y: 51, width: 308, height: 16)
+        addSubview(note)
+        let bar = BarView(frame: NSRect(x: 16, y: 72, width: 308, height: 4))
+        bar.fraction = CGFloat((window?.utilization ?? 0) / 100)
+        bar.fillColor = window.map { MenuTheme.utilizationColor($0.utilization ?? 0) } ?? .systemGray
+        addSubview(bar)
+        setAccessibilityElement(true)
+        setAccessibilityLabel(StatusHelpers.displayName(name) + ", " + usage + ", " + summary + ", " + footer + freshness)
+    }
+    required init?(coder: NSCoder) { nil }
+}

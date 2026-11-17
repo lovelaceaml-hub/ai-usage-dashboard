@@ -619,6 +619,8 @@ export function buildStatus({ config, providerStates, db, alerts }) {
       stale: Boolean(state.stale),
       lastSuccessAt: state.lastSuccessAt || null,
       plan: meta.plan ?? null,
+      creditUsage: meta.creditUsage ?? null,
+      availableModels: meta.availableModels ?? null,
       model: meta.model ?? null,
       contextWindow: meta.contextWindow ?? null,
       // Only meaningful on the vscdb snapshot source: the cached file's own mtime, i.e.
@@ -653,7 +655,7 @@ export function buildStatus({ config, providerStates, db, alerts }) {
       }),
       extraUsage: meta.extraUsage ?? null,
       source: state.source ?? null,
-      hint: providerHint(name, state, suspectSet),
+      hint: meta.hint || providerHint(name, state, suspectSet),
       credits: meta.credits ?? null,
       today,
       weeklyModels: db ? computeWeeklyModels(db, name, state, now) : [],

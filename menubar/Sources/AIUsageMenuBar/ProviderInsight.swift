@@ -27,7 +27,7 @@ enum ProviderInsight {
     /// Windows that can be believed right now: present, not finished, not stuck.
     static func liveWindows(_ p: Provider?) -> [Window] {
         (p?.windows ?? []).filter {
-            $0.expired != true && $0.suspect != true && $0.utilization != nil
+            $0.expired != true && $0.suspect != true && ($0.utilization?.isFinite == true) && ($0.utilization ?? -1) >= 0 && ($0.utilization ?? 101) <= 100 && (StatusHelpers.parseISO($0.resetsAt).map { $0 > Date() } ?? true)
         }
     }
 
@@ -37,6 +37,7 @@ enum ProviderInsight {
     ///   - Antigravity always prefers its Gemini pool.
     ///   - Codex prefers a non-Spark window so Spark usage stays separate.
     static func primaryWindow(name: String, provider p: Provider?) -> Window? {
+        guard p?.ok == true, p?.stale != true else { return nil }
         let live = liveWindows(p)
         if name == "claude" {
             let weekly = live.first(where: { $0.key == "seven_day" })

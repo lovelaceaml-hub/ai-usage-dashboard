@@ -930,3 +930,11 @@ test('antigravity: a model label maps to the pool whose limit it draws on', () =
   assert.strictEqual(poolForLabel('GPT-OSS 120B (Medium)'), 'claude_gpt');
   assert.strictEqual(poolForLabel('Something Else'), 'other');
 });
+
+test('Antigravity catalog preserves Hydrogen and Argon alongside Flash', async () => {
+  const { modelsByPoolFromUserStatus } = await import('../collector/providers/antigravity.js');
+  const result = modelsByPoolFromUserStatus({userStatus:{cascadeModelConfigData:{clientModelConfigs:[
+    {label:'Gemini 4 Hydrogen (Medium)'},{label:'Gemini 4 Argon (High)'},{label:'Gemini 3.8 Flash (Low)'}
+  ]}}});
+  assert.deepEqual(result.gemini,['Gemini 4 Hydrogen (Medium)','Gemini 4 Argon (High)','Gemini 3.8 Flash (Low)']);
+});

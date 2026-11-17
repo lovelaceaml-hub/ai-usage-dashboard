@@ -27,6 +27,8 @@ struct Provider: Codable {
     var lastSuccessAt: String?
     var plan: String?
     var model: String?
+    var creditUsage: CreditUsage?
+    var availableModels: [String]?
     var error: String?
     var windows: [Window]?
     /// Plain-English action the user can take when the data source is degraded.
@@ -38,6 +40,14 @@ struct Provider: Codable {
     var weeklyModels: [WeeklyModel]?
     /// The newest locally recorded turn summary, used for the compact tooltip line.
     var latestTurn: LatestTurn?
+}
+
+struct CreditUsage: Codable {
+    var used: Double?
+    var allowance: Double?
+    var remaining: Double?
+    var period: String?
+    var resetsAt: String?
 }
 
 struct WeeklyModel: Codable {

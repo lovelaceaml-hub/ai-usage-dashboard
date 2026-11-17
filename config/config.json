@@ -8,7 +8,10 @@
     "transcriptIngestSec": 120,
     "statusWriteSec": 30
   },
-  "alertThresholds": [80, 95],
+  "alertThresholds": [
+    80,
+    95
+  ],
   "notifications": {
     "comment": "Reset pings are disabled at Anthony's request (2026-08-10) because queued dialogs were interrupting work. Usage collection remains fully active. enabled=false silences everything; notifyOnThreshold controls the 80%/95% warnings; resetPingMode 'every' is retained for a future deliberate re-enable.",
     "enabled": true,
@@ -18,15 +21,18 @@
     "notifyOnAuthFailure": true,
     "authAlertCooldownHours": 6,
     "resetPingMode": "every",
-    "resetPingProviders": ["claude", "codex"],
-    "deliveryComment": "'popup' = a Heads Up dialog that stays until clicked (~/Projects/heads-up). 'app' = a banner that fades. 'osascript' = a banner attributed to Script Editor. Each falls back to the next if it fails. Switch to 'app' if the dialogs get tiring — Claude's 5-hour window rolls over about 5 times on a working day.",
+    "resetPingProviders": [
+      "claude",
+      "codex"
+    ],
+    "deliveryComment": "'popup' = a Heads Up dialog that stays until clicked (~/Projects/heads-up). 'app' = a banner that fades. 'osascript' = a banner attributed to Script Editor. Each falls back to the next if it fails. Switch to 'app' if the dialogs get tiring \u2014 Claude's 5-hour window rolls over about 5 times on a working day.",
     "delivery": "popup",
     "popup": {
       "command": "/Users/anthony/.local/bin/headsup",
       "button": "Open dashboard",
       "url": "http://127.0.0.1:8990"
     },
-    "surpriseRefillComment": "Catches a quota top-up that does NOT move the window's reset time — the 'gifted' refills Codex sometimes grants. The rollover check can't see those: it only ever looks at the reset boundary, never at utilization. Fires when usage falls from >= dropFrom to <= dropTo while the boundary stays put.",
+    "surpriseRefillComment": "Catches a quota top-up that does NOT move the window's reset time \u2014 the 'gifted' refills Codex sometimes grants. The rollover check can't see those: it only ever looks at the reset boundary, never at utilization. Fires when usage falls from >= dropFrom to <= dropTo while the boundary stays put.",
     "surpriseRefill": {
       "enabled": true,
       "dropFrom": 50,
@@ -34,10 +40,39 @@
     }
   },
   "providers": {
-    "claude": { "enabled": true, "staleAfterMin": 60, "frozenAfterHours": 6, "autoRefresh": { "enabled": true, "intervalHours": 4, "cooldownMin": 60 } },
-    "codex": { "enabled": true, "networkFallback": true, "staleAfterMin": 120, "scanHorizonHours": 48 },
-    "gemini": { "enabled": false, "staleAfterMin": 120 },
-    "antigravity": { "enabled": true, "staleAfterMin": 30 }
+    "claude": {
+      "enabled": true,
+      "staleAfterMin": 60,
+      "frozenAfterHours": 6,
+      "autoRefresh": {
+        "enabled": true,
+        "intervalHours": 4,
+        "cooldownMin": 60
+      }
+    },
+    "codex": {
+      "enabled": true,
+      "networkFallback": true,
+      "staleAfterMin": 120,
+      "scanHorizonHours": 48
+    },
+    "gemini": {
+      "enabled": false,
+      "staleAfterMin": 120
+    },
+    "antigravity": {
+      "enabled": true,
+      "staleAfterMin": 30
+    },
+    "copilot": {
+      "enabled": true,
+      "username": "lovelaceaml-hub",
+      "staleAfterMin": 30,
+      "plan": "Copilot Pro+",
+      "includedCredits": 7000,
+      "allowanceVerifiedMonth": "2026-11",
+      "allowanceVerifiedAt": "2026-11-16"
+    }
   },
   "modelWeights": {
     "comment": "Estimates of how heavily each model counts against subscription limits, relative to a baseline of 1.0. Keys match model ids by case-insensitive substring, first match wins. Current models: claude-opus-5-5, gpt-6-luna, gpt-6.1-sol, gpt-6-astra, gemini-3.8-flash. The family keys after them (fable, sonnet, haiku, mini, pro) are retired models kept only so past usage keeps its weight. Tunable without code changes.",
@@ -66,15 +101,32 @@
   },
   "modelLadders": {
     "comment": "Advisor tier -> model per provider (T1 light, T2 moderate, T3 heavy). Claude is Opus 5.5 at every tier (2026-10-01 ruling: the Advisor suggests lower effort or another tool, never a smaller Claude model). Codex follows the routing table: gpt-6-luna implements, gpt-6.1-sol reviews, gpt-6-astra is the top model.",
-    "claude": { "T1": "claude-opus-5-5", "T2": "claude-opus-5-5", "T3": "claude-opus-5-5" },
-    "codex": { "T1": "gpt-6-luna", "T2": "gpt-6.1-sol", "T3": "gpt-6-astra" },
-    "gemini": { "T1": "gemini-3.8-flash", "T2": "gemini-3.8-flash", "T3": "gemini-3.8-flash" }
+    "claude": {
+      "T1": "claude-opus-5-5",
+      "T2": "claude-opus-5-5",
+      "T3": "claude-opus-5-5"
+    },
+    "codex": {
+      "T1": "gpt-6-luna",
+      "T2": "gpt-6.1-sol",
+      "T3": "gpt-6-astra"
+    },
+    "gemini": {
+      "T1": "gemini-3.8-flash",
+      "T2": "gemini-3.8-flash",
+      "T3": "gemini-3.8-flash"
+    }
   },
   "providerPeakWindows": {
     "comment": "Intentionally empty. Anthropic removed peak-hour quota reductions on 2026-05-06, so a token at 6 AM currently counts the same as one at midnight and there is nothing to shade. If a provider ever reintroduces time-of-day throttling, fill in e.g. {\"claude\":[{\"days\":[1,2,3,4,5],\"startHour\":5,\"endHour\":11,\"note\":\"weekday peak\"}]} (days: 0=Sun..6=Sat; hours: local 0-23) and the peak-hours heatmap will shade those windows with zero code changes."
   },
   "menubar": {
     "refreshSec": 30,
-    "providerLabels": { "claude": "C", "codex": "X", "gemini": "G", "antigravity": "A" }
+    "providerLabels": {
+      "claude": "C",
+      "codex": "X",
+      "gemini": "G",
+      "antigravity": "A"
+    }
   }
 }
