@@ -9,12 +9,13 @@
  * NEVER log or persist the csrf token, and never log anything beyond error messages from
  * ps/lsof output.
  *
- * Two sources, tried in order:
+ * Sources, tried in order:
  *   1. local_rpc     - the running Antigravity language server's own RPCs:
  *                       RetrieveUserQuotaSummary for the quota windows (the same four
  *                       buckets the IDE's own limits panel shows) and GetUserStatus for
  *                       the plan, credits, and model names.
- *   2. state_vscdb   - a cached snapshot of the GetUserStatus payload, read from the IDE's own
+ *   2. agy_cli       - the installed CLI's /usage refresh and status line quota fields.
+ *   3. state_vscdb   - a cached snapshot of the GetUserStatus payload, read from the IDE's own
  *                       sqlite state db when the IDE isn't running. state.vscdb also
  *                       contains refresh tokens under OTHER keys — we read only the
  *                       'antigravityUnifiedStateSync.userStatus' key, never anything else.
@@ -24,6 +25,7 @@ import { stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { ProviderError } from '../lib/provider-error.js';
 
@@ -32,6 +34,9 @@ const execFileAsync = promisify(execFile);
 const RPC_PATH = '/exa.language_server_pb.LanguageServerService/GetUserStatus';
 const QUOTA_RPC_PATH = '/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary';
 const RPC_TIMEOUT_MS = 3000;
+const AGY = path.join(os.homedir(), '.local', 'bin', 'agy');
+const CLI_QUOTA_SCRIPT = fileURLToPath(new URL('./antigravity-cli-quota.py', import.meta.url));
+const CLI_REFRESH_MS = 5 * 60 * 1000;
 const USER_STATUS_KEY = 'antigravityUnifiedStateSync.userStatus';
 const MAX_WALK_DEPTH = 6;
 const NOT_RUNNING_MESSAGE =
@@ -636,9 +641,8 @@ function poolForQuotaGroup(group) {
 
 /**
  * Maps RetrieveUserQuotaSummary into limit windows. This is the RPC behind the IDE's own
- * limits panel and the ONLY source that reports Antigravity's weekly limits — the
- * per-model quotaInfo in GetUserStatus carries the 5-hour buckets alone, which is why
- * weekly was previously missing rather than merely wrong.
+ * limits panel. The per-model quotaInfo in GetUserStatus carries the 5-hour buckets
+ * alone. The CLI also publishes weekly limits and maps them into this same shape.
  *
  * `remainingFraction` is the fraction REMAINING; utilization = (1 - remaining) * 100. Per
  * proto3 JSON semantics a bucket that omits `remainingFraction` is at exactly 0 remaining
@@ -705,6 +709,71 @@ export function quotaSummaryWindows(json, modelsByPool = {}) {
   if (windows.length === 0) return null;
   windows.sort((a, b) => rankForKey(a.key) - rankForKey(b.key));
   return windows;
+}
+
+/** Convert the CLI status line's documented quota fields to the provider contract. */
+export function cliQuotaSnapshot(status, capturedAt) {
+  const capturedMs = Date.parse(capturedAt);
+  const groups = [
+    { prefix: 'gemini', buckets: [] },
+    { prefix: '3p', buckets: [] },
+  ];
+  for (const group of groups) {
+    for (const window of ['5h', 'weekly']) {
+      const bucketId = `${group.prefix}-${window}`;
+      const reading = status?.quota?.[bucketId];
+      const remainingFraction = reading?.remaining_fraction;
+      const resetTime = reading?.reset_time;
+      if (reading?.disabled === true || !Number.isFinite(remainingFraction) ||
+          remainingFraction < 0 || remainingFraction > 1 ||
+          typeof resetTime !== 'string' || !(Date.parse(resetTime) > capturedMs)) continue;
+      group.buckets.push({ bucketId, window, remainingFraction, resetTime });
+    }
+  }
+  const summary = { response: { groups } };
+  const windows = quotaSummaryWindows(summary);
+  if (!windows) return null;
+  return {
+    windows,
+    meta: {
+      capturedAt,
+      plan: typeof status.plan_tier === 'string' ? status.plan_tier : null,
+      weeklyPools: weeklyPoolFractions(summary),
+    },
+    source: 'agy_cli',
+  };
+}
+
+let cliQuotaAttemptAt = null;
+let cliQuotaCache = null;
+
+async function collectCliQuota(ctx) {
+  const now = Date.now();
+  if (cliQuotaAttemptAt === null || now - cliQuotaAttemptAt >= CLI_REFRESH_MS) {
+    cliQuotaAttemptAt = now;
+    try {
+      const { stdout } = await execFileAsync('/usr/bin/python3', [CLI_QUOTA_SCRIPT, AGY], {
+        timeout: 32000,
+        maxBuffer: 64 * 1024,
+      });
+      const snapshot = cliQuotaSnapshot(JSON.parse(stdout), new Date().toISOString());
+      if (snapshot) {
+        cliQuotaCache = snapshot;
+      } else {
+        ctx?.log?.('warn', 'antigravity: CLI returned no current quota windows');
+      }
+    } catch (error) {
+      const reason = error?.code === 2 ? 'usage command unavailable' :
+        error?.code === 3 ? 'quota panel did not return data' :
+        error?.code === 4 ? 'signed-in status unavailable' :
+        error?.code === 5 ? 'jq unavailable' : 'probe failed';
+      ctx?.log?.('warn', `antigravity: CLI quota refresh: ${reason}`);
+    }
+  }
+  if (!cliQuotaCache || now - Date.parse(cliQuotaCache.meta.capturedAt) >= 2 * CLI_REFRESH_MS) {
+    return null;
+  }
+  return { ...cliQuotaCache, meta: { ...cliQuotaCache.meta } };
 }
 
 /**
@@ -829,9 +898,7 @@ export function extractCredits(json) {
 // ---------------------------------------------------------------------------------------
 
 /**
- * Collects Antigravity quota limits: try the running IDE's own RPC first, fall back to
- * the cached snapshot in state.vscdb when the IDE isn't running or the RPC can't be
- * reached, and throw when neither source is available.
+ * Collect Antigravity quota limits from the IDE, CLI, or cached state in that order.
  *
  * @param {object} ctx  Provider context (config, log, secrets).
  * @returns {Promise<{windows: object[], meta: object, source: string}>}
@@ -881,6 +948,11 @@ async function collectQuotaLimits(ctx) {
       },
       source: 'local_rpc',
     };
+  }
+
+  if (!skipRpc && ctx?.config?.providers?.antigravity?.cliQuotaEnabled === true) {
+    const cliQuota = await collectCliQuota(ctx);
+    if (cliQuota) return cliQuota;
   }
 
   // Fallback: cached snapshot in state.vscdb.
@@ -951,7 +1023,7 @@ export async function collectLimits(ctx) {
   if (ctx?.config?.providers?.antigravity?.catalogEnabled === true) {
     if (!modelCatalogCache || Date.now() - modelCatalogCache.at > 600000) {
       try {
-        const { stdout } = await execFileAsync('/Users/anthony/.local/bin/agy', ['models'], { timeout: 15000, maxBuffer: 256 * 1024 });
+        const { stdout } = await execFileAsync(AGY, ['models'], { timeout: 15000, maxBuffer: 256 * 1024 });
         const models = parseCliModels(stdout);
         if (models.length) modelCatalogCache = { at: Date.now(), models };
       } catch { /* Quota collection remains useful when catalog refresh fails. */ }

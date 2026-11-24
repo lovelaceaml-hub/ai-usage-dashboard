@@ -193,7 +193,7 @@ measurements, not an OpenAI performance promise.
 
 ## Antigravity — quota percentages + resets (authoritative, verified live 2026-09-03)
 
-Two sources, tried in order by `collector/providers/antigravity.js`:
+Sources, tried in order by `collector/providers/antigravity.js`:
 
 1. **Local language-server RPC (`local_rpc`, primary — live, no login needed).**
    The running Antigravity IDE ships its own background "language server" process that
@@ -216,7 +216,7 @@ Two sources, tried in order by `collector/providers/antigravity.js`:
      `X-Codeium-Csrf-Token: <csrf>`, body `{}`.
    - **The quota windows come from a second RPC on the same port:**
      `RetrieveUserQuotaSummary`, same headers and empty body. This is the RPC behind the
-     IDE's own limits panel, and it is the only source of Antigravity's WEEKLY limits.
+     IDE's own limits panel, and it supplies the IDE's weekly limits.
      Response: `response.groups[]`, one group per model family
      (`Gemini Models`, `Claude and GPT models`), each with `buckets[]` of
      `{bucketId, window: "weekly" | "5h", remainingFraction, resetTime}` —
@@ -232,7 +232,14 @@ Two sources, tried in order by `collector/providers/antigravity.js`:
      Proto3 JSON omits zeros: quotaInfo with a resetTime but NO remainingFraction means
      0 remaining (100% used). Verified against a live capture and the cached protobuf's
      field numbers (field 1 = remainingFraction, field 2 = resetTime).
-2. **Cached snapshot in `state.vscdb` (`state_vscdb`, fallback when the IDE is closed).**
+2. **Antigravity CLI (`agy_cli`, live fallback).** Antigravity 2.34's desktop process
+   no longer advertises the credential used by the old local RPC integration. The collector
+   opens the signed-in CLI's [`/usage` panel](https://antigravity.google/docs/cli/commands/usage)
+   and reads the four quota buckets through the [documented status line](https://antigravity.google/docs/cli/statusline/).
+   The existing collector attempts this refresh every five minutes when the IDE source is
+   unavailable. The probe has a temporary workspace and session-only preferences. It reads
+   quota without sending a model prompt. Weekly changes from this source remain unattributed.
+3. **Cached snapshot in `state.vscdb` (`state_vscdb`, final fallback).**
    `~/Library/Application Support/Antigravity IDE/User/globalStorage/state.vscdb`
    (SQLite), ItemTable key `antigravityUnifiedStateSync.userStatus`. Value decodes as
    base64 → wrapper protobuf → an inner base64 string → the UserStatus protobuf:
@@ -261,7 +268,7 @@ Two sources, tried in order by `collector/providers/antigravity.js`:
 Quota buckets (verified live): all Gemini variants share ONE pool; Claude Sonnet/Opus
 (Thinking) + GPT-OSS share a SECOND pool. Windows carry a `models: [...]` list so the
 dashboard can show which models share each bar. Resets are ~5-hour rolling windows on
-Google AI Pro; NO weekly window exists in the payload (nothing invented). There is no
+Google AI Pro; no weekly window exists in the cached payload. There is no
 per-request token stream, so `collectEvents` returns empty — the quota bars are the
 authoritative measure.
 

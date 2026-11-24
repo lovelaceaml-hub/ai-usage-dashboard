@@ -1,5 +1,20 @@
 # Handoff: read this first (updated 2026-10-06, Sol 6.1 is the current Sol)
 
+## November 23, 2026: live Antigravity quota restored
+
+Antigravity 2.34 stopped exposing the process argument used by the collector's older
+desktop integration. The collector now falls back to the signed-in Antigravity CLI's
+documented quota panel and status line, with a five-minute refresh interval. It reads only
+the four account quota buckets and the plan, uses temporary session preferences, and
+submits the built-in command only after the CLI identifies it as a quota command.
+Weekly usage from this source appears as unattributed when it moves.
+
+The existing collector returned all four live windows at startup and refreshed them again
+automatically five minutes later. The Gemini windows showed 4% used for five hours and 27%
+used for the week. The dashboard displayed all four windows at desktop and phone widths.
+The menu bar app consumes the same status file and required no rebuild. The 64 focused
+tests passed and the database quick check returned ok.
+
 ## November 17, 2026: hover details per service
 
 Anthony requested details for the specific icon under the pointer. Each ring now has its own native AppKit tooltip rectangle, sharing the existing click boundaries and centered image inset. Hover text contains only that provider's current usage windows, resets and source freshness, plus verified current-month Copilot credit consumption and balance. Expired, stale, suspect or refused windows remain unavailable.

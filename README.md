@@ -1,6 +1,6 @@
 # AI Usage Dashboard
 
-Current upgrade (November 17, 2026): a compact strip keeps four provider symbols and usage rings visible for Claude, Codex, Copilot and Antigravity. Hover a ring for that service's usage, resets and freshness. Click it to open that provider, or right-click for the four usage cards and details. Copilot shows verified monthly credits and remaining allowance. Antigravity lists current models separately from automatic delegation, which uses Hydrogen for routine work and Argon for harder analysis. Existing desktop sheep and notification preferences are preserved. [Current handoff](docs/HANDOFF.md).
+The menu bar keeps four provider symbols and usage rings visible for Claude, Codex, Copilot and Antigravity. Hover a ring for that service's usage, resets and freshness. Click it to open that provider, or right-click for the four usage cards and details. Copilot shows verified monthly credits and remaining allowance. Antigravity can refresh its quota from the signed-in CLI. [Current handoff](docs/HANDOFF.md).
 
 ## Quick links
 
@@ -40,12 +40,10 @@ subscription usage in one place:
   output speed when the source provides enough data.
 - **Antigravity (Google AI Pro)** — live quota bars for all four of its limits: a 5-hour
   and a weekly limit for the Gemini models, and the same pair for the Claude + GPT models
-  it hosts, each with its exact reset time, read from the same local endpoint the
-  Antigravity IDE's own limits panel uses — chips under each bar show exactly which models
-  it covers, plus a Monthly credits section for the plan's credit pools. A **This week by
-  model** list shows each model's share of the weekly limits: Antigravity reports no token
-  counts, so that share is sampled once a minute by watching which model is selected when
-  each limit moves, and anything it can't place stays visible as its own row.
+  it hosts, each with its reset time from the IDE or the signed-in Antigravity CLI.
+  The IDE also supplies model membership and monthly credit pools when available.
+  **This week by model** shows weekly quota movement, including an unattributed row
+  for changes the collector cannot tie to a model.
 - **Copilot Pro+**: personal AI-credit consumption from GitHub's documented billing API, with remaining allowance only for a month verified in account billing.
 - **Honest by design** — a number is only shown as current when it really is: expired
   windows and values that have stopped moving upstream render as "–%" with a plain

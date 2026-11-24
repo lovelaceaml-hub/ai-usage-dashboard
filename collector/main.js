@@ -444,9 +444,9 @@ function computeAlerts() {
  * Credits movement in Antigravity's weekly pools to the model the IDE had selected.
  *
  * Antigravity reports no tokens, so this sampled comparison between consecutive polls is
- * the only per-model measurement it can offer. It runs only on the live RPC path, which is
- * the only source carrying both a weekly reading and a current selection; the cached vscdb
- * snapshot supplies neither, so a poll served from it simply records nothing.
+ * the only per-model measurement it can offer. The IDE supplies the selected model.
+ * CLI quota movement is unattributed because the quota probe has no usage of its own.
+ * A cached vscdb snapshot supplies neither a weekly reading nor a current selection.
  *
  * @param {ProviderState} state
  */

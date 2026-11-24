@@ -12,6 +12,7 @@ import {
   parsePsOutput,
   parseAntigravityProcesses,
   quotaSummaryWindows,
+  cliQuotaSnapshot,
   modelsByPoolFromUserStatus,
   selectedModelLabel,
   weeklyPoolFractions,
@@ -39,6 +40,48 @@ function loadFixture(filename) {
 
 const ANTIGRAVITY_FIXTURE = loadFixture('antigravity-userstatus.json');
 const QUOTA_SUMMARY_FIXTURE = loadFixture('antigravity-quota-summary.json');
+
+test('Antigravity CLI reports four account windows and preserves weekly precision', () => {
+  const capturedAt = '2026-11-24T06:08:00Z';
+  const resetTime = '2026-11-24T11:00:00Z';
+  const reading = (remaining) => ({
+    remaining_fraction: remaining,
+    reset_time: resetTime,
+  });
+  const result = cliQuotaSnapshot({
+    plan_tier: 'Google AI Pro',
+    quota: {
+      'gemini-5h': reading(0.9631),
+      'gemini-weekly': reading(0.7264),
+      '3p-5h': reading(0),
+      '3p-weekly': reading(1),
+    },
+  }, capturedAt);
+  assert.equal(result.source, 'agy_cli');
+  assert.equal(result.meta.capturedAt, capturedAt);
+  assert.equal(result.meta.plan, 'Google AI Pro');
+  assert.equal(result.meta.weeklyPools.gemini.remaining, 0.7264);
+  assert.deepEqual(result.windows.map(({ key, utilization }) => [key, utilization]), [
+    ['gemini_bucket', 4],
+    ['gemini_weekly_bucket', 27],
+    ['claude_gpt_bucket', 100],
+    ['claude_gpt_weekly_bucket', 0],
+  ]);
+});
+
+test('Antigravity CLI skips expired, disabled, missing and unrecognized limits', () => {
+  const capturedAt = '2026-11-24T06:08:00Z';
+  const future = '2026-11-24T11:00:00Z';
+  const result = cliQuotaSnapshot({ quota: {
+    'gemini-5h': { remaining_fraction: 1, reset_time: capturedAt },
+    'gemini-weekly': { remaining_fraction: 0.25, reset_time: future, disabled: true },
+    '3p-5h': { remaining_amount: 50, reset_time: future },
+    '3p-weekly': { remaining_fraction: 1.1, reset_time: future },
+    'other-5h': { remaining_fraction: 1, reset_time: future },
+  } }, capturedAt);
+  assert.equal(result, null);
+  assert.equal(cliQuotaSnapshot({ quota: null }, capturedAt), null);
+});
 
 // A real `ps -axww -o pid=,command=` line from Antigravity 2.12, trimmed to the flags
 // discovery reads. The binary is `.../Resources/bin/language_server` — the rename from
