@@ -50,8 +50,8 @@ function sampleStatus() {
         windows: [
           { key: 'five_hour', label: '5-hour', utilization: 63, resetsAt: soon, expired: false },
           { key: 'seven_day', label: 'Weekly', utilization: 100, resetsAt: soon, expired: false, limitReached: true },
-          { key: 'opus', label: 'Opus weekly', utilization: 77, resetsAt: '2026-01-01T00:00:00Z', expired: true },
-          { key: 'stuck', label: 'Stuck window', utilization: 41, resetsAt: null, expired: false, suspect: true },
+          { key: 'seven_day_opus', label: 'Weekly Opus', utilization: 77, resetsAt: '2026-01-01T00:00:00Z', expired: true },
+          { key: 'seven_day_sonnet', label: 'Weekly Sonnet', utilization: 41, resetsAt: null, expired: false, suspect: true },
         ],
       },
       codex: {
@@ -141,10 +141,10 @@ test('hosted quota page renders the public snapshot honestly', async (t) => {
       assert.match(weekly.meta, /refusing calls/);
 
       const cases = [
-        ['Opus weekly', 'expired', '77'],
-        ['Stuck window', 'looks stuck', '41'],
-        ['Codex 5-hour', 'provider stale', '55'],
-        ['Gemini daily', 'no reading', null],
+        ['Weekly Opus', 'expired', '77'],
+        ['Weekly Sonnet', 'looks stuck', '41'],
+        ['Primary', 'provider stale', '55'],
+        ['Daily', 'no reading', null],
       ];
       for (const [label, reason, hidden] of cases) {
         const w = await windowRow(page, label);
