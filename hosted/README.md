@@ -2,7 +2,7 @@
 
 `index.html` is a single, read-only page that shows only quota bars for each provider. It reads `status.json` from its own folder: the quota-only "public snapshot" made by `collector/lib/public-snapshot.js` (see docs/reviews/2026-11-03-review.md, "Hosting the page somewhere other than the Mac").
 
-This page is not deployed anywhere, and nothing uploads the snapshot yet. The real dashboard still runs on the Mac and reaches the phone through Tailscale. That stays the default.
+The export uses approved public display names and drops unrecognized text. Live usage and its reset times remain private. Any public demo uses synthetic data. The real dashboard still runs on the Mac and reaches the phone through Tailscale. That stays the default.
 
 The page never shows a percentage it cannot vouch for. A window that is expired, looks stuck or comes from a stale provider shows "–%" and the reason. If the snapshot is more than 15 minutes old, the page shows a warning.
 

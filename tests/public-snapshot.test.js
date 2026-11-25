@@ -67,6 +67,20 @@ test('keeps only quota fields and drops anything that can carry paths, hosts or 
   assert.deepEqual(Object.keys(out.providers.claude).sort(), ['authFailed', 'lastSuccessAt', 'ok', 'plan', 'source', 'stale', 'windows']);
 });
 
+test('does not copy arbitrary labels, plan names, source IDs or provider names', () => {
+  const input = sampleStatus();
+  input.providers.claude.plan = 'private-team';
+  input.providers.claude.source = 'secret_source';
+  input.providers.claude.windows[0].label = 'private-label';
+  input.providers.claude.windows.push({ key: 'private-window', label: 'private-label', utilization: 4 });
+  input.providers.confidential_project = { ok: true };
+  const out = toPublicSnapshot(input, { now: NOW });
+  assert.doesNotMatch(JSON.stringify(out), /private-|secret_source|confidential_project/);
+  assert.equal(out.providers.claude.windows[0].label, '5-hour');
+  assert.equal(out.providers.claude.windows.at(-1).utilization, 4);
+  assert.equal(out.providers.claude.windows.at(-1).label, null);
+});
+
 test('marks a window current only when it is a real, fresh reading', () => {
   const { claude, codex } = toPublicSnapshot(sampleStatus(), { now: NOW }).providers;
   assert.deepEqual(claude.windows.map((w) => w.current), [true, false, false]);
