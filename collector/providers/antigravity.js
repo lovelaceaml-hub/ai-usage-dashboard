@@ -746,10 +746,18 @@ export function cliQuotaSnapshot(status, capturedAt) {
 
 let cliQuotaAttemptAt = null;
 let cliQuotaCache = null;
+// Each probe starts a full agy CLI session (about 30% CPU for up to 32 s), so a failing probe backs off
+// (5, 10, 20, 40, then every 60 minutes) instead of retrying every 5 minutes. A success resets it.
+let cliQuotaFailures = 0;
+const CLI_MAX_BACKOFF_MS = 60 * 60 * 1000;
+
+function cliQuotaWaitMs() {
+  return Math.min(CLI_REFRESH_MS * 2 ** cliQuotaFailures, CLI_MAX_BACKOFF_MS);
+}
 
 async function collectCliQuota(ctx) {
   const now = Date.now();
-  if (cliQuotaAttemptAt === null || now - cliQuotaAttemptAt >= CLI_REFRESH_MS) {
+  if (cliQuotaAttemptAt === null || now - cliQuotaAttemptAt >= cliQuotaWaitMs()) {
     cliQuotaAttemptAt = now;
     try {
       const { stdout } = await execFileAsync('/usr/bin/python3', [CLI_QUOTA_SCRIPT, AGY], {
@@ -759,7 +767,9 @@ async function collectCliQuota(ctx) {
       const snapshot = cliQuotaSnapshot(JSON.parse(stdout), new Date().toISOString());
       if (snapshot) {
         cliQuotaCache = snapshot;
+        cliQuotaFailures = 0;
       } else {
+        cliQuotaFailures += 1;
         ctx?.log?.('warn', 'antigravity: CLI returned no current quota windows');
       }
     } catch (error) {
@@ -767,7 +777,8 @@ async function collectCliQuota(ctx) {
         error?.code === 3 ? 'quota panel did not return data' :
         error?.code === 4 ? 'signed-in status unavailable' :
         error?.code === 5 ? 'jq unavailable' : 'probe failed';
-      ctx?.log?.('warn', `antigravity: CLI quota refresh: ${reason}`);
+      cliQuotaFailures += 1;
+      ctx?.log?.('warn', `antigravity: CLI quota refresh: ${reason} (next try in ${Math.round(cliQuotaWaitMs() / 60000)} min)`);
     }
   }
   if (!cliQuotaCache || now - Date.parse(cliQuotaCache.meta.capturedAt) >= 2 * CLI_REFRESH_MS) {
