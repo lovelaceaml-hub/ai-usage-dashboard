@@ -11,6 +11,8 @@
  *   are copied. Error text, hints, alerts, the dashboard URL, the menu-bar
  *   tooltip, token counts, per-model lists and latest-turn details are dropped,
  *   because they can carry file paths, host names, project names or prompts.
+ * - Text values are chosen from known provider, plan, source and window names.
+ *   Unknown window names stay anonymous, even if their numeric readings are usable.
  * - Numbers are copied only when finite; anything else becomes null. Nothing is
  *   invented: a missing percentage or reset time stays null.
  * - Each window gets `current`: true only when its percentage is a real number,
@@ -24,10 +26,23 @@
 export const PUBLIC_SNAPSHOT_SCHEMA = 1;
 export const DEFAULT_MAX_AGE_MS = 15 * 60 * 1000;
 
-const MAX_TEXT = 80;
-// Raw source ids look like `oauth_api` or `statusline_file`.
-const SOURCE_RE = /^[a-z0-9_]{1,40}$/;
-
+const PROVIDERS = new Set(['claude', 'codex', 'antigravity', 'copilot', 'gemini']);
+const PLANS = new Set(['free', 'pro', 'pro+', 'max', 'plus', 'team', 'business', 'enterprise', 'ultra']);
+const SOURCES = new Set([
+  'oauth_api', 'statusline_file', 'codex_rollout', 'agy_cli', 'claude_transcript',
+  'github_billing_api', 'local_rpc', 'quota_api', 'state_vscdb',
+]);
+const WINDOWS = new Map([
+  ['five_hour', '5-hour'], ['seven_day', 'Weekly'], ['weekly', 'Weekly'], ['daily', 'Daily'],
+  ['seven_day_opus', 'Weekly Opus'], ['seven_day_sonnet', 'Weekly Sonnet'],
+  ['seven_day_fable', 'Weekly Fable'], ['seven_day_fable_5', 'Weekly Fable 5'],
+  ['primary', 'Primary'], ['secondary', 'Secondary'],
+  ['monthly_credits', 'Monthly credits'], ['spark', 'Spark'],
+  ['codex_spark', 'Spark'], ['gpt_5_3_codex_spark', 'Spark'],
+  ['weekly_spark', 'Weekly Spark'], ['spark_weekly', 'Weekly Spark'],
+  ['gemini_bucket', 'Gemini 5-hour'], ['gemini_weekly_bucket', 'Gemini weekly'],
+  ['claude_gpt_bucket', 'Claude and GPT 5-hour'], ['claude_gpt_weekly_bucket', 'Claude and GPT weekly'],
+]);
 /** @param {unknown} v */
 function finiteOrNull(v) {
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
@@ -38,15 +53,6 @@ function isoOrNull(v) {
   if (typeof v !== 'string') return null;
   const t = Date.parse(v);
   return Number.isNaN(t) ? null : new Date(t).toISOString();
-}
-
-/** Short plain label: strips control characters, caps length.
- * @param {unknown} v */
-function textOrNull(v) {
-  if (typeof v !== 'string') return null;
-  // eslint-disable-next-line no-control-regex
-  const clean = v.replace(/[\u0000-\u001f\u007f]/g, '').trim();
-  return clean ? clean.slice(0, MAX_TEXT) : null;
 }
 
 /**
@@ -62,8 +68,8 @@ function publicWindow(win, provider, ctx) {
   const resetPassed = resetsAt !== null && Date.parse(resetsAt) <= ctx.nowMs;
   /** @type {Record<string, unknown>} */
   const out = {
-    key: textOrNull(win?.key),
-    label: textOrNull(win?.label),
+    key: WINDOWS.has(win?.key) ? win.key : null,
+    label: WINDOWS.get(win?.key) ?? null,
     utilization,
     resetsAt,
     expired,
@@ -84,13 +90,13 @@ function publicWindow(win, provider, ctx) {
 function publicProvider(p, ctx) {
   const ok = p?.ok === true;
   const stale = p?.stale === true;
-  const source = typeof p?.source === 'string' && SOURCE_RE.test(p.source) ? p.source : null;
+  const source = SOURCES.has(p?.source) ? p.source : null;
   return {
     ok,
     stale,
     authFailed: p?.authFailed === true,
     lastSuccessAt: isoOrNull(p?.lastSuccessAt),
-    plan: textOrNull(p?.plan),
+    plan: PLANS.has(p?.plan) ? p.plan : null,
     source,
     windows: Array.isArray(p?.windows) ? p.windows.map((w) => publicWindow(w, { ok, stale }, ctx)) : [],
   };
@@ -107,14 +113,15 @@ export function toPublicSnapshot(status, opts = {}) {
   const generatedAt = isoOrNull(status?.generatedAt);
   // status.json older than maxAgeMs (or with no time at all) is not current,
   // however its own ok/stale flags read: they were computed back then.
-  const fresh = generatedAt !== null && nowMs - Date.parse(generatedAt) <= maxAgeMs;
+  const ageMs = generatedAt === null ? Infinity : nowMs - Date.parse(generatedAt);
+  const fresh = ageMs >= 0 && ageMs <= maxAgeMs;
   const ctx = { fresh, nowMs };
   /** @type {Record<string, ReturnType<typeof publicProvider>>} */
   const providers = {};
   const src = status && typeof status.providers === 'object' && status.providers ? status.providers : {};
   for (const name of Object.keys(src)) {
     // Provider names are short ids (claude, codex, antigravity, gemini).
-    if (!/^[a-z0-9_-]{1,32}$/.test(name)) continue;
+    if (!PROVIDERS.has(name)) continue;
     providers[name] = publicProvider(src[name], ctx);
   }
   return {
