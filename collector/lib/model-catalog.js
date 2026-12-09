@@ -50,13 +50,3 @@ export function formatModelName(key) {
     .join(' ');
   return gptPrefix ? `${gptPrefix}${words ? ` ${words}` : ''}` : words;
 }
-
-/** @param {string} id */
-export function isKnownCodexModel(id) {
-  return CODEX_LABELS.has(id);
-}
-
-/** @returns {ReadonlyArray<{id:string,label:string}>} */
-export function codexModelCatalog() {
-  return CODEX_MODEL_CATALOG;
-}

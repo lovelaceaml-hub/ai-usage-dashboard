@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'nod
 import os from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { windowFromRateLimit, createRolloutParser, pickNewestSnapshot, _resetLimitSnapshotCache } from '../collector/providers/codex.js';
+import { windowFromRateLimit, createRolloutParser, pickNewestSnapshot } from '../collector/providers/codex.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 

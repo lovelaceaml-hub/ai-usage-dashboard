@@ -1,12 +1,6 @@
 // @ts-check
 import test from 'node:test';
 import assert from 'node:assert';
-import { readFileSync } from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 /**
  * Gemini provider tests. These test the parsing and error-handling logic
