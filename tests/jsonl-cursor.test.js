@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import os from 'node:os';
 import { readNewLines } from '../collector/lib/jsonl-cursor.js';
@@ -44,13 +44,16 @@ test('jsonl-cursor detects file rotation (inode change)', (t) => {
     const result1 = readNewLines(filePath, null);
     assert.strictEqual(result1.lines.length, 2, 'reads initial file');
 
-    // Delete and recreate file (simulating rotation)
-    rmSync(filePath);
-    writeFileSync(filePath, '{"x":99}\n');
+    // Rotate: write the replacement beside the old file, then rename it into
+    // place. Both exist at once, so the inode must differ (a delete-then-create
+    // can reuse the inode on Linux). The new file is LARGER than the old cursor
+    // offset, so only the inode check, not the shrink check, can trigger a reset.
+    const nextPath = join(tmpDir, 'next.jsonl');
+    writeFileSync(nextPath, '{"x":99}\n{"y":100}\n{"z":101}\n');
+    renameSync(nextPath, filePath);
 
-    // Re-read with old cursor (different inode)
     const result2 = readNewLines(filePath, result1.cursor);
-    assert.strictEqual(result2.lines.length, 1, 'resets on inode change');
+    assert.strictEqual(result2.lines.length, 3, 'resets on inode change');
     assert.strictEqual(result2.lines[0].text, '{"x":99}', 'reads new file from start');
     assert.notStrictEqual(result2.cursor.inode, result1.cursor.inode, 'inode changed');
   } finally {
