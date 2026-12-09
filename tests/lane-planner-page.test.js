@@ -3653,7 +3653,10 @@ test('correction 13: save and reload preserves teams, lane teamIds, and team war
 
 test('correction 14: docs describe Chart controls, team edges, loop fill, and stable ids', () => {
   const manual = fs.readFileSync(path.join(ROOT, 'docs', 'USER-MANUAL.md'), 'utf8');
-  const handoff = fs.readFileSync(path.join(ROOT, 'docs', 'HANDOFF.md'), 'utf8');
+  // Older HANDOFF entries move to docs/archive/HANDOFF-archive.md; read both.
+  const handoff = ['HANDOFF.md', path.join('archive', 'HANDOFF-archive.md')]
+    .map((rel) => fs.readFileSync(path.join(ROOT, 'docs', rel), 'utf8'))
+    .join('\n');
   assert.match(manual, /Planned \/ Live control/);
   assert.match(manual, /Hands to and Depends on/);
   assert.match(manual, /fills in `the landing review returns PASS`/);
