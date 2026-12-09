@@ -111,10 +111,16 @@ test('hosted/status.json is not tracked by git', (t) => {
 test('hosted quota page renders the public snapshot honestly', async (t) => {
   const pw = await loadPlaywright();
   if (!pw) return t.skip('playwright not installed');
-  const { server, state, url } = await startServer();
   let browser;
   try {
     browser = await pw.chromium.launch();
+  } catch (e) {
+    // Playwright is optional here; a copy without its browser download is the same case.
+    if (/Executable doesn't exist/.test(String(e?.message))) return t.skip('playwright browser not installed');
+    throw e;
+  }
+  const { server, state, url } = await startServer();
+  try {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const page = await context.newPage();
     const errors = [];

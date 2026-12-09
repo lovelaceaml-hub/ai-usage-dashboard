@@ -3,7 +3,7 @@ import assert from 'node:assert';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import os from 'node:os';
-import { openDb, upsertEvents, historyHourly, getMeta } from '../collector/lib/db.js';
+import { openDb, upsertEvents, getMeta } from '../collector/lib/db.js';
 import { applyEvents, rebuildAll, backfillHourlyRollups } from '../collector/lib/rollups.js';
 
 const testConfig = {
