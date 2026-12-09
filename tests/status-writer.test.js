@@ -506,7 +506,10 @@ test('buildStatus: antigravity menubar figure uses gemini_bucket even when claud
   assert.strictEqual(status.menubar.attention, true, 'attention flag still fires off the true max (claude_gpt_bucket)');
 });
 
-test('buildStatus: antigravity menubar falls back to max utilization when no live gemini_bucket window exists', (t) => {
+// Since 2026-11-16 (6397d05) the bar shows only the most restrictive live Gemini
+// pool and never another model family; the Swift fixture (tests/toolbar/main.swift,
+// noGemini) pins the same rule. With no live Gemini pool the bar shows no number.
+test('buildStatus: antigravity menubar shows no number when no live gemini window exists', (t) => {
   const providerStates = {
     antigravity: {
       ok: true,
@@ -527,7 +530,8 @@ test('buildStatus: antigravity menubar falls back to max utilization when no liv
 
   const status = buildStatus({ config, providerStates });
 
-  assert.ok(status.menubar.text.includes('A 55%'), 'falls back to the only (max) window when gemini_bucket is absent');
+  assert.ok(status.menubar.text.includes('A –%'), 'no Gemini pool: unknown, not the Claude & GPT pool');
+  assert.ok(!status.menubar.text.includes('A 55%'), 'never shows another model family as the headline');
 });
 
 // --- Antigravity state_vscdb staleness semantics -----
