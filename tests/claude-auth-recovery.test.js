@@ -38,12 +38,13 @@ function makeSandbox(opts) {
   mkdirSync(binDir, { recursive: true });
   mkdirSync(join(homeDir, '.local', 'bin'), { recursive: true });
   mkdirSync(dataDir, { recursive: true });
-  mkdirSync(join(root, 'scripts'), { recursive: true });
+  mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
 
-  copyFileSync(
-    join(process.cwd(), 'scripts', 'refresh-claude-auth.sh'),
-    join(root, 'scripts', 'refresh-claude-auth.sh')
-  );
+  // The script sources scripts/lib/find-node.sh to find Node, and hands Keychain
+  // dumps to scripts/keychain-candidates.mjs; without them it cannot parse expiry.
+  for (const rel of ['refresh-claude-auth.sh', 'lib/find-node.sh', 'keychain-candidates.mjs']) {
+    copyFileSync(join(process.cwd(), 'scripts', rel), join(root, 'scripts', rel));
+  }
 
   const write = (path, body) => {
     writeFileSync(path, body, 'utf8');
